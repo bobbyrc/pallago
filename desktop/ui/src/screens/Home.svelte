@@ -87,7 +87,7 @@
               <div class="room-detail">{room.name} · {roomLabel(room.target)}</div>
             </div>
             <button class="accent-button" onclick={() => onJoin(room)}
-              aria-label="Resume {room.game} as {room.name}">Resume</button>
+              aria-label="Resume {room.game || room.target} as {room.name} on {roomLabel(room.target)}">Resume</button>
           </li>
         {/each}
       </ul>

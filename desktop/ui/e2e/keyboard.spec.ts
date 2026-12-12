@@ -123,7 +123,7 @@ test("play a patch file", async ({ page }) => {
 
 test("resume a recent room", async ({ page }) => {
   await page.goto("/?delay=20&scenario=recent");
-  await tabTo(page, page.getByRole("button", { name: "Resume Pokemon Emerald as Bridge" }));
+  await tabTo(page, page.getByRole("button", { name: "Resume Pokemon Emerald as Bridge on archipelago.gg room" }));
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: /of 194 checks/ })).toBeVisible();
 });

@@ -71,8 +71,19 @@ describe("Home", () => {
   });
   it("lists recent rooms with Resume", async () => {
     start("recent");
-    expect(await button("Resume Pokemon Emerald as Bridge")).toBeTruthy();
+    expect(await button("Resume Pokemon Emerald as Bridge on archipelago.gg room")).toBeTruthy();
     expect(screen.getByText("Bridge · archipelago.gg room")).toBeTruthy();
+  });
+  it("gives two recent rooms with the same game and player distinct Resume names", async () => {
+    const fake = new Fake({ scenario: "", delayMs: 0, now: () => 0 });
+    fakes.push(fake);
+    fake.backend.recentRooms = async () => [
+      { target: "archipelago.gg:38281", name: "Bridge", game: "Pokemon Emerald" },
+      { target: "127.0.0.1:38281", name: "Bridge", game: "Pokemon Emerald" },
+    ];
+    render(App, { connection: { backend: fake.backend, shell: fake.shell, fake }, screen: "home" });
+    expect(await button("Resume Pokemon Emerald as Bridge on archipelago.gg:38281")).toBeTruthy();
+    expect(await button("Resume Pokemon Emerald as Bridge on 127.0.0.1:38281")).toBeTruthy();
   });
 });
 
