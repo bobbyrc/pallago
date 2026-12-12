@@ -1,0 +1,581 @@
+//! Everything that depends on the OS: where app data lives, where RetroArch and its cores are,
+//! how RetroArch is started and stopped, and how a core is downloaded. Each function takes the
+//! `Os` it acts for, so tests cover all three on any machine.
+
+use crate::play_checklist::PlayGame;
+use crate::seams::{Fetch, Os};
+use std::collections::BTreeMap;
+use std::io::Cursor;
+use std::net::UdpSocket;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// Joins `parts` onto `base` with the separator `os` uses, whatever OS this build runs on, so a
+/// Windows path comes out right in a test running on a Mac.
+fn join(os: Os, base: &str, parts: &[&str]) -> PathBuf {
+    let sep = separator(os);
+    let mut out = base.trim_end_matches(sep).to_string();
+    for part in parts {
+        out.push(sep);
+        out.push_str(part);
+    }
+    PathBuf::from(out)
+}
+
+fn separator(os: Os) -> char {
+    if os == Os::Windows { '\\' } else { '/' }
+}
+
+/// The folder a file sits in, split on `os`'s separator (`Path::parent` only knows the host's).
+fn folder_of(os: Os, file: &Path) -> Option<String> {
+    let text = file.to_string_lossy();
+    text.rfind(separator(os)).map(|i| text[..i].to_string())
+}
+
+/// A variable that is set and not empty.
+fn env_value<'a>(env: &'a BTreeMap<String, String>, key: &str) -> Option<&'a str> {
+    env.get(key).map(String::as_str).filter(|v| !v.is_empty())
+}
+
+/// The process environment, leaving out any name or value that is not valid Unicode.
+fn env_map() -> BTreeMap<String, String> {
+    std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .collect()
+}
+
+/// Pallago's own files (settings, recent rooms): `~/Library/Application Support/Pallago`,
+/// `%APPDATA%\Pallago`, or `$XDG_DATA_HOME/pallago`.
+pub fn app_data_dir(os: Os, home: &Path, env: &BTreeMap<String, String>) -> PathBuf {
+    let home = home.to_string_lossy();
+    match os {
+        Os::MacOs => join(os, &home, &["Library", "Application Support", "Pallago"]),
+        Os::Windows => match env_value(env, "APPDATA") {
+            Some(appdata) => join(os, appdata, &["Pallago"]),
+            None => join(os, &home, &["AppData", "Roaming", "Pallago"]),
+        },
+        Os::Linux => match env_value(env, "XDG_DATA_HOME").filter(|v| v.starts_with('/')) {
+            Some(data) => join(os, data, &["pallago"]),
+            None => join(os, &home, &[".local", "share", "pallago"]),
+        },
+    }
+}
+
+/// `app_data_dir` for this machine, or `None` when there is no home folder.
+pub fn default_app_data_dir() -> Option<PathBuf> {
+    let home = std::env::home_dir()?;
+    Some(app_data_dir(Os::current(), &home, &env_map()))
+}
+
+/// Where RetroArch and its cores live. File checks go through `file_exists`, so tests can fake the disk.
+pub struct RetroArchPaths {
+    pub os: Os,
+    pub home: PathBuf,
+    pub env: BTreeMap<String, String>,
+    pub file_exists: Arc<dyn Fn(&Path) -> bool + Send + Sync>,
+}
+
+impl RetroArchPaths {
+    /// The real machine: this OS, its home folder and environment, and the real disk.
+    pub fn system() -> RetroArchPaths {
+        RetroArchPaths {
+            os: Os::current(),
+            home: std::env::home_dir().unwrap_or_default(),
+            env: env_map(),
+            file_exists: Arc::new(|p: &Path| p.exists()),
+        }
+    }
+
+    /// The first install that exists: the chosen one, else the usual places. Returns the app
+    /// (macOS) or the program file (elsewhere), not the executable inside the app.
+    pub fn retroarch(&self, chosen: Option<&Path>) -> Option<PathBuf> {
+        self.candidates(chosen)
+            .into_iter()
+            .find(|app| (self.file_exists)(&executable_of(self.os, app)))
+    }
+
+    fn candidates(&self, chosen: Option<&Path>) -> Vec<PathBuf> {
+        let home = self.home.to_string_lossy();
+        let mut out: Vec<PathBuf> = chosen.map(Path::to_path_buf).into_iter().collect();
+        match self.os {
+            Os::MacOs => {
+                out.push(PathBuf::from("/Applications/RetroArch.app"));
+                out.push(join(self.os, &home, &["Applications", "RetroArch.app"]));
+            }
+            Os::Windows => {
+                let program_files = env_value(&self.env, "ProgramFiles");
+                let program_files_x86 = env_value(&self.env, "ProgramFiles(x86)");
+                out.push(PathBuf::from(r"C:\RetroArch-Win64\retroarch.exe"));
+                out.extend(
+                    program_files.map(|d| join(self.os, d, &["RetroArch", "retroarch.exe"])),
+                );
+                let steam = ["Steam", "steamapps", "common", "RetroArch", "retroarch.exe"];
+                out.extend(program_files_x86.map(|d| join(self.os, d, &steam)));
+                out.extend(program_files.map(|d| join(self.os, d, &steam)));
+            }
+            Os::Linux => {
+                let path = self.env.get("PATH").map(String::as_str).unwrap_or("");
+                out.extend(
+                    path.split(':')
+                        .filter(|dir| !dir.is_empty())
+                        .map(|dir| join(self.os, dir, &["retroarch"])),
+                );
+                out.push(PathBuf::from(
+                    "/var/lib/flatpak/exports/bin/org.libretro.RetroArch",
+                ));
+                out.push(join(
+                    self.os,
+                    &home,
+                    &[
+                        ".local",
+                        "share",
+                        "flatpak",
+                        "exports",
+                        "bin",
+                        "org.libretro.RetroArch",
+                    ],
+                ));
+            }
+        }
+        out
+    }
+
+    /// The folder RetroArch loads cores from. `None` on Windows without an install to sit beside.
+    pub fn cores_dir(&self, retroarch: Option<&Path>) -> Option<PathBuf> {
+        let home = self.home.to_string_lossy();
+        match self.os {
+            Os::MacOs => Some(join(
+                self.os,
+                &home,
+                &["Library", "Application Support", "RetroArch", "cores"],
+            )),
+            Os::Windows => {
+                folder_of(self.os, retroarch?).map(|folder| join(self.os, &folder, &["cores"]))
+            }
+            Os::Linux => {
+                if retroarch.is_some_and(is_flatpak) {
+                    return Some(join(
+                        self.os,
+                        &home,
+                        &[
+                            ".var",
+                            "app",
+                            "org.libretro.RetroArch",
+                            "config",
+                            "retroarch",
+                            "cores",
+                        ],
+                    ));
+                }
+                Some(
+                    match env_value(&self.env, "XDG_CONFIG_HOME").filter(|v| v.starts_with('/')) {
+                        Some(config) => join(self.os, config, &["retroarch", "cores"]),
+                        None => join(self.os, &home, &[".config", "retroarch", "cores"]),
+                    },
+                )
+            }
+        }
+    }
+
+    /// The game's core, if it is installed.
+    pub fn core(&self, game: &PlayGame, retroarch: Option<&Path>) -> Option<PathBuf> {
+        let dir = self.cores_dir(retroarch)?;
+        let file = join(self.os, &dir.to_string_lossy(), &[game.core_file.as_str()]);
+        (self.file_exists)(&file).then_some(file)
+    }
+}
+
+/// The program to run for an install: inside the app bundle on macOS, else the file itself.
+pub fn executable_of(os: Os, retroarch: &Path) -> PathBuf {
+    match os {
+        Os::MacOs => join(
+            os,
+            &retroarch.to_string_lossy(),
+            &["Contents", "MacOS", "RetroArch"],
+        ),
+        _ => retroarch.to_path_buf(),
+    }
+}
+
+/// Whether this RetroArch is the Flatpak build, which keeps its config and cores in its sandbox.
+pub fn is_flatpak(retroarch: &Path) -> bool {
+    retroarch
+        .file_name()
+        .is_some_and(|name| name == "org.libretro.RetroArch")
+}
+
+/// The file name of the mGBA core on this OS.
+pub fn core_file(os: Os) -> String {
+    let ext = match os {
+        Os::MacOs => "dylib",
+        Os::Windows => "dll",
+        Os::Linux => "so",
+    };
+    format!("mgba_libretro.{ext}")
+}
+
+/// The zip RetroArch's own core downloader fetches for this OS (and this Mac's chip).
+pub fn core_download_url(os: Os, core_file: &str) -> String {
+    let base = "https://buildbot.libretro.com/nightly";
+    match os {
+        Os::MacOs => {
+            let arch = if cfg!(target_arch = "aarch64") {
+                "arm64"
+            } else {
+                "x86_64"
+            };
+            format!("{base}/apple/osx/{arch}/latest/{core_file}.zip")
+        }
+        Os::Windows => format!("{base}/windows/x86_64/latest/{core_file}.zip"),
+        Os::Linux => format!("{base}/linux/x86_64/latest/{core_file}.zip"),
+    }
+}
+
+/// Downloads the core zip and copies the core out of it into `cores_dir`, returning its path.
+/// The error text is for logs only.
+pub async fn install_core(
+    fetch: &dyn Fetch,
+    url: &str,
+    cores_dir: &Path,
+    core_file: &str,
+) -> Result<PathBuf, String> {
+    let (status, body) = fetch
+        .get(url.to_string())
+        .await
+        .map_err(|e| format!("download of {core_file} failed: {e:?}"))?;
+    if status != 200 {
+        return Err(format!("download of {core_file} failed with HTTP {status}"));
+    }
+    let mut archive = zip::ZipArchive::new(Cursor::new(body))
+        .map_err(|e| format!("{core_file} download is not a zip: {e}"))?;
+    let index = (0..archive.len())
+        .find(|&i| {
+            archive
+                .by_index(i)
+                .is_ok_and(|f| !f.is_dir() && f.name().rsplit('/').next() == Some(core_file))
+        })
+        .ok_or_else(|| format!("{core_file} is not in the download"))?;
+    let mut entry = archive
+        .by_index(index)
+        .map_err(|e| format!("couldn't read {core_file} from the download: {e}"))?;
+
+    std::fs::create_dir_all(cores_dir)
+        .map_err(|e| format!("couldn't create {}: {e}", cores_dir.display()))?;
+    let partial = cores_dir.join(format!("{core_file}.partial"));
+    let dest = cores_dir.join(core_file);
+    let mut out = std::fs::File::create(&partial)
+        .map_err(|e| format!("couldn't write {}: {e}", partial.display()))?;
+    let result =
+        std::io::copy(&mut entry, &mut out).map_err(|e| format!("couldn't write {core_file}: {e}"));
+    drop(out);
+    if let Err(e) = result {
+        let _ = std::fs::remove_file(&partial);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::rename(&partial, &dest) {
+        let _ = std::fs::remove_file(&partial);
+        return Err(format!("couldn't move {core_file} into place: {e}"));
+    }
+    Ok(dest)
+}
+
+/// RetroArch's network command port, which the bridge also uses.
+pub const RETROARCH_COMMAND_PORT: u16 = 55355;
+
+/// How to start RetroArch with `args`. On macOS that goes through LaunchServices (`open -W -n -a`),
+/// so `open` stays running until RetroArch quits.
+pub fn retroarch_command(os: Os, retroarch: &Path, args: Vec<String>) -> (PathBuf, Vec<String>) {
+    match os {
+        Os::MacOs => {
+            let mut full: Vec<String> = vec![
+                "-W".into(),
+                "-n".into(),
+                "-a".into(),
+                retroarch.to_string_lossy().into_owned(),
+                "--args".into(),
+            ];
+            full.extend(args);
+            (PathBuf::from("/usr/bin/open"), full)
+        }
+        _ => (retroarch.to_path_buf(), args),
+    }
+}
+
+/// Asks RetroArch to quit through its network command port. Errors are ignored: if it is not
+/// listening, there is nothing to stop.
+pub fn quit_retroarch() {
+    if let Ok(socket) = UdpSocket::bind("127.0.0.1:0") {
+        let _ = socket.send_to(b"QUIT", ("127.0.0.1", RETROARCH_COMMAND_PORT));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{FakeFetch, temp_dir};
+    use std::collections::BTreeSet;
+    use std::io::Write;
+
+    fn env(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    /// Paths on `os` where only the files in `present` exist.
+    fn paths(
+        os: Os,
+        home: &str,
+        env: BTreeMap<String, String>,
+        present: &[&str],
+    ) -> RetroArchPaths {
+        let present: BTreeSet<PathBuf> = present.iter().map(PathBuf::from).collect();
+        RetroArchPaths {
+            os,
+            home: PathBuf::from(home),
+            env,
+            file_exists: Arc::new(move |p: &Path| present.contains(p)),
+        }
+    }
+
+    fn zip_with(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, body) in entries {
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            writer.start_file(*name, options).unwrap();
+            writer.write_all(body).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn app_data_dir_macos() {
+        let dir = app_data_dir(Os::MacOs, Path::new("/Users/p"), &env(&[("APPDATA", "x")]));
+        assert_eq!(
+            dir.to_str(),
+            Some("/Users/p/Library/Application Support/Pallago")
+        );
+    }
+
+    #[test]
+    fn app_data_dir_windows_prefers_appdata() {
+        let vars = env(&[("APPDATA", r"C:\Users\p\AppData\Roaming")]);
+        let dir = app_data_dir(Os::Windows, Path::new(r"C:\Users\p"), &vars);
+        assert_eq!(dir.to_str(), Some(r"C:\Users\p\AppData\Roaming\Pallago"));
+    }
+
+    #[test]
+    fn app_data_dir_windows_falls_back_to_roaming() {
+        let dir = app_data_dir(Os::Windows, Path::new(r"C:\Users\p"), &env(&[]));
+        assert_eq!(dir.to_str(), Some(r"C:\Users\p\AppData\Roaming\Pallago"));
+    }
+
+    #[test]
+    fn app_data_dir_linux_uses_xdg_data_home() {
+        let vars = env(&[("XDG_DATA_HOME", "/data")]);
+        let dir = app_data_dir(Os::Linux, Path::new("/home/p"), &vars);
+        assert_eq!(dir.to_str(), Some("/data/pallago"));
+    }
+
+    #[test]
+    fn app_data_dir_linux_ignores_relative_or_missing_xdg_data_home() {
+        let relative = env(&[("XDG_DATA_HOME", "data")]);
+        for env in [relative, env(&[])] {
+            let dir = app_data_dir(Os::Linux, Path::new("/home/p"), &env);
+            assert_eq!(dir.to_str(), Some("/home/p/.local/share/pallago"));
+        }
+    }
+
+    #[test]
+    fn retroarch_on_windows_finds_default_install() {
+        let present = [r"C:\RetroArch-Win64\retroarch.exe"];
+        let found = paths(Os::Windows, r"C:\Users\p", env(&[]), &present).retroarch(None);
+        assert_eq!(
+            found.as_deref().and_then(Path::to_str),
+            Some(r"C:\RetroArch-Win64\retroarch.exe")
+        );
+    }
+
+    #[test]
+    fn retroarch_on_windows_finds_steam_install() {
+        let vars = env(&[("ProgramFiles(x86)", r"C:\Program Files (x86)")]);
+        let steam = r"C:\Program Files (x86)\Steam\steamapps\common\RetroArch\retroarch.exe";
+        let found = paths(Os::Windows, r"C:\Users\p", vars, &[steam]).retroarch(None);
+        assert_eq!(found.as_deref().and_then(Path::to_str), Some(steam));
+        // Without the variable, nothing is looked for under it.
+        let found = paths(Os::Windows, r"C:\Users\p", env(&[]), &[steam]).retroarch(None);
+        assert_eq!(found, None);
+    }
+
+    #[test]
+    fn retroarch_on_linux_searches_path() {
+        let vars = env(&[("PATH", "/usr/bin::/opt/rr")]);
+        let found = paths(Os::Linux, "/home/p", vars, &["/opt/rr/retroarch"]).retroarch(None);
+        assert_eq!(found, Some(PathBuf::from("/opt/rr/retroarch")));
+    }
+
+    #[test]
+    fn retroarch_on_linux_finds_flatpak() {
+        let flatpak = "/var/lib/flatpak/exports/bin/org.libretro.RetroArch";
+        let found = paths(Os::Linux, "/home/p", env(&[]), &[flatpak]).retroarch(None);
+        assert_eq!(found, Some(PathBuf::from(flatpak)));
+        assert!(is_flatpak(&PathBuf::from(flatpak)));
+    }
+
+    #[test]
+    fn retroarch_chosen_path_wins() {
+        let chosen = "/opt/custom/retroarch";
+        let present = [chosen, "/usr/bin/retroarch"];
+        let vars = env(&[("PATH", "/usr/bin")]);
+        let found = paths(Os::Linux, "/home/p", vars, &present).retroarch(Some(Path::new(chosen)));
+        assert_eq!(found, Some(PathBuf::from(chosen)));
+    }
+
+    #[test]
+    fn cores_dir_macos() {
+        let dir = paths(Os::MacOs, "/Users/p", env(&[]), &[]).cores_dir(None);
+        assert_eq!(
+            dir.as_deref().and_then(Path::to_str),
+            Some("/Users/p/Library/Application Support/RetroArch/cores")
+        );
+    }
+
+    #[test]
+    fn cores_dir_windows_sits_beside_retroarch() {
+        let p = paths(Os::Windows, r"C:\Users\p", env(&[]), &[]);
+        let exe = Path::new(r"C:\RetroArch-Win64\retroarch.exe");
+        assert_eq!(
+            p.cores_dir(Some(exe)).as_deref().and_then(Path::to_str),
+            Some(r"C:\RetroArch-Win64\cores")
+        );
+        assert_eq!(p.cores_dir(None), None);
+    }
+
+    #[test]
+    fn cores_dir_linux_native() {
+        let p = paths(Os::Linux, "/home/p", env(&[]), &[]);
+        assert_eq!(
+            p.cores_dir(None),
+            Some(PathBuf::from("/home/p/.config/retroarch/cores"))
+        );
+        let p = paths(
+            Os::Linux,
+            "/home/p",
+            env(&[("XDG_CONFIG_HOME", "/cfg")]),
+            &[],
+        );
+        assert_eq!(
+            p.cores_dir(None),
+            Some(PathBuf::from("/cfg/retroarch/cores"))
+        );
+    }
+
+    #[test]
+    fn cores_dir_linux_flatpak() {
+        let flatpak = Path::new("/var/lib/flatpak/exports/bin/org.libretro.RetroArch");
+        let p = paths(Os::Linux, "/home/p", env(&[]), &[]);
+        assert_eq!(
+            p.cores_dir(Some(flatpak)),
+            Some(PathBuf::from(
+                "/home/p/.var/app/org.libretro.RetroArch/config/retroarch/cores"
+            )),
+        );
+    }
+
+    #[test]
+    fn core_file_per_os() {
+        assert_eq!(core_file(Os::MacOs), "mgba_libretro.dylib");
+        assert_eq!(core_file(Os::Windows), "mgba_libretro.dll");
+        assert_eq!(core_file(Os::Linux), "mgba_libretro.so");
+    }
+
+    #[test]
+    fn core_download_url_per_os() {
+        let arch = if cfg!(target_arch = "aarch64") {
+            "arm64"
+        } else {
+            "x86_64"
+        };
+        assert_eq!(
+            core_download_url(Os::MacOs, "mgba_libretro.dylib"),
+            format!(
+                "https://buildbot.libretro.com/nightly/apple/osx/{arch}/latest/mgba_libretro.dylib.zip"
+            ),
+        );
+        assert_eq!(
+            core_download_url(Os::Windows, "mgba_libretro.dll"),
+            "https://buildbot.libretro.com/nightly/windows/x86_64/latest/mgba_libretro.dll.zip",
+        );
+        assert_eq!(
+            core_download_url(Os::Linux, "mgba_libretro.so"),
+            "https://buildbot.libretro.com/nightly/linux/x86_64/latest/mgba_libretro.so.zip",
+        );
+    }
+
+    #[test]
+    fn retroarch_command_macos_uses_launch_services() {
+        let args = vec!["-L".to_string(), "core.so".to_string()];
+        let (program, full) =
+            retroarch_command(Os::MacOs, Path::new("/Applications/RetroArch.app"), args);
+        assert_eq!(program, PathBuf::from("/usr/bin/open"));
+        assert_eq!(
+            full,
+            [
+                "-W",
+                "-n",
+                "-a",
+                "/Applications/RetroArch.app",
+                "--args",
+                "-L",
+                "core.so"
+            ],
+        );
+    }
+
+    #[test]
+    fn retroarch_command_linux_runs_the_binary() {
+        let args = vec!["-L".to_string(), "core.so".to_string()];
+        let (program, full) = retroarch_command(Os::Linux, Path::new("/usr/bin/retroarch"), args);
+        assert_eq!(program, PathBuf::from("/usr/bin/retroarch"));
+        assert_eq!(full, ["-L", "core.so"]);
+    }
+
+    #[tokio::test]
+    async fn install_core_extracts_the_core() {
+        let file = "mgba_libretro.so";
+        let url = core_download_url(Os::Linux, file);
+        let fetch = FakeFetch::new();
+        fetch.answer(
+            &url,
+            200,
+            zip_with(&[("README.txt", b"notes"), (file, b"core bytes")]),
+        );
+        let dir = temp_dir("install-core");
+        let cores = dir.join("cores");
+
+        let installed = install_core(&*fetch, &url, &cores, file).await.unwrap();
+
+        assert_eq!(installed, cores.join(file));
+        assert_eq!(std::fs::read(&installed).unwrap(), b"core bytes");
+        assert_eq!(fetch.asked(), vec![url]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn install_core_fails_on_404() {
+        let fetch = FakeFetch::new(); // an unknown URL answers 404
+        let dir = temp_dir("install-core-404");
+        let result = install_core(
+            &*fetch,
+            "https://example.test/missing.zip",
+            &dir,
+            "mgba_libretro.so",
+        )
+        .await;
+        assert!(result.is_err());
+        assert!(!dir.join("mgba_libretro.so").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

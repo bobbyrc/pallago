@@ -1,0 +1,87 @@
+name: Core (Rust)
+
+# Only pushes to main and pull requests that touch the Rust crate or the helper it tests against.
+on:
+  push:
+    branches: [main]
+    paths:
+      - desktop/Cargo.toml
+      - desktop/Cargo.lock
+      - desktop/rust-toolchain.toml
+      - desktop/crates/**
+      - helper/**
+      - .github/workflows/core.yml
+  pull_request:
+    paths:
+      - desktop/Cargo.toml
+      - desktop/Cargo.lock
+      - desktop/rust-toolchain.toml
+      - desktop/crates/**
+      - helper/**
+      - .github/workflows/core.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The macOS runner is self-hosted on the shared Mac. The repo requires approval before any outside contributor's PR runs a workflow.
+          - name: macOS
+            runner: '["self-hosted","macOS","ARM64"]'
+          - name: Windows
+            runner: '"windows-latest"'
+          - name: Linux
+            runner: '"ubuntu-latest"'
+    runs-on: ${{ fromJSON(matrix.runner) }}
+    name: ${{ matrix.name }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      # The self-hosted Mac's runner account may have no Rust: install rustup into the tool cache.
+      - name: Install rustup
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          export RUSTUP_HOME="$RUNNER_TOOL_CACHE/rustup" CARGO_HOME="$RUNNER_TOOL_CACHE/cargo"
+          if [ ! -x "$CARGO_HOME/bin/rustup" ]; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain none
+          fi
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=$CARGO_HOME" >> "$GITHUB_ENV"
+          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+
+      # Only macOS has mise and the dev helper. Elsewhere the tests that need real Python skip themselves.
+      - name: Helper environment
+        if: runner.os == 'macOS'
+        env:
+          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+        run: mise run setup
+
+      - name: Toolchain
+        working-directory: desktop
+        shell: bash
+        run: rustup toolchain install
+
+      - name: Format
+        working-directory: desktop
+        shell: bash
+        run: cargo fmt --check
+
+      - name: Clippy
+        working-directory: desktop
+        shell: bash
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Tests
+        working-directory: desktop
+        shell: bash
+        run: cargo test
