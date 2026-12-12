@@ -2,7 +2,7 @@
 //! client packets it sends. Types FROZEN; the unit implements `decode_packets` and `encode_packets`.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,4 +90,288 @@ pub enum ClientPacket {
         uuid: String,
     },
     Sync,
+}
+
+/// Decodes one frame: a JSON array of packet objects. Each object is read by its "cmd" first,
+/// then only that command's fields are decoded. Unknown commands and extra fields are ignored.
+pub fn decode_packets(text: &str) -> Result<Vec<ServerPacket>, serde_json::Error> {
+    let frames: Vec<Value> = serde_json::from_str(text)?;
+    frames.iter().map(decode_packet).collect()
+}
+
+#[derive(Deserialize)]
+struct Head {
+    cmd: String,
+}
+
+#[derive(Deserialize)]
+struct RoomInfoWire {
+    seed_name: String,
+    password: bool,
+    games: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct ConnectedWire {
+    team: i64,
+    slot: i64,
+    players: Vec<NetworkPlayer>,
+    missing_locations: Vec<i64>,
+    checked_locations: Vec<i64>,
+    slot_info: BTreeMap<String, SlotInfoWire>,
+    #[serde(default)]
+    slot_data: Value,
+}
+
+#[derive(Deserialize)]
+struct SlotInfoWire {
+    game: String,
+}
+
+#[derive(Deserialize)]
+struct ConnectionRefusedWire {
+    errors: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+struct ReceivedItemsWire {
+    index: i64,
+    items: Vec<NetworkItem>,
+}
+
+#[derive(Deserialize)]
+struct RoomUpdateWire {
+    checked_locations: Option<Vec<i64>>,
+}
+
+#[derive(Deserialize)]
+struct PrintJsonWire {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    data: Vec<MessagePart>,
+    receiving: Option<i64>,
+    item: Option<NetworkItem>,
+}
+
+#[derive(Deserialize)]
+struct DataPackageWire {
+    data: DataPayloadWire,
+}
+
+#[derive(Deserialize)]
+struct DataPayloadWire {
+    games: BTreeMap<String, GameData>,
+}
+
+fn decode_packet(frame: &Value) -> Result<ServerPacket, serde_json::Error> {
+    let Head { cmd } = Head::deserialize(frame)?;
+    let packet = match cmd.as_str() {
+        "RoomInfo" => {
+            let m = RoomInfoWire::deserialize(frame)?;
+            ServerPacket::RoomInfo {
+                seed_name: m.seed_name,
+                password_required: m.password,
+                games: m.games,
+            }
+        }
+        "Connected" => {
+            let m = ConnectedWire::deserialize(frame)?;
+            // Keys that are not slot numbers are skipped; a repeated number keeps its first game.
+            let mut slot_games = BTreeMap::new();
+            for (key, info) in m.slot_info {
+                if let Ok(slot) = key.parse::<i64>() {
+                    slot_games.entry(slot).or_insert(info.game);
+                }
+            }
+            ServerPacket::Connected {
+                team: m.team,
+                slot: m.slot,
+                players: m.players,
+                missing: m.missing_locations,
+                checked: m.checked_locations,
+                slot_games,
+                slot_data: m.slot_data,
+            }
+        }
+        "ConnectionRefused" => ServerPacket::ConnectionRefused {
+            errors: ConnectionRefusedWire::deserialize(frame)?
+                .errors
+                .unwrap_or_default(),
+        },
+        "ReceivedItems" => {
+            let m = ReceivedItemsWire::deserialize(frame)?;
+            ServerPacket::ReceivedItems {
+                index: m.index,
+                items: m.items,
+            }
+        }
+        "RoomUpdate" => ServerPacket::RoomUpdate {
+            checked: RoomUpdateWire::deserialize(frame)?.checked_locations,
+        },
+        "PrintJSON" => {
+            let m = PrintJsonWire::deserialize(frame)?;
+            ServerPacket::PrintJson {
+                kind: m.kind,
+                data: m.data,
+                receiving: m.receiving,
+                item: m.item,
+            }
+        }
+        "DataPackage" => ServerPacket::DataPackage {
+            games: DataPackageWire::deserialize(frame)?.data.games,
+        },
+        _ => ServerPacket::Unknown { cmd: cmd.clone() },
+    };
+    Ok(packet)
+}
+
+/// A compact JSON array. Connect always carries the fixed Tracker values.
+pub fn encode_packets(packets: &[ClientPacket]) -> String {
+    let objects: Vec<Value> = packets
+        .iter()
+        .map(|packet| match packet {
+            ClientPacket::GetDataPackage { games } => {
+                json!({"cmd": "GetDataPackage", "games": games})
+            }
+            ClientPacket::Connect {
+                name,
+                password,
+                uuid,
+            } => json!({
+                "cmd": "Connect",
+                "game": "",
+                "name": name,
+                "password": password,
+                "uuid": uuid,
+                "tags": ["Tracker"],
+                "items_handling": 7,
+                "slot_data": true,
+                "version": {"major": 0, "minor": 6, "build": 9, "class": "Version"},
+            }),
+            ClientPacket::Sync => json!({"cmd": "Sync"}),
+        })
+        .collect();
+    Value::Array(objects).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_connected() {
+        let json = r#"[{"cmd":"Connected","team":0,"slot":1,"players":[{"team":0,"slot":1,"alias":"Bridge","name":"Bridge"}],"missing_locations":[11,12],"checked_locations":[10],"slot_data":{"x":1},"slot_info":{"1":{"name":"Bridge","game":"Pokemon Emerald","type":1,"group_members":[]}},"hint_points":0}]"#;
+        assert_eq!(
+            decode_packets(json).unwrap(),
+            vec![ServerPacket::Connected {
+                team: 0,
+                slot: 1,
+                players: vec![NetworkPlayer {
+                    team: 0,
+                    slot: 1,
+                    alias: "Bridge".into(),
+                    name: "Bridge".into(),
+                }],
+                missing: vec![11, 12],
+                checked: vec![10],
+                slot_games: BTreeMap::from([(1, "Pokemon Emerald".to_string())]),
+                slot_data: json!({"x": 1}),
+            }]
+        );
+    }
+
+    #[test]
+    fn decodes_several_packets_in_one_frame() {
+        let json = r#"[{"cmd":"ReceivedItems","index":0,"items":[{"item":5,"location":10,"player":1,"flags":1,"class":"NetworkItem"}]},{"cmd":"RoomUpdate","checked_locations":[11]}]"#;
+        assert_eq!(
+            decode_packets(json).unwrap(),
+            vec![
+                ServerPacket::ReceivedItems {
+                    index: 0,
+                    items: vec![NetworkItem {
+                        item: 5,
+                        location: 10,
+                        player: 1,
+                        flags: 1
+                    }],
+                },
+                ServerPacket::RoomUpdate {
+                    checked: Some(vec![11])
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn unknown_command_and_extra_fields_do_not_throw() {
+        assert_eq!(
+            decode_packets(r#"[{"cmd":"FromTheFuture","x":[1,{"y":2}]},{"cmd":"RoomUpdate","players":[],"brand_new":true}]"#).unwrap(),
+            vec![
+                ServerPacket::Unknown { cmd: "FromTheFuture".into() },
+                ServerPacket::RoomUpdate { checked: None },
+            ]
+        );
+    }
+
+    #[test]
+    fn decodes_item_send_print_json() {
+        let json = r#"[{"cmd":"PrintJSON","type":"ItemSend","receiving":1,"item":{"item":5,"location":10,"player":2,"flags":1},"data":[{"type":"player_id","text":"2"},{"text":" sent "}]}]"#;
+        assert_eq!(
+            decode_packets(json).unwrap(),
+            vec![ServerPacket::PrintJson {
+                kind: Some("ItemSend".into()),
+                data: vec![
+                    MessagePart {
+                        kind: Some("player_id".into()),
+                        text: "2".into(),
+                        player: None,
+                        flags: None
+                    },
+                    MessagePart {
+                        kind: None,
+                        text: " sent ".into(),
+                        player: None,
+                        flags: None
+                    },
+                ],
+                receiving: Some(1),
+                item: Some(NetworkItem {
+                    item: 5,
+                    location: 10,
+                    player: 2,
+                    flags: 1
+                }),
+            }]
+        );
+    }
+
+    #[test]
+    fn encodes_connect_with_fixed_tracker_values() {
+        let text = encode_packets(&[ClientPacket::Connect {
+            name: "Bridge".into(),
+            password: None,
+            uuid: "u".into(),
+        }]);
+        let obj: Value = serde_json::from_str(&text).unwrap();
+        let first = &obj[0];
+        assert_eq!(first["cmd"], "Connect");
+        assert_eq!(first["game"], "");
+        assert_eq!(first["tags"], json!(["Tracker"]));
+        assert_eq!(first["items_handling"], 7);
+        assert_eq!(first["slot_data"], true);
+        assert_eq!(first["version"]["class"], "Version");
+        assert!(first["password"].is_null());
+    }
+
+    #[test]
+    fn json_value_keeps_integers_and_nesting() {
+        let v: Value =
+            serde_json::from_str(r#"{"a":3,"b":1.5,"c":[true,null,"s"],"d":{"HM02 Fly":0}}"#)
+                .unwrap();
+        assert_eq!(
+            v,
+            json!({"a": 3, "b": 1.5, "c": [true, null, "s"], "d": {"HM02 Fly": 0}})
+        );
+        assert_eq!(Value::from(3).to_string(), "3");
+    }
 }
