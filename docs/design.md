@@ -90,6 +90,9 @@ into memory. How it reaches the emulator depends on the game. In the official re
    it binds all interfaces, only after the player picks that option, with an optional password
    and plain words about same-network play and port forwarding. It stops when the app quits.
    Tests still bind it to 127.0.0.1. See `superpowers/specs/2026-12-12-host.md`.
+   The second exception is RetroArch's network commands (UDP 55355), which Play turns on and
+   which have no bind option, so they listen on all interfaces; the user accepted that on
+   2026-12-12 because it only reaches the local network. See `superpowers/specs/2026-12-12-play.md`.
 
 ## The RetroArch bridge
 
