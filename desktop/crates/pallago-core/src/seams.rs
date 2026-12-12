@@ -37,7 +37,7 @@ impl std::fmt::Display for HelperClosed {
 
 impl std::error::Error for HelperClosed {}
 
-/// One running child process (Swift `HelperChannel`).
+/// One running child process (the former Swift `HelperChannel`).
 pub trait HelperChannel: Send + Sync {
     /// Queues `line` plus "\n" for the child's stdin and returns at once, even when the child
     /// never reads. Fails once `stop` has been called.
@@ -49,7 +49,7 @@ pub trait HelperChannel: Send + Sync {
 /// What a launch returns: the channel and its stdout lines.
 pub type Launched = (Arc<dyn HelperChannel>, Lines);
 
-/// How to start one child process (Swift `HelperConfig`). Its functions live in `helper`.
+/// How to start one child process (the former Swift `HelperConfig`). Its functions live in `helper`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HelperConfig {
     pub executable: PathBuf,
@@ -65,7 +65,7 @@ pub trait Launcher: Send + Sync {
 
 // ---------- WebSocket ----------
 
-/// One WebSocket connection (Swift `Transport`).
+/// One WebSocket connection (the former Swift `Transport`).
 pub trait Transport: Send + Sync {
     fn send(&self, text: String) -> BoxFuture<'_, io::Result<()>>;
     /// The next text frame. Errors once the socket has closed, including after `close`.
@@ -115,7 +115,7 @@ impl Os {
         }
     }
 
-    /// How plain sentences name the computer: "this Mac" on macOS, as the Swift app said.
+    /// How plain sentences name the computer: "this Mac" on macOS, as the former Swift app did.
     pub fn this_machine(self) -> &'static str {
         match self {
             Os::MacOs => "this Mac",

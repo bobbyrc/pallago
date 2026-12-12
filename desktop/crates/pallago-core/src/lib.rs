@@ -1,4 +1,4 @@
-//! Pallago's logic: no Tauri, no UI. A port of the Swift `PallagoCore`, file for file.
+//! Pallago's logic: no Tauri, no UI. Ported from the former Swift `PallagoCore`, file for file.
 //! `api` is the contract with the screens; `App` implements it for the whole app.
 
 pub mod ap_client;

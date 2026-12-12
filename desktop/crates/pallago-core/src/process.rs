@@ -1,4 +1,4 @@
-//! The real child process behind `seams::Launcher` (Swift `HelperProcess` and `PlayProcess`).
+//! The real child process behind `seams::Launcher` (the former Swift `HelperProcess` and `PlayProcess`).
 //! Each child gets a stdin writer that never blocks the caller, and a stdout reader that hands
 //! every line over as soon as it is written (issue #6).
 
@@ -19,6 +19,8 @@ pub type PlayProcess = ProcessLauncher;
 
 impl Launcher for ProcessLauncher {
     fn launch(&self, config: &HelperConfig) -> io::Result<Launched> {
+        // The data folder may not exist yet on first launch: Play and Host start before availability creates it.
+        std::fs::create_dir_all(&config.working_directory)?;
         let mut command = Command::new(&config.executable);
         command
             .args(&config.arguments)
@@ -262,6 +264,19 @@ mod tests {
         // Windows: cmd's ping inherits the pipe, so end of output waits until ping ends.
         let end = tokio::time::timeout(Duration::from_secs(10), lines.recv()).await;
         assert_eq!(end, Ok(None));
+    }
+
+    #[tokio::test]
+    async fn launch_creates_a_missing_working_directory() {
+        let dir = crate::testing::temp_dir("launch-cwd")
+            .join("missing")
+            .join("nested");
+        assert!(!dir.exists());
+        let mut config = shell("echo ok");
+        config.working_directory = dir.clone();
+        let (_channel, mut lines) = ProcessLauncher.launch(&config).expect("launch");
+        assert_eq!(lines.recv().await.as_deref(), Some("ok"));
+        assert!(dir.is_dir());
     }
 
     #[cfg(unix)]

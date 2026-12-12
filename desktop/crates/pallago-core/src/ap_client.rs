@@ -1,5 +1,5 @@
 //! The Archipelago WebSocket client: connects, runs the handshake, feeds every packet to the
-//! session reducer, and reconnects with back-off after a drop (Swift `APClient`).
+//! session reducer, and reconnects with back-off after a drop (the former Swift `APClient`).
 //!
 //! A WebSocket is a long-lived connection with message framing on top of TCP, so one "frame" here
 //! is one text message holding a JSON array of packets. Each `connect` call starts a "generation";
@@ -482,7 +482,7 @@ mod tests {
         tokio::spawn(async move { client.connect(address, "Bridge", None).await })
     }
 
-    /// Lets spawned tasks run until `cond` holds (Swift `waitUntil`). Each round sleeps on the
+    /// Lets spawned tasks run until `cond` holds (the former Swift `waitUntil`). Each round sleeps on the
     /// paused clock, which lets the back-off timers fire; a bare `yield_now` never would.
     async fn wait_until(cond: impl Fn() -> bool) {
         for _ in 0..20_000 {
@@ -493,7 +493,7 @@ mod tests {
         }
     }
 
-    /// Hands out the given helper channels in order and counts launches (Swift `Launcher`).
+    /// Hands out the given helper channels in order and counts launches (the former Swift `Launcher`).
     /// Once they run out it answers `None`: the helper isn't installed.
     fn helper_launch(
         channels: Vec<(Arc<FakeChannel>, Lines)>,

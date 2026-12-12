@@ -1,6 +1,6 @@
 //! The app: one `App` that implements `api::Backend` for the screens. It owns the services (the
 //! session store, availability, client, catalog, hosting and play) and turns every change into an
-//! `api::Event` snapshot for the sink. Port of the actions in Swift `JoinView`, `PlayerFileView`,
+//! `api::Event` snapshot for the sink. Ported from the actions in the former Swift `JoinView`, `PlayerFileView`,
 //! `HostView`, `PlayView` and `PallagoApp`.
 
 use crate::ap_client::{ApClient, WsConnector};
@@ -597,11 +597,19 @@ impl Inner {
         };
         let Some(game) = game else { return Ok(()) };
         let url = platform::core_download_url(self.os, &game.core_file);
-        let installed = match self.retroarch.cores_dir(retroarch.as_deref()) {
-            Some(dir) => platform::install_core(&*self.fetch, &url, &dir, &game.core_file)
-                .await
-                .is_ok(),
-            None => false,
+        let installed = match (
+            self.retroarch.cores_dir(retroarch.as_deref()),
+            self.retroarch.info_dir(retroarch.as_deref()),
+        ) {
+            (Some(cores), Some(info)) => {
+                platform::install_core(&*self.fetch, &url, &cores, &game.core_file)
+                    .await
+                    .is_ok()
+                    && platform::install_core_info(&*self.fetch, &info, &game.core_file)
+                        .await
+                        .is_ok()
+            }
+            _ => false,
         };
         self.refresh_setup();
         if installed {
@@ -781,7 +789,7 @@ impl Backend for App {
     }
 
     async fn join(&self, target: String, name: String, password: Option<String>) {
-        // A new join starts the tracker's filter over, as Swift's TrackerView does.
+        // A new join starts the tracker's filter over, as the former Swift TrackerView did.
         *lock(&self.inner.filter) = None;
         let mine = self.inner.join_generation.fetch_add(1, SeqCst) + 1;
         let inner = self.inner.clone();
@@ -1563,7 +1571,7 @@ mod tests {
             Some(draft.clone())
         );
 
-        // Swift's draftsAreRememberedPerGame: a new run of the app still has it.
+        // The former Swift draftsAreRememberedPerGame: a new run of the app still has it.
         let app_two = new_app(&dir, Some(make_helper(&dir)), &Recorder::new(), &parts);
         assert_eq!(
             app_two.player_file_draft("Pokemon Emerald".into()).await,
@@ -1815,6 +1823,11 @@ mod tests {
             200,
             zip_with("nightly/mgba_libretro.so", b"core bytes"),
         );
+        parts.fetch.answer(
+            platform::CORE_INFO_URL,
+            200,
+            zip_with("mgba_libretro.info", b"info text"),
+        );
         let sink = Recorder::new();
         let app = new_app(&dir, Some(make_helper(&dir)), &sink, &parts);
 
@@ -1825,6 +1838,8 @@ mod tests {
         app.play_install_core().await.unwrap();
         let core = home.join(".config/retroarch/cores/mgba_libretro.so");
         assert_eq!(fs::read(&core).unwrap(), b"core bytes");
+        let info = home.join(".config/retroarch/cores/mgba_libretro.info");
+        assert_eq!(fs::read(&info).unwrap(), b"info text");
 
         // A download the server refuses gives the sentence the player is shown.
         let mut refused = Parts::new(&home);
@@ -1838,6 +1853,28 @@ mod tests {
         app_refused.play_choose_retroarch(RETROARCH.into()).await;
         assert_eq!(
             app_refused.play_install_core().await,
+            Err(CORE_INSTALL_FAILED.to_string())
+        );
+
+        // The core downloads but its info file doesn't: the install still counts as failed.
+        let mut no_info = Parts::new(&home);
+        no_info.present = vec![PathBuf::from(RETROARCH)];
+        no_info.fetch.answer(
+            &url,
+            200,
+            zip_with("nightly/mgba_libretro.so", b"core bytes"),
+        );
+        no_info
+            .fetch
+            .answer(platform::CORE_INFO_URL, 404, Vec::new());
+        let app_no_info = new_app(&dir, Some(make_helper(&dir)), &Recorder::new(), &no_info);
+        app_no_info
+            .play_open("/patches/linked.apemerald".into())
+            .await
+            .unwrap();
+        app_no_info.play_choose_retroarch(RETROARCH.into()).await;
+        assert_eq!(
+            app_no_info.play_install_core().await,
             Err(CORE_INSTALL_FAILED.to_string())
         );
     }
@@ -1882,10 +1919,11 @@ mod tests {
         let dir = temp_dir("play-start");
         let home = dir.join("home");
         let core = home.join(".config/retroarch/cores/mgba_libretro.so");
+        let info = home.join(".config/retroarch/cores/mgba_libretro.info");
         let good = dir.join("emerald.good.gba");
         fs::write(&good, "rom").unwrap();
         let mut parts = Parts::new(&home);
-        parts.present = vec![PathBuf::from(RETROARCH), core.clone()];
+        parts.present = vec![PathBuf::from(RETROARCH), core.clone(), info];
         parts.connector = FakeConnector::new(vec![FakeTransport::new(&HANDSHAKE, false)], &[]);
         let connector = parts.connector.clone();
         let sink = Recorder::new();

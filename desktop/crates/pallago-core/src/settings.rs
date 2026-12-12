@@ -1,4 +1,4 @@
-//! Pallago's remembered choices (Swift `UserDefaults` and the per-view stores), kept in one JSON
+//! Pallago's remembered choices (the former Swift `UserDefaults` and the per-view stores), kept in one JSON
 //! file in the data folder. A save writes a temp file and renames it over the old one, so a
 //! crash mid-write leaves the previous file intact.
 

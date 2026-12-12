@@ -1,5 +1,5 @@
 //! The availability helper's life cycle: starts it for the session's game, sends it the items
-//! received so far, and turns its answers into `Availability` (Swift `AvailabilityService`).
+//! received so far, and turns its answers into `Availability` (the former Swift `AvailabilityService`).
 //!
 //! It is driven by `session_changed`, which the app calls after every change to the session. The
 //! helper's stdout is read on a spawned task, so `session_changed` and `stop` must be called
@@ -312,7 +312,7 @@ mod tests {
     use serde_json::json;
     use std::collections::VecDeque;
 
-    /// Hands out the given channels in order and counts launches (Swift `Launcher`). Once they run
+    /// Hands out the given channels in order and counts launches (the former Swift `Launcher`). Once they run
     /// out it answers `None`: the helper isn't installed.
     #[derive(Default)]
     struct Launcher {
@@ -378,7 +378,7 @@ mod tests {
         store.lock().unwrap().availability.clone()
     }
 
-    /// Lets spawned tasks run until `done` holds (Swift `eventually`), at most 200 turns.
+    /// Lets spawned tasks run until `done` holds (the former Swift `eventually`), at most 200 turns.
     async fn eventually(done: impl Fn() -> bool) {
         for _ in 0..200 {
             if done() {

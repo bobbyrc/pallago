@@ -1,5 +1,5 @@
-//! The availability helper's wire types, notes and `HelperConfig` functions (Swift `Helper.swift`,
-//! `HelperConfig` in `AvailabilityService.swift` and `HelperConfig+Script.swift`). `Availability`
+//! The availability helper's wire types, notes and `HelperConfig` functions (the former Swift `Helper`,
+//! `HelperConfig` in the former Swift `AvailabilityService` and `HelperConfig+Script`). `Availability`
 //! is FROZEN; the unit implements the rest.
 
 use crate::packets::NetworkItem;
@@ -18,7 +18,7 @@ pub enum Availability {
     Ready(BTreeSet<i64>),
 }
 
-/// What Pallago asks the helper, one JSON line each (Swift `HelperRequest`).
+/// What Pallago asks the helper, one JSON line each (the former Swift `HelperRequest`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum HelperRequest {
     Start {
@@ -32,7 +32,7 @@ pub enum HelperRequest {
     Items(Vec<NetworkItem>),
 }
 
-/// Encodes one request as compact JSON with sorted keys (Swift `encodeHelperRequest`).
+/// Encodes one request as compact JSON with sorted keys (the former Swift `encodeHelperRequest`).
 pub fn encode_helper_request(request: &HelperRequest) -> String {
     let value = match request {
         HelperRequest::Start {
@@ -61,7 +61,7 @@ pub fn encode_helper_request(request: &HelperRequest) -> String {
     value.to_string()
 }
 
-/// One line the helper printed (Swift `HelperEvent`).
+/// One line the helper printed (the former Swift `HelperEvent`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HelperEvent {
     Available(BTreeSet<i64>),
@@ -89,7 +89,7 @@ pub fn decode_helper_event(line: &str) -> Option<HelperEvent> {
     }
 }
 
-/// The sentences shown when availability is off or pending (Swift `AvailabilityNote`).
+/// The sentences shown when availability is off or pending (the former Swift `AvailabilityNote`).
 pub struct AvailabilityNote;
 
 impl AvailabilityNote {
@@ -110,7 +110,7 @@ impl AvailabilityNote {
     }
 }
 
-/// Stores the helper's answer in the session (Swift `apply(_:to:)` for `HelperEvent`).
+/// Stores the helper's answer in the session (the former Swift `apply(_:to:)` for `HelperEvent`).
 pub fn apply_helper_event(event: &HelperEvent, state: &mut SessionState) {
     state.availability = match event {
         HelperEvent::Available(ids) => Availability::Ready(ids.clone()),
@@ -299,7 +299,7 @@ mod tests {
         );
         assert_eq!(decode_helper_event("found cached multiworld!"), None);
         assert_eq!(decode_helper_event(r#"{"event":"later"}"#), None);
-        // Swift: an unavailable line without a reason says "failed"; available without locations is nothing.
+        // As the former Swift code did: an unavailable line without a reason says "failed"; available without locations is nothing.
         assert_eq!(
             decode_helper_event(r#"{"event":"unavailable"}"#),
             Some(HelperEvent::Unavailable {

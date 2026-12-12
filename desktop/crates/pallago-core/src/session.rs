@@ -1,4 +1,4 @@
-//! The session state and its pure reducer `apply` (Swift `Session.swift`). `SessionState` is
+//! The session state and its pure reducer `apply` (the former Swift `Session`). `SessionState` is
 //! FROZEN; the unit implements everything else in this file.
 
 use crate::api::ConnectionStatus;
@@ -380,7 +380,7 @@ pub fn session_view(state: &SessionState, filter: TrackerFilter) -> SessionView 
     }
 }
 
-/// The base state most session and tracker tests start from (Swift `makeBase()`).
+/// The base state most session and tracker tests start from (the former Swift `makeBase()`).
 #[cfg(test)]
 pub(crate) fn make_base() -> SessionState {
     let mut state = SessionState::default();
