@@ -1,8 +1,6 @@
 # Pallago desktop (Rust)
 
-`desktop/` is the Rust and Tauri rewrite of Pallago. Wave 1 holds the `pallago-core` crate in
-`crates/pallago-core/`: Pallago's logic with no UI. It is a port of the Swift code in
-`app/Sources/PallagoCore`.
+`desktop/` is Pallago's app: Rust and Tauri 2. `crates/pallago-core/` holds the logic with no UI, `src-tauri/` the window shell, and `ui/` the Svelte screens.
 
 - Design: `docs/superpowers/specs/2026-12-12-cross-platform-rust-design.md`
 - Plan: `docs/superpowers/plans/2026-12-12-core.md`
