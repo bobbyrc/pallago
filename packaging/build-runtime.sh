@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds build/runtime/{python,Archipelago,helper}: exactly what goes into Contents/Resources.
+# Builds build/runtime/{python,Archipelago,helper,bridge}: exactly what goes into Contents/Resources.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -11,7 +11,7 @@ DEV="$ROOT/helper/.dev"
 B="$ROOT/build"
 RT="$B/runtime"
 rm -rf "$B/stage-arm64" "$B/stage-x86_64" "$RT"   # fuse can leave a partial output dir behind
-mkdir -p "$B/py" "$RT/Archipelago" "$RT/helper"
+mkdir -p "$B/py" "$RT/Archipelago" "$RT/helper" "$RT/bridge"
 
 mkdir -p "$B"
 # Cython only builds _speedups (below). Its arm64 and x86_64 wheels differ in file names, so it cannot be fused.
@@ -51,8 +51,9 @@ case "$archs" in *arm64*x86_64*|*x86_64*arm64*) ;; *) echo "_speedups is not uni
 for f in helper/*.py; do   # every helper script; tests stay out of the bundle
   case "${f##*/}" in test_*) ;; *) cp "$f" "$RT/helper/" ;; esac
 done
+cp bridge/ra_bizhawk_bridge.py "$RT/bridge/"   # beside helper/, so HelperConfig.running("../bridge/...") finds it
 
-"$RT/python/bin/python3.13" -m compileall -q -j0 --invalidation-mode unchecked-hash "$RT/python" "$RT/Archipelago" "$RT/helper"
+"$RT/python/bin/python3.13" -m compileall -q -j0 --invalidation-mode unchecked-hash "$RT/python" "$RT/Archipelago" "$RT/helper" "$RT/bridge"
 
-du -sh "$RT/python" "$RT/Archipelago" "$RT/helper"
+du -sh "$RT/python" "$RT/Archipelago" "$RT/helper" "$RT/bridge"
 touch "$RT/.complete"   # last step: build-app.sh treats a runtime without it as partial

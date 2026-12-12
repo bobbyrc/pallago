@@ -4,7 +4,7 @@ A native macOS client and tracker for [Archipelago](https://archipelago.gg) mult
 
 Archipelago ships no macOS build, and many of its games need BizHawk, which doesn't run on a Mac.
 Pallago's goal is one download: connect to a room, see what you've checked and what you can reach
-next, and (later) patch your ROM and launch the emulator, without installing Python or building
+next, and patch your ROM and launch the emulator, without installing Python or building
 anything.
 
 ## Status
@@ -13,11 +13,15 @@ Early, and not released yet.
 
 | Works today | Not yet |
 |---|---|
-| Joining a room as a tracker, with reconnect and back-off | Chat, hints, item lists |
-| Tracker window: checks by region, Available / All / Done filters, Activity list, light and dark | Compact mode, getting-started flow |
+| **Home**: drop a patch file, or choose Join a game, Make my player file or Host a game; recent rooms with Resume | Compact mode |
+| **Join**: paste an archipelago.gg room link or an address, then pick your name from the room's players | Chat, hints, item lists |
+| **Make my player file**: for any game the bundled Archipelago ships; list, set and dict options keep their defaults | Editing list, set and dict options |
+| **Host a game**: on archipelago.gg (with a share link) or on this Mac (same Wi-Fi or a forwarded port 38281, optional password; stops on quit) | The archipelago.gg upload path is unverified against the live site |
+| **Play** a **Pokémon Emerald** patch file: a checklist (RetroArch, the mGBA core, your ROM, plain or zipped, checked and remembered; the room address when the patch lacks it), then Play patches the game, opens RetroArch, links it through the bridge and joins the tracker | Other emulated games; a room password at Play; noticing RetroArch closing after launch |
+| Joining a room as a tracker, with reconnect and back-off | |
+| Tracker window: checks by region, Available / All / Done filters, Activity list, light and dark | |
 | Which checks are reachable now ("available") for **Pokémon Emerald** | Availability for other games (they show a plain "can't work this out" note) |
-| A universal, Developer ID signed, notarized `Pallago.app` that bundles its own Python | ROM patching, emulator launch, SNI |
-| A RetroArch bridge (`bridge/`) that lets Archipelago's BizHawk clients run against RetroArch | Bundling the bridge into the app |
+| A universal, Developer ID signed, notarized `Pallago.app` that bundles its own Python and the RetroArch bridge, and opens `.apemerald` files from Finder | SNI (SNES games) |
 
 The design is in [`docs/design.md`](docs/design.md) (architecture) and
 [`docs/superpowers/specs/`](docs/superpowers/specs/) (UI).
@@ -31,7 +35,9 @@ Pallago.app
 └─ Contents/Resources
      ├─ python/                        Python 3.13, universal2
      ├─ Archipelago/                   pinned Archipelago source + Universal Tracker
-     └─ helper/availability_helper.py  newline-delimited JSON on stdin/stdout
+     ├─ helper/availability_helper.py  newline-delimited JSON on stdin/stdout
+     ├─ helper/play.py                 reads patch files, checks and patches the ROM, runs the game client
+     └─ bridge/ra_bizhawk_bridge.py    lets Archipelago's BizHawk client talk to RetroArch
 ```
 
 The app sends the helper the room's slot data and every item received. The helper rebuilds the
@@ -108,7 +114,7 @@ The scripts under `packaging/` do the work:
 | `app/` | Swift package. `Pallago` is the SwiftUI app; `PallagoCore` holds the protocol client, session state and availability service |
 | `helper/` | The Python availability helper, its adapters, tests and dev setup |
 | `packaging/` | Runtime fusing, app assembly, signing, notarization |
-| `bridge/` | The RetroArch bridge for Archipelago's BizHawk clients, standalone for now |
+| `bridge/` | The RetroArch bridge for Archipelago's BizHawk clients, bundled into the app |
 | `docs/` | Design docs, UI spec and mockups, implementation plans, screenshots |
 
 ## CI

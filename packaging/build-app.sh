@@ -11,7 +11,7 @@ APP="$ROOT/build/Pallago.app"
 C=build/runtime/.complete
 rebuild=0
 [ -f "$C" ] || rebuild=1
-for f in helper/pins.env helper/setup-dev.sh helper/*.py packaging/build-runtime.sh packaging/fuse.py; do
+for f in helper/pins.env helper/setup-dev.sh helper/*.py bridge/ra_bizhawk_bridge.py packaging/build-runtime.sh packaging/fuse.py; do
   case "${f##*/}" in test_*) continue ;; esac   # the same helper files build-runtime.sh copies
   [ "$f" -nt "$C" ] && rebuild=1
 done

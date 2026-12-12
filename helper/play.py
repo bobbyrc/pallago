@@ -1,0 +1,127 @@
+"""One-shot and long-running jobs for the Play flow, run by the app with the bundled Python.
+
+CLI, one subcommand per call:
+
+  play.py info <patch>                  prints one JSON line, the patch file's manifest:
+                                        {"game", "player_name", "server", "base_checksum", "result_file_ending"}
+  play.py rom <patch> <rom>             checks the ROM is the one the patch needs; prints {"ok": true}
+  play.py patch <patch> <rom> <output>  writes the patched game to <output> with Archipelago's own patch code;
+                                        prints {"ok": true}
+
+A <rom> is the game file itself or a .zip holding exactly one game file.
+  play.py client <address>              runs Archipelago's BizHawk Client headless against the room at <address>,
+                                        talking to the game through the RetroArch bridge; runs until stopped
+
+Every failure prints {"error": "<plain words>"} as the last line of stdout and exits 1.
+"""
+
+import hashlib
+import json
+import os
+import sys
+import zipfile
+
+
+class PlayError(Exception):
+    """A failure the player can act on; its message is shown as is."""
+
+
+def read_manifest(patch: str) -> dict:
+    try:
+        with zipfile.ZipFile(patch) as z:
+            manifest = json.loads(z.read("archipelago.json"))
+    except (OSError, KeyError, zipfile.BadZipFile, ValueError) as e:
+        raise PlayError("This isn't an Archipelago patch file, or it is damaged.") from e
+    if not isinstance(manifest, dict):
+        raise PlayError("This isn't an Archipelago patch file, or it is damaged.")
+    if not manifest.get("game") or not manifest.get("player_name"):
+        raise PlayError("This patch file doesn't say which game or player it is for.")
+    return {
+        "game": manifest["game"],
+        "player_name": manifest["player_name"],
+        "server": manifest.get("server") or "",
+        "base_checksum": manifest.get("base_checksum") or "",
+        "result_file_ending": manifest.get("result_file_ending") or "",
+    }
+
+
+def use_user_dir() -> None:
+    # Archipelago caches these paths on first use, so set them before anything else reads them.
+    if user_dir := os.environ.get("PALLAGO_AP_USER_DIR"):
+        os.makedirs(user_dir, exist_ok=True)
+        import Utils
+        Utils.user_path.cached_path = Utils.home_path.cached_path = user_dir
+
+
+def read_rom(manifest: dict, rom: str) -> bytes:
+    """The ROM's bytes, from the file or from the one game file inside a zip, checked against the patch."""
+    game = manifest["game"]
+    try:
+        if zipfile.is_zipfile(rom):
+            with zipfile.ZipFile(rom) as z:
+                ending = manifest["result_file_ending"].lower()
+                names = [n for n in z.namelist() if not n.startswith("__MACOSX/") and n.lower().endswith(ending)]
+                if len(names) != 1:
+                    raise PlayError(f"That zip should hold exactly one {game} ROM ({ending} file).")
+                data = z.read(names[0])
+        else:
+            with open(rom, "rb") as f:
+                data = f.read()
+    except (OSError, zipfile.BadZipFile) as e:
+        raise PlayError(f"Couldn't read that ROM: {e}") from e
+    if manifest["base_checksum"] and hashlib.md5(data).hexdigest() != manifest["base_checksum"]:
+        raise PlayError(f"That ROM isn't the version {game} needs.")
+    return data
+
+
+def patch(patch_file: str, rom: str, output: str) -> None:
+    manifest = read_manifest(patch_file)
+    rom_bytes = read_rom(manifest, rom)
+    use_user_dir()
+    import worlds  # registers every world's patch handler
+    from worlds.Files import AutoPatchRegister
+    handler = AutoPatchRegister.get_handler(patch_file)
+    if handler is None:
+        raise PlayError(f"Pallago can't patch {manifest['game']} games yet.")
+    container = handler(patch_file)
+    # Feed the player's ROM in directly instead of through host.yaml's rom_file setting.
+    handler.source_data = rom_bytes
+    os.makedirs(os.path.dirname(output) or ".", exist_ok=True)
+    container.patch(output)
+
+
+def client(address: str) -> None:
+    sys.argv = [sys.argv[0], "--nogui"]  # Utils reads --nogui from argv when first imported
+    use_user_dir()
+    import worlds  # noqa: F401  every world's BizHawk handler registers on import
+    from worlds._bizhawk.context import launch
+    launch("--nogui", "--connect", address)
+
+
+def main(argv: list[str]) -> int:
+    try:
+        match argv:
+            case ["info", patch_file]:
+                print(json.dumps(read_manifest(patch_file)))
+            case ["rom", patch_file, rom]:
+                read_rom(read_manifest(patch_file), rom)
+                print(json.dumps({"ok": True}))
+            case ["patch", patch_file, rom, output]:
+                patch(patch_file, rom, output)
+                print(json.dumps({"ok": True}))
+            case ["client", address]:
+                client(address)
+            case _:
+                raise PlayError("usage: play.py info|rom|patch|client ...")
+    except PlayError as e:
+        print(json.dumps({"error": str(e)}), flush=True)
+        return 1
+    except Exception as e:  # anything else is a bug or a broken install; still answer in one line
+        print(f"{type(e).__name__}: {e}", file=sys.stderr)
+        print(json.dumps({"error": f"Something went wrong: {e}"}), flush=True)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
