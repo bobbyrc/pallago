@@ -1,0 +1,383 @@
+//! The contract between Pallago's Rust side and its screens. FROZEN for wave 1: change it only
+//! through the coordinator. `desktop/ui/src/lib/api.ts` mirrors it field for field.
+//!
+//! Rust owns all state. Screens call `Backend` methods (Tauri commands of the same snake_case
+//! name in wave 2) and render the snapshots that arrive as `Event`s. Every `Err(String)` is one
+//! plain sentence, fit to show the player as is.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+// ---------- Events: whole snapshots, sent whenever the area changes ----------
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum Event {
+    Session(SessionView),
+    Host(HostView),
+    Play(PlayView),
+}
+
+pub trait EventSink: Send + Sync + 'static {
+    fn emit(&self, event: Event);
+}
+
+// ---------- Session and tracker ----------
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ConnectionStatus {
+    Idle,
+    Connecting,
+    Connected,
+    Reconnecting,
+    Refused { message: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum AvailabilityView {
+    /// `note` is "" when there is nothing to say yet.
+    Off {
+        note: String,
+    },
+    Working,
+    Ready,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TrackerFilter {
+    Available,
+    All,
+    Left,
+    Done,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckView {
+    pub id: i64,
+    pub name: String,
+    pub done: bool,
+    pub available: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegionView {
+    pub name: String,
+    pub done: usize,
+    pub available: usize,
+    pub total: usize,
+    pub checks: Vec<CheckView>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ActivityKind {
+    Received,
+    Sent,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityView {
+    pub id: i64,
+    pub kind: ActivityKind,
+    pub item: String,
+    pub other_player: String,
+    /// Unix time in milliseconds.
+    pub at_ms: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionView {
+    pub status: ConnectionStatus,
+    pub room: String,
+    pub game: String,
+    pub slot_name: String,
+    pub done_count: usize,
+    pub total_count: usize,
+    pub finished: bool,
+    pub availability: AvailabilityView,
+    pub filter: TrackerFilter,
+    /// Already filtered by `filter`.
+    pub regions: Vec<RegionView>,
+    /// Newest first, at most 200.
+    pub activity: Vec<ActivityView>,
+}
+
+// ---------- Join and recent rooms ----------
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomPlayer {
+    pub name: String,
+    pub game: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomLookup {
+    /// What `join` takes: the canonical room link, or a host:port address.
+    pub target: String,
+    /// `None` for a bare address, whose players can't be listed.
+    pub players: Option<Vec<RoomPlayer>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentRoom {
+    pub target: String,
+    pub name: String,
+    pub game: String,
+}
+
+// ---------- Player file ----------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OptionKind {
+    Toggle,
+    Choice,
+    Range,
+    Text,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NamedValue {
+    pub value: Value,
+    pub label: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameOption {
+    pub key: String,
+    pub name: String,
+    pub description: String,
+    #[serde(rename = "type")]
+    pub kind: OptionKind,
+    pub default: Value,
+    /// Choice: the values. Text: suggestions.
+    pub choices: Option<Vec<NamedValue>>,
+    pub min: Option<i64>,
+    pub max: Option<i64>,
+    /// Range: values with a name, such as "random".
+    pub named: Option<Vec<NamedValue>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameOptionGroup {
+    pub name: String,
+    pub collapsed: bool,
+    pub options: Vec<GameOption>,
+}
+
+/// `OptionLayout.split` from the Swift app: the common options first, the rest grouped.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OptionsLayout {
+    pub game: String,
+    pub common: Vec<GameOption>,
+    pub more: Vec<GameOptionGroup>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerFileDraft {
+    pub name: String,
+    /// Only options moved off their default.
+    pub changes: Map<String, Value>,
+    pub saved_to: Option<String>,
+}
+
+// ---------- Host ----------
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostPlayer {
+    pub id: String,
+    pub file: String,
+    pub name: String,
+    pub game: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum HostRoute {
+    /// archipelago.gg runs the game.
+    Website,
+    /// This computer runs it, reachable from the network. "" means no password.
+    ThisComputer { password: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostedGame {
+    pub link: String,
+    pub address: String,
+    /// Where this computer's own client connects: pass it to `join`.
+    pub join_address: String,
+    pub password: Option<String>,
+    pub on_this_computer: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum HostPhase {
+    Collecting,
+    Reading,
+    Creating {
+        message: String,
+    },
+    Hosted {
+        game: HostedGame,
+    },
+    Failed {
+        message: String,
+        player: Option<String>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostView {
+    pub players: Vec<HostPlayer>,
+    pub problems: Vec<String>,
+    pub phase: HostPhase,
+    pub busy: bool,
+}
+
+// ---------- Play ----------
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchInfo {
+    pub path: String,
+    pub game: String,
+    pub player_name: String,
+    /// "" when the patch file names no server.
+    pub server: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChecklistRow {
+    Unsupported,
+    RoomAddress,
+    RetroArch,
+    Core,
+    Rom,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChecklistItem {
+    pub row: ChecklistRow,
+    pub done: bool,
+    pub title: String,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum StepState {
+    Waiting,
+    Running,
+    Done,
+    Failed { message: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchStepView {
+    /// Patch, RetroArch, link, join: titles as the Swift app shows them.
+    pub title: String,
+    pub state: StepState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayView {
+    pub patch: PatchInfo,
+    pub checklist: Vec<ChecklistItem>,
+    pub can_play: bool,
+    pub steps: Vec<LaunchStepView>,
+    pub running: bool,
+}
+
+// ---------- Commands ----------
+
+/// Everything the screens can ask for. Paths are absolute, as plain strings. File and folder
+/// pickers are not here: the screens open them (`api.ts` `Shell`) and pass the chosen path in.
+#[allow(async_fn_in_trait)]
+pub trait Backend {
+    // Session and tracker. State arrives as `Event::Session`.
+    async fn session(&self) -> SessionView;
+    async fn set_tracker_filter(&self, filter: TrackerFilter);
+
+    // Join. `join` returns at once; progress and refusals arrive as `Event::Session`.
+    async fn look_up_room(&self, input: String) -> Result<RoomLookup, String>;
+    async fn join(&self, target: String, name: String, password: Option<String>);
+    async fn disconnect(&self);
+    async fn recent_rooms(&self) -> Vec<RecentRoom>;
+
+    // Player file.
+    async fn catalog_games(&self) -> Result<Vec<String>, String>;
+    async fn game_options(&self, game: String) -> Result<OptionsLayout, String>;
+    async fn player_name_problem(&self, name: String) -> Option<String>;
+    async fn player_file_draft(&self, game: String) -> Option<PlayerFileDraft>;
+    /// The file name to suggest in the save dialog.
+    async fn player_file_name(&self, game: String, name: String) -> String;
+    /// Writes the YAML to `path` and remembers the draft. `values` holds every option's value.
+    async fn save_player_file(
+        &self,
+        game: String,
+        name: String,
+        values: Map<String, Value>,
+        path: String,
+    ) -> Result<(), String>;
+
+    // Host. State arrives as `Event::Host`.
+    async fn host(&self) -> HostView;
+    async fn host_add(&self, paths: Vec<String>);
+    async fn host_remove(&self, id: String);
+    async fn host_create(&self, route: HostRoute);
+    async fn host_stop(&self);
+    async fn host_reset(&self);
+
+    // Play. State arrives as `Event::Play`.
+    async fn is_patch_file(&self, path: String) -> bool;
+    async fn play_open(&self, path: String) -> Result<PlayView, String>;
+    async fn play_choose_retroarch(&self, path: String);
+    async fn play_install_core(&self) -> Result<(), String>;
+    async fn play_choose_rom(&self, path: String);
+    async fn play_set_room_address(&self, address: String);
+    async fn play_start(&self);
+    async fn play_stop(&self);
+}
