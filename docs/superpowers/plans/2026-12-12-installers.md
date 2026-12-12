@@ -116,8 +116,8 @@ and no secrets.
 - [x] `packaging/linux/Containerfile` and `packaging/build-tauri-linux.sh`
 - [x] `packaging/build-tauri-windows.ps1` with the signing hook
 - [x] `.github/workflows/installers.yml`
-- [ ] CI green on the PR, artifacts downloadable
-- [ ] Separate review of the final diff against the acceptance criteria
+- [x] CI green on the PR, artifacts downloadable
+- [x] Separate review of the final diff against the acceptance criteria
 
 ## Not verified
 
@@ -133,4 +133,28 @@ and no secrets.
 
 ## Review
 
-(Filled in when the stream finishes.)
+- **CI evidence on PR #14.**
+  - Windows: the installer is unsigned and the signing dry run found signtool 10.0.26100 and the
+    dlib. It installed per-user to `%LOCALAPPDATA%\Pallago`, with `Pallago.lnk` in the Start
+    menu and `.apemerald` mapped to "Archipelago Patch". `smoke ok` from the install folder. A
+    second launch exited 0 and left the first one running. The uninstall removed the app and kept
+    `%APPDATA%\Pallago`.
+  - Linux: the `.deb` installed to `/usr/bin/pallago` and `/usr/lib/Pallago`, with `Exec=pallago %F`
+    and the MIME glob registered. `smoke ok` from the installed location. Launch and hand-over
+    passed under Xvfb, and the AppImage passed the same launch and a smoke check of its extracted
+    runtime. The glibc check measured 2.34.
+- **Separate review of the diff against the acceptance criteria.** Fixed from it:
+  - Docker needs `-f Containerfile`.
+  - The signtool search now skips the unsupported 20348 SDK.
+  - `Cargo.lock` now only adds the plugin. Cargo had also moved `dirs-sys` and `os_pipe` to a newer
+    `windows-sys`.
+
+  Not changed:
+  - Rootless Podman on `ubuntu-latest` works in CI.
+  - `bridge/` is not in the path filters, because the brief names the filters. Runtime CI still
+    covers a bridge-only change.
+  - The Windows launch uses the hosted runner's real profile, which is disposable.
+- **Fixed in CI:** under rootless Podman, the container's chown gave the installers to a sub-UID.
+  It now chowns only under Docker.
+- **Local:** `mise run test` passed. By the user's decision, a local amd64 Podman build is
+  optional; the one tried was stopped.

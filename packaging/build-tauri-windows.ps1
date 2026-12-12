@@ -33,7 +33,9 @@ function Get-SignSettings {
 function Get-SignTool {
   if ($env:PALLAGO_WIN_SIGNTOOL) { return $env:PALLAGO_WIN_SIGNTOOL }
   $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+  # Artifact Signing's dlib does not support the 20348 SDK's signtool (Microsoft's documented exception).
   $found = Get-ChildItem $kits -Directory -Filter '10.*' -ErrorAction SilentlyContinue |
+    Where-Object { ([version]$_.Name).Build -ne 20348 } |
     Sort-Object { [version]$_.Name } -Descending |
     ForEach-Object { Join-Path $_.FullName 'x64\signtool.exe' } |
     Where-Object { Test-Path $_ } | Select-Object -First 1

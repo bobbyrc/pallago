@@ -15,7 +15,7 @@ if [ "${PALLAGO_IN_CONTAINER:-}" != 1 ]; then
   rust="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' desktop/rust-toolchain.toml)"
   [ -n "$rust" ] || { echo "build-tauri-linux: no channel in desktop/rust-toolchain.toml" >&2; exit 1; }
   image="pallago-linux-build:rust-$rust"
-  "$engine" build --platform linux/amd64 --build-arg "RUST_VERSION=$rust" -t "$image" packaging/linux
+  "$engine" build --platform linux/amd64 --build-arg "RUST_VERSION=$rust" -t "$image" -f packaging/linux/Containerfile packaging/linux
   mkdir -p build/installers
   # In a git worktree, .git is a file naming the main repository's git folder: mount that at the same path.
   git_common="$(cd "$(git rev-parse --git-common-dir)" && pwd)"
