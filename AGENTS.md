@@ -1,62 +1,75 @@
 # Agent guide: Pallago
 
-A native macOS Archipelago client and tracker. A SwiftUI app plus a bundled Python helper that
-runs Archipelago and Universal Tracker. Read `README.md` for the overview and the commands.
-Design intent lives in `docs/design.md` and `docs/superpowers/specs/`. Decisions already made are
-recorded in `docs/superpowers/plans/`, so check there before you re-litigate one.
+A cross-platform Archipelago client and tracker for macOS, Windows and Linux: a Rust and Tauri 2
+app plus a bundled Python helper that runs Archipelago and Universal Tracker. Read `README.md` for
+the overview and the commands. Design intent lives in `docs/design.md` and `docs/superpowers/specs/`.
+Decisions already made are recorded in `docs/superpowers/plans/`, so check there before you
+re-litigate one.
 
 ## Commands
 
-- `mise run test` is the full check: Swift Testing, helper `unittest` and packaging `unittest`.
-  Run it before every commit. CI runs the same thing.
+- `mise run test` is the full check: Rust fmt, clippy and tests, the screens' type check, component
+  tests and Playwright, helper `unittest` and packaging `unittest`. Run it before every commit.
+  CI runs the same thing and fails if the tree is dirty afterwards.
 - `mise run setup` once per checkout, because the helper tests need `helper/.dev`.
 - Use `mise run dev` or `mise run room` to see a change against a real room. `/send <player> <item>`
   in the room console gives items.
-- Swift needs Xcode's toolchain. Outside mise, set
-  `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`. Errors such as "plugin for module
-  'TestingMacros' not found" mean it is missing.
+- After a visible screen change, run `mise run screenshots` and commit the PNGs in
+  `desktop/ui/screenshots/`.
 
 ## Code map
 
-- `app/Sources/PallagoCore/`, the logic. Keep it UI-free and covered by tests.
-  - `APClient` handles the WebSocket and reconnects.
-  - `Session` holds `apply(packet, to: &state)`, a pure state reducer.
-  - `AvailabilityService` supervises the helper.
-  - `Helper` holds the process and the wire types.
-- `app/Sources/Pallago/` holds the SwiftUI views and the `--demo` and `--probe` entry points.
+- `desktop/crates/pallago-core/src/`, the logic. Keep it UI-free and covered by tests.
+  - `ap_client.rs` handles the WebSocket, the handshake and reconnects.
+  - `session.rs` holds `apply(packet, state)`, a pure state reducer.
+  - `availability.rs` is the availability supervisor: it runs the helper and retires it.
+  - `helper.rs` holds the helper's wire types and launch config.
+  - `process.rs` is the child process and its line reader.
+  - `platform.rs` holds the OS-specific paths, RetroArch discovery and launch.
+  - `play_supervisor.rs` starts and stops the game's processes; `play_checklist.rs` is the Play
+    checklist.
+  - `api.rs` is the contract with the screens; `app.rs` implements it for the whole app.
+  - `seams.rs` defines the traits for processes, sockets, HTTP and the OS; `testing.rs` holds the
+    shared fakes.
+  - Also `catalog.rs`, `host.rs`, `room_link.rs`, `regions.rs`, `settings.rs` and `packets.rs`.
+- `desktop/src-tauri/` is the window shell and the Tauri commands (`src/main.rs`).
+- `desktop/ui/` holds the Svelte screens. `e2e/states.ts` lists every screen state.
 - `helper/availability_helper.py` speaks newline-delimited JSON on stdin and stdout.
   `helper/adapters.py` turns slot data into one game's options.
-- `packaging/` builds the runtime, assembles and signs the app, and notarizes it.
+- `packaging/` builds the Python runtime, the per-OS installers, and signs and notarizes them.
 
 ## Behaviour that is easy to break
 
 - **The server sends the initial `ReceivedItems` only if the slot already has items.** It arrives
   in the same frame, right after `Connected`. Don't assume an empty list arrives.
-- **Once the helper has replied `unavailable`, it ignores later `items` requests.** The service
-  retires the helper at that point and keeps the room key, so it doesn't relaunch on every frame.
-  Every `items` request must get a reply within 30 s, or the service marks availability failed.
-- **The app bundle is read-only at runtime.** Archipelago's writes go to
-  `~/Library/Application Support/Pallago/Archipelago`, through `PALLAGO_AP_USER_DIR`. Bytecode is
-  precompiled, and the helper runs with `PYTHONDONTWRITEBYTECODE=1`.
-- **Packaged and dev builds use different settings domains.** Inside an `.app` the domain is
-  `io.github.bobbyrc.pallago`. Under `swift run` it is `Pallago`.
-- **An `.app` never falls back to the dev helper in `helper/.dev`.** Only `swift run` does.
-- **Signing:** sign every Mach-O under `Contents/Resources` one by one, then the app. Never use
-  `codesign --deep`. No entitlements are needed under the hardened runtime, so add one only with
-  evidence.
+- **Once the helper has replied `unavailable`, it ignores later `items` requests.** The availability
+  supervisor retires the helper at that point and keeps the room key, so it doesn't relaunch on
+  every frame. Every `items` request must get a reply within 30 s, or the supervisor marks
+  availability failed.
+- **The installed app is read-only at runtime.** Archipelago's writes go to the per-user app data
+  folder, through `PALLAGO_AP_USER_DIR`. Bytecode is precompiled, and the helper runs with
+  `PYTHONDONTWRITEBYTECODE=1`.
+- **A packaged app never falls back to the dev helper in `helper/.dev`.** Only debug builds
+  (`mise run app`, `mise run dev`) do.
+- **Signing:** sign every Mach-O under the app's resources one by one, then the app. Never use
+  `codesign --deep`. `packaging/sign-macos.sh` does this. No entitlements are needed under the
+  hardened runtime, so add one only with evidence.
 - **Pins:** change versions in `helper/pins.env`. Editing pins, the helper or the runtime scripts
-  makes the next `build-app.sh` rebuild the runtime, which takes minutes.
+  makes the next installer build rebuild the runtime, which takes minutes.
+- **On macOS, RetroArch starts through LaunchServices (`open`), so macOS charges its file access to
+  RetroArch, not Pallago (issue #7).**
+- **Tests write only to temp dirs and bind 127.0.0.1.**
 
 ## Conventions
 
-- Tests come first for behaviour changes. Reuse the fakes in `app/Tests/PallagoCoreTests`
-  (`FakeChannel`, `ManualSleeper`, `FakeTransport` and `makeBase()`). Make timer tests
-  deterministic with `ManualSleeper` rather than real sleeps.
-- `swift build` must stay free of warnings. Swift 6 strict concurrency is on.
+- Tests come first for behaviour changes. Reuse the fakes in `testing.rs`. Make timer tests
+  deterministic with tokio's paused clock (`#[tokio::test(start_paused = true)]`), not real sleeps.
+- Rust: `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` must stay clean.
 - Write commit subjects in the imperative with a type prefix (`feat:`, `fix:`, `chore:`, `docs:`,
   `ci:`), and explain why in the body.
 - Never commit secrets. Signing and notarization credentials live in the login keychain: the
   Developer ID certificate and the `pallago-notary` profile.
-- `build/`, `helper/.dev/` and `app/.build/` are generated and gitignored.
+- `build/`, `helper/.dev/`, `desktop/target/`, `desktop/ui/node_modules/` and `test-results/` are
+  generated and gitignored.
 - CI runs on a self-hosted runner and the repository is public. Never add workflow triggers that
   run untrusted code without approval, such as `pull_request_target`.
