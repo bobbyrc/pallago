@@ -51,6 +51,7 @@ class RetroArch:
         self.addr = (host, port)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setblocking(False)
+        self.sock.bind(("", 0))  # what POSIX does on the first sendto; Windows can't recv on an unbound socket
 
     async def send(self, cmds: list[str], timeout: float = 1.0) -> list[str]:
         """Sends commands back to back, so RetroArch handles them in one frame; returns the replies in order."""
