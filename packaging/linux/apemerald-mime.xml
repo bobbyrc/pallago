@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Teaches the desktop that *.apemerald files are Archipelago patches, so Pallago's .desktop entry can open them. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-apemerald">
+    <comment>Pokémon Emerald Archipelago Patch</comment>
+    <glob pattern="*.apemerald"/>
+  </mime-type>
+</mime-info>

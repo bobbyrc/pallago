@@ -45,6 +45,7 @@
         "description": "Pokémon Emerald Archipelago Patch",
         "role": "Viewer",
         "rank": "Owner",
+        "mimeType": "application/x-apemerald",
         "exportedType": {
           "identifier": "io.github.bobbyrc.pallago.apemerald",
           "conformsTo": ["public.data"]

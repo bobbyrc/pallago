@@ -1,0 +1,33 @@
+# The Linux build environment for packaging/build-tauri-linux.sh: Ubuntu 22.04, so the app and the
+# runtime's compiled parts need no newer glibc than 2.35. Tauri 2 needs WebKitGTK 4.1, which 22.04
+# is the oldest Ubuntu to ship. Build it with the folder as context:
+#   podman build --platform linux/amd64 --build-arg RUST_VERSION=<desktop/rust-toolchain.toml> packaging/linux
+FROM docker.io/library/ubuntu:22.04
+
+ARG RUST_VERSION
+ARG NODE_MAJOR=24
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential ca-certificates curl file git patchelf xdg-utils xz-utils \
+      libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev \
+      libssl-dev libxdo-dev libayatana-appindicator3-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# Node from nodejs.org: the newest release of the major version mise.toml pins.
+RUN v="$(curl -fsSL https://nodejs.org/dist/latest-v${NODE_MAJOR}.x/SHASUMS256.txt | sed -n 's/.*node-\(v[0-9.]*\)-linux-x64.tar.xz$/\1/p')" \
+    && curl -fsSL "https://nodejs.org/dist/${v}/node-${v}-linux-x64.tar.xz" -o /tmp/node.tar.xz \
+    && curl -fsSL "https://nodejs.org/dist/${v}/SHASUMS256.txt" | grep "node-${v}-linux-x64.tar.xz$" | sed 's#  .*#  /tmp/node.tar.xz#' | sha256sum -c - \
+    && tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 \
+    && rm /tmp/node.tar.xz
+
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
+
+ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/cargo/bin:$PATH
+RUN test -n "$RUST_VERSION" \
+    && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain "$RUST_VERSION" \
+    && chmod -R a+w "$RUSTUP_HOME" "$CARGO_HOME"
+
+# Tauri's AppImage step runs linuxdeploy, itself an AppImage: extract it rather than mount it (no FUSE here).
+# NO_STRIP: linuxdeploy's own strip is older than this toolchain and must not touch the bundled Python either.
+ENV APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=1
