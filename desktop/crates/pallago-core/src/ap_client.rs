@@ -177,11 +177,12 @@ impl ApClient {
     }
 
     pub fn disconnect(&self) {
+        // Idle first: a run loop past its check then finds nothing to start the helper for.
         self.supersede();
+        self.edit(|state| state.status = ConnectionStatus::Idle);
         if let Some(availability) = &self.availability {
             availability.stop();
         }
-        self.edit(|state| state.status = ConnectionStatus::Idle);
     }
 
     pub fn status(&self) -> ConnectionStatus {
