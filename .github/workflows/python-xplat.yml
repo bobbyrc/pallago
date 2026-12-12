@@ -50,3 +50,40 @@ jobs:
         if: (success() || failure()) && steps.setup.outcome == 'success'
         working-directory: packaging
         run: uv run --no-project --python 3.13 python -m unittest -v test_fuse
+
+      # Best effort: the bridge against a real RetroArch + mGBA, with the homemade ROM (no commercial ROM).
+      - name: Live check (RetroArch, Linux)
+        if: runner.os == 'Linux' && steps.setup.outcome == 'success'
+        continue-on-error: true  # best effort: a measurement, not a gate
+        working-directory: bridge
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q retroarch libretro-mgba xvfb xauth dbus-x11
+          retroarch --version | head -1 || true
+          core=$(dpkg -L libretro-mgba | grep 'mgba_libretro\.so$')
+          py=../helper/.dev/venv/bin/python
+          $py make_test_rom.py "$RUNNER_TEMP/test.gba"
+          printf '%s\n' 'network_cmd_enable = "true"' 'network_cmd_port = "55355"' 'audio_driver = "null"' \
+            'video_driver = "gl"' 'pause_nonactive = "false"' 'config_save_on_exit = "false"' > "$RUNNER_TEMP/ra.cfg"
+          dbus-run-session -- xvfb-run -a retroarch --appendconfig "$RUNNER_TEMP/ra.cfg" -L "$core" "$RUNNER_TEMP/test.gba" > "$RUNNER_TEMP/ra.log" 2>&1 &
+          sleep 8
+          $py - <<'PY'
+          import socket, time
+          s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(1)
+          def ask(cmd):
+              t = time.perf_counter(); s.sendto(cmd.encode() + b"\n", ("127.0.0.1", 55355))
+              try: return s.recv(65536), (time.perf_counter() - t) * 1000
+              except TimeoutError: return None, None
+          print("status:", ask("GET_STATUS")[0])
+          rtt = [ask("GET_STATUS")[1] for _ in range(20)]
+          print(f"round trip: median {sorted(rtt)[10]:.1f} ms")
+          for n in (1024, 2048, 4096, 8192):
+              r, ms = ask(f"READ_CORE_MEMORY 2000000 {n}")
+              print(f"READ_CORE_MEMORY {n}:", "timed out" if r is None else f"{len(r)} bytes in {ms:.1f} ms")
+          PY
+          $py ra_bizhawk_bridge.py > "$RUNNER_TEMP/bridge.log" 2>&1 &
+          sleep 1
+          AP_SRC="$PWD/../helper/.dev/Archipelago" $py live_check.py
+      - name: RetroArch log
+        if: failure() && runner.os == 'Linux'
+        run: tail -50 "$RUNNER_TEMP/ra.log" "$RUNNER_TEMP/bridge.log" || true
