@@ -1,0 +1,23 @@
+// RootView's routing rule from the Swift app, as plain functions so tests can pin it down.
+import type { ConnectionStatus, RecentRoom } from "./api";
+
+/** A screen opened from Home. Each one comes back to Home through its own Home button. */
+export type Destination =
+  | { kind: "join"; resume: RecentRoom | null }
+  | { kind: "playerFile" }
+  | { kind: "host" }
+  | { kind: "play"; path: string };
+
+export const inRoom = (status: ConnectionStatus) => status.kind === "connected" || status.kind === "reconnecting";
+
+/** An open destination first; otherwise the tracker while in a room, and Home the rest of the time. */
+export function screenFor(destination: Destination | null, status: ConnectionStatus): "destination" | "tracker" | "home" {
+  if (destination) return "destination";
+  return inRoom(status) ? "tracker" : "home";
+}
+
+/** A destination that joins a room (Join, Host, Play) closes once the connection is made, so the tracker shows. */
+export function afterStatusChange(destination: Destination | null, before: ConnectionStatus, after: ConnectionStatus) {
+  const joined = after.kind === "connected" && before.kind !== "connected" && before.kind !== "reconnecting";
+  return joined && destination && destination.kind !== "playerFile" ? null : destination;
+}

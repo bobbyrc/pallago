@@ -1,0 +1,265 @@
+// The contract between Pallago's screens and its Rust side. FROZEN for wave 1: change it only
+// through the coordinator. Mirrors `desktop/crates/pallago-core/src/api.rs` field for field.
+//
+// Rust owns all state. Screens call `Backend` methods (Tauri commands of the same name in
+// snake_case in wave 2) and render the snapshots that arrive as `PallagoEvent`s. A rejected
+// promise carries one plain sentence, fit to show the player as is.
+
+export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
+
+// ---------- Events: whole snapshots, sent whenever the area changes ----------
+
+export type PallagoEvent =
+  | { kind: "session"; value: SessionView }
+  | { kind: "host"; value: HostView }
+  | { kind: "play"; value: PlayView };
+
+// ---------- Session and tracker ----------
+
+export type ConnectionStatus =
+  | { kind: "idle" }
+  | { kind: "connecting" }
+  | { kind: "connected" }
+  | { kind: "reconnecting" }
+  | { kind: "refused"; message: string };
+
+/** `note` is "" when there is nothing to say yet. */
+export type AvailabilityView = { kind: "off"; note: string } | { kind: "working" } | { kind: "ready" };
+
+export type TrackerFilter = "available" | "all" | "left" | "done";
+
+export interface CheckView {
+  id: number;
+  name: string;
+  done: boolean;
+  available: boolean;
+}
+
+export interface RegionView {
+  name: string;
+  done: number;
+  available: number;
+  total: number;
+  checks: CheckView[];
+}
+
+export type ActivityKind = "received" | "sent";
+
+export interface ActivityView {
+  id: number;
+  kind: ActivityKind;
+  item: string;
+  otherPlayer: string;
+  /** Unix time in milliseconds. */
+  atMs: number;
+}
+
+export interface SessionView {
+  status: ConnectionStatus;
+  room: string;
+  game: string;
+  slotName: string;
+  doneCount: number;
+  totalCount: number;
+  finished: boolean;
+  availability: AvailabilityView;
+  filter: TrackerFilter;
+  /** Already filtered by `filter`. */
+  regions: RegionView[];
+  /** Newest first, at most 200. */
+  activity: ActivityView[];
+}
+
+// ---------- Join and recent rooms ----------
+
+export interface RoomPlayer {
+  name: string;
+  game: string;
+}
+
+export interface RoomLookup {
+  /** What `join` takes: the canonical room link, or a host:port address. */
+  target: string;
+  /** null for a bare address, whose players can't be listed. */
+  players: RoomPlayer[] | null;
+}
+
+export interface RecentRoom {
+  target: string;
+  name: string;
+  game: string;
+}
+
+// ---------- Player file ----------
+
+export type OptionKind = "toggle" | "choice" | "range" | "text";
+
+export interface NamedValue {
+  value: JsonValue;
+  label: string;
+}
+
+export interface GameOption {
+  key: string;
+  name: string;
+  description: string;
+  type: OptionKind;
+  default: JsonValue;
+  /** Choice: the values. Text: suggestions. */
+  choices: NamedValue[] | null;
+  min: number | null;
+  max: number | null;
+  /** Range: values with a name, such as "random". */
+  named: NamedValue[] | null;
+}
+
+export interface GameOptionGroup {
+  name: string;
+  collapsed: boolean;
+  options: GameOption[];
+}
+
+/** `OptionLayout.split` from the Swift app: the common options first, the rest grouped. */
+export interface OptionsLayout {
+  game: string;
+  common: GameOption[];
+  more: GameOptionGroup[];
+}
+
+export interface PlayerFileDraft {
+  name: string;
+  /** Only options moved off their default. */
+  changes: { [key: string]: JsonValue };
+  savedTo: string | null;
+}
+
+// ---------- Host ----------
+
+export interface HostPlayer {
+  id: string;
+  file: string;
+  name: string;
+  game: string;
+}
+
+/** website: archipelago.gg runs the game. thisComputer: "" means no password. */
+export type HostRoute = { kind: "website" } | { kind: "thisComputer"; password: string };
+
+export interface HostedGame {
+  link: string;
+  address: string;
+  /** Where this computer's own client connects: pass it to `join`. */
+  joinAddress: string;
+  password: string | null;
+  onThisComputer: boolean;
+}
+
+export type HostPhase =
+  | { kind: "collecting" }
+  | { kind: "reading" }
+  | { kind: "creating"; message: string }
+  | { kind: "hosted"; game: HostedGame }
+  | { kind: "failed"; message: string; player: string | null };
+
+export interface HostView {
+  players: HostPlayer[];
+  problems: string[];
+  phase: HostPhase;
+  busy: boolean;
+}
+
+// ---------- Play ----------
+
+export interface PatchInfo {
+  path: string;
+  game: string;
+  playerName: string;
+  /** "" when the patch file names no server. */
+  server: string;
+}
+
+export type ChecklistRow = "unsupported" | "roomAddress" | "retroArch" | "core" | "rom";
+
+export interface ChecklistItem {
+  row: ChecklistRow;
+  done: boolean;
+  title: string;
+  detail: string;
+}
+
+export type StepState =
+  | { kind: "waiting" }
+  | { kind: "running" }
+  | { kind: "done" }
+  | { kind: "failed"; message: string };
+
+export interface LaunchStepView {
+  /** Patch, RetroArch, link, join: titles as the Swift app shows them. */
+  title: string;
+  state: StepState;
+}
+
+export interface PlayView {
+  patch: PatchInfo;
+  checklist: ChecklistItem[];
+  canPlay: boolean;
+  steps: LaunchStepView[];
+  running: boolean;
+}
+
+// ---------- Commands ----------
+
+/** Everything the screens can ask the Rust side for. Paths are absolute strings. */
+export interface Backend {
+  // Session and tracker. State arrives as the "session" event.
+  session(): Promise<SessionView>;
+  setTrackerFilter(filter: TrackerFilter): Promise<void>;
+
+  // Join. `join` returns at once; progress and refusals arrive as the "session" event.
+  lookUpRoom(input: string): Promise<RoomLookup>;
+  join(target: string, name: string, password: string | null): Promise<void>;
+  disconnect(): Promise<void>;
+  recentRooms(): Promise<RecentRoom[]>;
+
+  // Player file.
+  catalogGames(): Promise<string[]>;
+  gameOptions(game: string): Promise<OptionsLayout>;
+  playerNameProblem(name: string): Promise<string | null>;
+  playerFileDraft(game: string): Promise<PlayerFileDraft | null>;
+  /** The file name to suggest in the save dialog. */
+  playerFileName(game: string, name: string): Promise<string>;
+  /** Writes the YAML to `path` and remembers the draft. `values` holds every option's value. */
+  savePlayerFile(game: string, name: string, values: { [key: string]: JsonValue }, path: string): Promise<void>;
+
+  // Host. State arrives as the "host" event.
+  host(): Promise<HostView>;
+  hostAdd(paths: string[]): Promise<void>;
+  hostRemove(id: string): Promise<void>;
+  hostCreate(route: HostRoute): Promise<void>;
+  hostStop(): Promise<void>;
+  hostReset(): Promise<void>;
+
+  // Play. State arrives as the "play" event.
+  isPatchFile(path: string): Promise<boolean>;
+  playOpen(path: string): Promise<PlayView>;
+  playChooseRetroarch(path: string): Promise<void>;
+  playInstallCore(): Promise<void>;
+  playChooseRom(path: string): Promise<void>;
+  playSetRoomAddress(address: string): Promise<void>;
+  playStart(): Promise<void>;
+  playStop(): Promise<void>;
+
+  /** Subscribe to snapshots; returns an unsubscribe function. */
+  onEvent(handler: (event: PallagoEvent) => void): () => void;
+}
+
+/** What only the window shell can do (Tauri's dialog and opener plugins in wave 2). */
+export interface Shell {
+  /** null when the player cancels. */
+  pickFiles(title: string, extensions: string[], multiple: boolean): Promise<string[] | null>;
+  pickSavePath(title: string, suggestedName: string): Promise<string | null>;
+  /** Opens an http(s) link in the default browser. */
+  openLink(url: string): Promise<void>;
+  /** Patch files opened from the file manager, including the one that launched the app. */
+  onOpenFiles(handler: (paths: string[]) => void): () => void;
+}

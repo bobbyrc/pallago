@@ -1,0 +1,32 @@
+<script lang="ts">
+  // Stand-ins for the SF Symbols the Swift views use. Decorative: the text beside each says what it means.
+  let { name, size = 14 }: { name: string; size?: number } = $props();
+  const paths: Record<string, string> = {
+    chevronLeft: "M10 3 5 8l5 5",
+    chevronRight: "M6 3l5 5-5 5",
+    chevronDown: "M3 6l5 5 5-5",
+    arrowDown: "M8 2v11M3.5 8.5 8 13l4.5-4.5",
+    check: "M3.5 8.5 6.5 11.5 12.5 4.5",
+    exclamation: "M8 3v6.5M8 12.5v.5",
+    search: "M7 2.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zM10.5 10.5 14 14",
+    info: "M8 1.5a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zM8 7v4.5M8 4.7v.3",
+  };
+  const filled: Record<string, string> = {
+    people: "M5.5 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zm5.5 0a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4zM1 13c0-2.5 2-4 4.5-4S10 10.5 10 13v.5H1zm10.5.5V13c0-1.4-.5-2.6-1.4-3.4.3-.1.6-.1.9-.1 2.2 0 4 1.3 4 3.5v.5z",
+    doc: "M4 1h5l4 4v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1zm4.5 1v3.5H12M5.5 8.5h5v1h-5zm0 2.5h5v1h-5z",
+    house: "M8 1.5 1 7.5l.8.9L3 7.4V14h3.5v-4h3v4H13V7.4l1.2 1 .8-.9z",
+    xmarkCircle: "M8 1a7 7 0 1 1 0 14A7 7 0 0 1 8 1zM5.5 4.8 4.8 5.5 7.3 8l-2.5 2.5.7.7L8 8.7l2.5 2.5.7-.7L8.7 8l2.5-2.5-.7-.7L8 7.3z",
+    seal: "M8 .8l1.7 1.3 2.1-.2.6 2 1.8 1.1-.7 2 .7 2-1.8 1.1-.6 2-2.1-.2L8 15.2l-1.7-1.3-2.1.2-.6-2-1.8-1.1.7-2-.7-2 1.8-1.1.6-2 2.1.2zM5 8.2l2.2 2.2L11.3 6l-.8-.7-3.3 3.6-1.5-1.5z",
+  };
+</script>
+
+{#if name in filled}
+  <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" fill="currentColor" fill-rule="evenodd">
+    <path d={filled[name]} />
+  </svg>
+{:else}
+  <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor"
+    stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d={paths[name]} />
+  </svg>
+{/if}

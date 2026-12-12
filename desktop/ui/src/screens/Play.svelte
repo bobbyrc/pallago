@@ -1,0 +1,195 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import type { Backend, ChecklistItem, PlayView, Shell, StepState } from "../lib/api";
+  import Icon from "../lib/Icon.svelte";
+  import Spinner from "../lib/Spinner.svelte";
+  import Tile from "../lib/Tile.svelte";
+
+  // From a patch file to playing: a checklist of only what this game needs, then the launch steps.
+  let { backend, shell, path, onDone }: { backend: Backend; shell: Shell; path: string; onDone: () => void } = $props();
+
+  const STEP_TITLES = ["Game patched", "RetroArch opened", "Game linked", "Joining the room"];
+  let view = $state<PlayView | null>(null);
+  let loadError = $state("");
+  let launching = $state(false);
+  let installing = $state(false);
+  let coreError = $state("");
+  let checkingRom = $state(false);
+  let romError = $state("");
+  let roomAddress = $state("");
+
+  onMount(() => {
+    const stop = backend.onEvent((e) => { if (e.kind === "play") view = e.value; });
+    backend.playOpen(path).then((v) => (view = v), (e: Error) => (loadError = e.message));
+    return stop;
+  });
+
+  const showSteps = $derived(launching || (view?.running ?? false));
+  const steps = $derived(view?.steps.length ? view.steps : STEP_TITLES.map((title) => ({ title, state: { kind: "waiting" } as StepState })));
+  const failed = $derived(steps.some((s) => s.state.kind === "failed"));
+  const anyRunning = $derived(steps.some((s) => s.state.kind === "running"));
+  const address = $derived(view?.patch.server || roomAddress.trim());
+
+  function stepDetail(index: number, state: StepState) {
+    if (state.kind === "failed") return state.message;
+    const done = state.kind === "done";
+    switch (index) {
+      case 0: return done ? "Saved in Pallago's own folder; your ROM is untouched" : "Applying your patch to a copy of your ROM";
+      case 1: return done ? `${view?.patch.game} is running` : "Opening the game in RetroArch";
+      case 2: return done ? "Pallago can see your game" : "Waiting for the game to start in RetroArch";
+      default: return `Connecting to ${address}`;
+    }
+  }
+
+  const markLabel = (s: StepState) =>
+    s.kind === "done" ? "Done" : s.kind === "running" ? "In progress" : s.kind === "failed" ? "Failed" : "Not done yet";
+
+  function rowDetail(item: ChecklistItem) {
+    if (item.row === "core" && coreError) return coreError;
+    if (item.row === "rom" && romError) return romError;
+    return item.detail;
+  }
+  const isProblem = (item: ChecklistItem) => (item.row === "core" && !!coreError) || (item.row === "rom" && !!romError);
+
+  async function chooseRetroArch() {
+    const picked = await shell.pickFiles("Choose RetroArch", [], false);
+    if (picked?.[0]) await backend.playChooseRetroarch(picked[0]);
+  }
+
+  async function installCore() {
+    installing = true;
+    try { await backend.playInstallCore(); coreError = ""; } catch (e) { coreError = (e as Error).message; }
+    installing = false;
+  }
+
+  async function chooseRom() {
+    const picked = await shell.pickFiles("Choose your ROM", [], false);
+    if (!picked?.[0]) return;
+    checkingRom = true;
+    try { await backend.playChooseRom(picked[0]); romError = ""; } catch (e) { romError = (e as Error).message; }
+    checkingRom = false;
+  }
+
+  function play() {
+    launching = true;
+    backend.playStart();
+  }
+</script>
+
+{#snippet mark(state: StepState, number: number)}
+  <span class="mark {state.kind}" role="img" aria-label={markLabel(state)}>
+    {#if state.kind === "done"}<Icon name="check" size={11} />
+    {:else if state.kind === "running"}<span class="spinner small"></span>
+    {:else if state.kind === "failed"}<Icon name="exclamation" size={11} />
+    {:else}{number}{/if}
+  </span>
+{/snippet}
+
+{#snippet header(title: string, subtitle: string)}
+  <div class="header">
+    <Tile size={44} radius={10} />
+    <div>
+      <h1 class="rounded">{title}</h1>
+      <p class="subtitle">{subtitle}</p>
+    </div>
+  </div>
+{/snippet}
+
+<div class="scroll">
+  <section class="play card">
+    <button class="plain back" onclick={onDone} disabled={showSteps && anyRunning}><Icon name="chevronLeft" size={12} /> Home</button>
+    {#if view && showSteps}
+      {@render header("Starting your game", failed ? "Something needs your attention." : "This takes a few seconds.")}
+      <ol class="rows">
+        {#each steps as step, i (step.title)}
+          <li>
+            {@render mark(step.state, i + 1)}
+            <div class="text">
+              <div class="title">{step.title}</div>
+              <div class="detail" class:hint={step.state.kind === "failed"}>{stepDetail(i, step.state)}</div>
+            </div>
+          </li>
+        {/each}
+      </ol>
+      {#if failed}
+        <div class="row">
+          <button class="accent-button" onclick={play}>Try again</button>
+          <button class="plain muted small" onclick={() => (launching = false)}>Back to the checklist</button>
+        </div>
+      {:else}
+        <p class="small muted centered">Then the tracker opens by itself.</p>
+      {/if}
+    {:else if view}
+      {@render header(view.patch.game, `Playing as ${view.patch.playerName}${view.patch.server ? ` · room ${view.patch.server}` : ""}`)}
+      <p class="small muted">Read from your patch file. Check these, then you're in:</p>
+      <ol class="rows">
+        {#each view.checklist as item, i (item.row)}
+          <li>
+            {@render mark(item.done ? { kind: "done" } : { kind: "waiting" }, i + 1)}
+            <div class="text">
+              <div class="title">{item.title}</div>
+              {#if item.row === "roomAddress"}
+                <input class="field address" bind:value={roomAddress} placeholder="archipelago.gg:38281" aria-label="Room address"
+                  oninput={() => backend.playSetRoomAddress(roomAddress)} autocomplete="off" spellcheck="false" />
+              {/if}
+              <div class="detail" class:hint={isProblem(item)}>{rowDetail(item)}</div>
+            </div>
+            {#if !item.done}
+              <div class="fix">
+                {#if item.row === "retroArch"}
+                  <button class="accent-button" onclick={() => shell.openLink("https://www.retroarch.com/?page=platforms")}>Get RetroArch</button>
+                  <button class="plain muted tiny" onclick={chooseRetroArch}>I have it elsewhere…</button>
+                {:else if item.row === "core"}
+                  {#if installing}<Spinner label="Installing" />
+                  {:else if !coreError}<button class="accent-button" onclick={installCore}>Install</button>{/if}
+                {:else if item.row === "rom"}
+                  {#if checkingRom}<Spinner label="Checking" />
+                  {:else}<button class="accent-button" onclick={chooseRom}>Choose file…</button>{/if}
+                {/if}
+              </div>
+            {/if}
+          </li>
+        {/each}
+      </ol>
+      <button class="accent-button wide" disabled={!view.canPlay} onclick={play}>Play</button>
+    {:else if loadError}
+      {@render header("Can't open this file", loadError)}
+    {:else}
+      <div class="loading"><Spinner label="Reading your patch file" /></div>
+    {/if}
+  </section>
+</div>
+
+<style>
+  .scroll { flex: 1; padding: 24px 0; display: flex; justify-content: center; align-items: flex-start; }
+  .play { width: 480px; padding: 24px; display: flex; flex-direction: column; gap: 16px; }
+  .play > .back { align-self: flex-start; }
+  .back:disabled { opacity: 0.45; cursor: default; }
+  .header { display: flex; align-items: center; gap: 12px; }
+  h1 { font-size: 19px; }
+  .subtitle { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .small { font-size: 12px; }
+  .tiny { font-size: 11px; }
+  .centered { text-align: center; }
+  .loading { display: grid; place-items: center; }
+  .rows { list-style: none; margin: 0; padding: 0; background: var(--window); border: 1px solid var(--separator); border-radius: 12px; }
+  .rows li { display: flex; align-items: center; gap: 12px; padding: 11px 14px; }
+  .rows li + li { border-top: 1px solid var(--separator); }
+  .text { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .title { font-size: 13px; font-weight: 600; }
+  .detail { font-size: 12px; color: var(--muted); }
+  .detail.hint { color: var(--hint); }
+  .address { font-size: 12px; padding: 4px 8px; background: var(--panel); }
+  .fix { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: none; }
+  .row { display: flex; align-items: center; gap: 10px; }
+  .wide { width: 100%; }
+  .mark {
+    width: 22px; height: 22px; border-radius: 50%; flex: none; display: grid; place-items: center;
+    font-size: 11px; font-weight: 700;
+  }
+  .mark.done { background: var(--accent); color: var(--on-accent); }
+  .mark.running { background: var(--track); }
+  .mark.failed { background: var(--hint); color: var(--on-accent); }
+  .mark.waiting { border: 1.5px solid var(--muted); color: var(--muted); }
+  .spinner.small { width: 11px; height: 11px; border-width: 1.5px; }
+</style>

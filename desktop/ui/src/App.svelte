@@ -1,0 +1,92 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import type { SessionView } from "./lib/api";
+  import type { Connection } from "./lib/backend";
+  import { afterStatusChange, inRoom, screenFor, type Destination } from "./lib/routing";
+  import Home from "./screens/Home.svelte";
+  import Join from "./screens/Join.svelte";
+  import PlayerFile from "./screens/PlayerFile.svelte";
+  import Host from "./screens/Host.svelte";
+  import Play from "./screens/Play.svelte";
+  import Sidebar from "./screens/Sidebar.svelte";
+  import Tracker from "./screens/Tracker.svelte";
+  import Activity from "./screens/Activity.svelte";
+
+  let { connection, screen = "home" }: { connection: Connection; screen?: string } = $props();
+  // svelte-ignore state_referenced_locally
+  const { backend, shell } = connection;
+
+  const SAMPLE_PATCH = "/home/player/Downloads/AP_12345_P1_Bridge.apemerald";
+  const initial: Record<string, Destination> = {
+    join: { kind: "join", resume: null },
+    playerFile: { kind: "playerFile" },
+    host: { kind: "host" },
+    play: { kind: "play", path: SAMPLE_PATCH },
+  };
+
+  let session = $state<SessionView | null>(null);
+  // svelte-ignore state_referenced_locally
+  let destination = $state<Destination | null>(initial[screen] ?? null);
+
+  function apply(next: SessionView) {
+    if (session) destination = afterStatusChange(destination, session.status, next.status);
+    session = next;
+  }
+
+  onMount(() => {
+    const stopEvents = backend.onEvent((e) => { if (e.kind === "session") apply(e.value); });
+    // A patch file opened from the file manager goes to Play, as the Swift app's onOpenURL does.
+    const stopFiles = shell.onOpenFiles(async (paths) => {
+      for (const path of paths) {
+        if (await backend.isPatchFile(path)) { destination = { kind: "play", path }; return; }
+      }
+    });
+    backend.session().then((s) => { session ??= s; });
+    return () => { stopEvents(); stopFiles(); };
+  });
+
+  const status = $derived(session?.status ?? { kind: "idle" as const });
+  const which = $derived(screenFor(destination, status));
+  const back = () => { destination = null; };
+</script>
+
+<div class="window">
+  <header class="title-bar">
+    <span>{inRoom(status) && session?.room ? session.room : "Pallago"}</span>
+  </header>
+  <main class="content">
+    {#if which === "destination" && destination}
+      {#if destination.kind === "join"}
+        <Join {backend} {status} resume={destination.resume} onDone={back} />
+      {:else if destination.kind === "playerFile"}
+        <PlayerFile {backend} {shell} onDone={back} />
+      {:else if destination.kind === "host"}
+        <Host {backend} {shell} {status} onDone={back} />
+      {:else}
+        <Play {backend} {shell} path={destination.path} onDone={back} />
+      {/if}
+    {:else if which === "tracker" && session}
+      <div class="tracker-window">
+        <Sidebar {session} onDisconnect={() => backend.disconnect()} />
+        <Tracker {session} onFilter={(f) => backend.setTrackerFilter(f)} />
+        <Activity activity={session.activity} />
+      </div>
+    {:else}
+      <Home {backend} {shell}
+        onPatch={(path) => (destination = { kind: "play", path })}
+        onJoin={(resume) => (destination = { kind: "join", resume })}
+        onPlayerFile={() => (destination = { kind: "playerFile" })}
+        onHost={() => (destination = { kind: "host" })} />
+    {/if}
+  </main>
+</div>
+
+<style>
+  .window { display: flex; flex-direction: column; height: 100%; min-width: 860px; min-height: 560px; background: var(--window); }
+  .title-bar {
+    flex: none; height: 38px; display: flex; align-items: center; padding-left: 16px;
+    font-size: 12px; color: var(--muted); background: var(--title-bar); border-bottom: 1px solid var(--separator);
+  }
+  .content { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
+  .tracker-window { flex: 1; min-height: 0; display: flex; }
+</style>

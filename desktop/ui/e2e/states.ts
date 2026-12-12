@@ -1,0 +1,155 @@
+// Every screen and state, reached the way a player would, so screenshots and axe checks share one list.
+import { expect, type Page } from "@playwright/test";
+
+export interface State {
+  name: string;
+  /** URL query, without appearance. */
+  query: string;
+  /** Steps after the page loads; ends when the state is on screen. */
+  reach?: (page: Page) => Promise<void>;
+}
+
+const pickJoin = async (page: Page, link: string) => {
+  await page.getByLabel("Room link").fill(link);
+  await page.getByRole("button", { name: "Continue" }).click();
+};
+
+const emerald = async (page: Page) => {
+  await page.getByRole("button", { name: "Pokemon Emerald" }).click();
+  await expect(page.getByText("Randomize Badges")).toBeVisible();
+};
+
+const addFiles = async (page: Page) => {
+  await page.getByRole("button", { name: "Choose files…" }).click();
+  await expect(page.getByText("Mara", { exact: true })).toBeVisible();
+};
+
+export const states: State[] = [
+  { name: "home", query: "screen=home" },
+  { name: "home-recent", query: "screen=home&scenario=recent",
+    reach: (p) => expect(p.getByText("RECENT")).toBeVisible() },
+  { name: "home-not-patch", query: "screen=home&scenario=notPatch",
+    reach: async (p) => { await p.getByRole("button", { name: /Drop your patch file/ }).click(); await expect(p.getByRole("alert")).toBeVisible(); } },
+
+  { name: "join-link", query: "screen=join",
+    reach: (p) => p.getByLabel("Room link").fill("https://archipelago.gg/room/aBcD123") },
+  { name: "join-looking", query: "screen=join&hold=lookUp",
+    reach: (p) => pickJoin(p, "https://archipelago.gg/room/aBcD123") },
+  { name: "join-bad-link", query: "screen=join",
+    reach: async (p) => { await pickJoin(p, "my friend's game"); await expect(p.getByRole("alert")).toBeVisible(); } },
+  { name: "join-not-found", query: "screen=join",
+    reach: async (p) => { await pickJoin(p, "https://archipelago.gg/room/missing"); await expect(p.getByRole("alert")).toBeVisible(); } },
+  { name: "join-pick", query: "screen=join",
+    reach: async (p) => { await pickJoin(p, "https://archipelago.gg/room/aBcD123"); await p.getByRole("radio", { name: /Bridge/ }).check(); } },
+  { name: "join-address", query: "screen=join",
+    reach: async (p) => { await pickJoin(p, "localhost:38281"); await p.getByLabel("Your player name").fill("Bridge"); } },
+  { name: "join-connecting", query: "screen=join&hold=join",
+    reach: async (p) => {
+      await pickJoin(p, "localhost:38281");
+      await p.getByLabel("Your player name").fill("Bridge");
+      await p.getByRole("button", { name: "Join" }).click();
+      await expect(p.getByRole("button", { name: "Cancel" })).toBeVisible();
+    } },
+  { name: "join-wrong-name", query: "screen=join",
+    reach: async (p) => {
+      await pickJoin(p, "localhost:38281");
+      await p.getByLabel("Your player name").fill("Brigde");
+      await p.getByRole("button", { name: "Join" }).click();
+      await expect(p.getByRole("alert")).toBeVisible();
+    } },
+  { name: "join-wrong-password", query: "screen=join&scenario=password",
+    reach: async (p) => {
+      await pickJoin(p, "https://archipelago.gg/room/aBcD123");
+      await p.getByRole("radio", { name: /Bridge/ }).check();
+      await p.getByRole("button", { name: "Join" }).click();
+      await expect(p.getByRole("alert")).toBeVisible();
+    } },
+
+  { name: "tracker", query: "screen=tracker" },
+  { name: "tracker-all", query: "screen=tracker",
+    reach: async (p) => {
+      await p.getByText("All", { exact: true }).click();
+      await p.getByRole("button", { name: /^Route 102/ }).click();
+      await expect(p.getByText("Item 18")).toBeVisible();
+    } },
+  { name: "tracker-done", query: "screen=tracker",
+    reach: async (p) => { await p.getByText("Done", { exact: true }).click(); await expect(p.getByRole("button", { name: /^Littleroot Town/ })).toBeVisible(); } },
+  { name: "tracker-working", query: "screen=tracker&scenario=working" },
+  { name: "tracker-off", query: "screen=tracker&scenario=off" },
+  { name: "tracker-finished", query: "screen=tracker&scenario=finished" },
+  { name: "tracker-reconnecting", query: "screen=tracker&scenario=reconnecting" },
+  { name: "tracker-quiet", query: "screen=tracker&scenario=quiet" },
+
+  { name: "player-file", query: "screen=playerFile", reach: (p) => expect(p.getByText("A Hat in Time")).toBeVisible() },
+  { name: "player-file-loading", query: "screen=playerFile&hold=catalog" },
+  { name: "player-file-catalog-error", query: "screen=playerFile&scenario=catalogError",
+    reach: (p) => expect(p.getByRole("alert")).toBeVisible() },
+  { name: "player-file-emerald", query: "screen=playerFile",
+    reach: async (p) => { await emerald(p); await p.getByLabel("Player name").fill("Bridge"); } },
+  { name: "player-file-more", query: "screen=playerFile",
+    reach: async (p) => {
+      await emerald(p);
+      await p.getByLabel("Player name").fill("Bridge");
+      await p.getByText(/More options/).click();
+      await p.getByText("ITEM & LOCATION OPTIONS").scrollIntoViewIfNeeded();
+    } },
+  { name: "player-file-name-problem", query: "screen=playerFile",
+    reach: async (p) => { await emerald(p); await p.getByLabel("Player name").fill("Archipelago"); await expect(p.getByText(/is reserved/)).toBeVisible(); } },
+  { name: "player-file-saved", query: "screen=playerFile",
+    reach: async (p) => {
+      await emerald(p);
+      await p.getByLabel("Player name").fill("Bridge");
+      await p.getByRole("button", { name: "Save" }).click();
+      await expect(p.getByText(/Saved to/)).toBeVisible();
+    } },
+  { name: "player-file-save-error", query: "screen=playerFile&scenario=saveError",
+    reach: async (p) => {
+      await emerald(p);
+      await p.getByLabel("Player name").fill("Bridge");
+      await p.getByRole("button", { name: "Save" }).click();
+      await expect(p.getByText(/don't fit/)).toBeVisible();
+    } },
+
+  { name: "host", query: "screen=host" },
+  { name: "host-reading", query: "screen=host&hold=reading",
+    reach: (p) => p.getByRole("button", { name: "Choose files…" }).click() },
+  { name: "host-collect", query: "screen=host", reach: addFiles },
+  { name: "host-problem", query: "screen=host&scenario=broken",
+    reach: async (p) => { await p.getByRole("button", { name: "Choose files…" }).click(); await expect(p.getByText(/broken.yaml/)).toBeVisible(); } },
+  { name: "host-this-computer-windows", query: "screen=host&os=windows",
+    reach: async (p) => { await addFiles(p); await p.getByRole("radio", { name: /On this computer/ }).check(); await p.getByLabel("Password for friends, optional").fill("hunter2"); } },
+  { name: "host-this-computer-linux", query: "screen=host&os=linux",
+    reach: async (p) => { await addFiles(p); await p.getByRole("radio", { name: /On this computer/ }).check(); } },
+  { name: "host-creating", query: "screen=host&hold=uploading",
+    reach: async (p) => { await addFiles(p); await p.getByRole("button", { name: "Create game" }).click(); await expect(p.getByText("Uploading to archipelago.gg…")).toBeVisible(); } },
+  { name: "host-ready", query: "screen=host",
+    reach: async (p) => { await addFiles(p); await p.getByRole("button", { name: "Create game" }).click(); await expect(p.getByText("Your game is ready")).toBeVisible(); } },
+  { name: "host-ready-this-computer", query: "screen=host",
+    reach: async (p) => {
+      await addFiles(p);
+      await p.getByRole("radio", { name: /On this computer/ }).check();
+      await p.getByLabel("Password for friends, optional").fill("hunter2");
+      await p.getByRole("button", { name: "Create game" }).click();
+      await expect(p.getByText("Your game is ready")).toBeVisible();
+    } },
+  { name: "host-failed", query: "screen=host&scenario=hostFails",
+    reach: async (p) => { await addFiles(p); await p.getByRole("button", { name: "Create game" }).click(); await expect(p.getByText("Needs a fix")).toBeVisible(); } },
+
+  { name: "play-checklist", query: "screen=play", reach: (p) => expect(p.getByText("Your Pokemon Emerald ROM")).toBeVisible() },
+  { name: "play-checklist-ready", query: "screen=play&scenario=ready",
+    reach: (p) => expect(p.getByRole("button", { name: "Play" })).toBeEnabled() },
+  { name: "play-room-address", query: "screen=play&scenario=noServer",
+    reach: (p) => expect(p.getByLabel("Room address")).toBeVisible() },
+  { name: "play-unsupported", query: "screen=play&scenario=unsupported",
+    reach: (p) => expect(p.getByText(/can't start/)).toBeVisible() },
+  { name: "play-open-error", query: "screen=play&scenario=openError",
+    reach: (p) => expect(p.getByText("Can't open this file")).toBeVisible() },
+  { name: "play-wrong-rom", query: "screen=play&scenario=wrongRom",
+    reach: async (p) => { await p.getByRole("button", { name: "Choose file…" }).click(); await expect(p.getByText(/isn't the Pokemon Emerald ROM/)).toBeVisible(); } },
+  { name: "play-core-error", query: "screen=play&scenario=coreError",
+    reach: async (p) => { await p.getByRole("button", { name: "Install" }).click(); await expect(p.getByText(/Couldn't install/)).toBeVisible(); } },
+  { name: "play-launch", query: "screen=play&scenario=launch&hold=link",
+    reach: async (p) => { await p.getByRole("button", { name: "Play" }).click(); await expect(p.getByText("Pokemon Emerald is running")).toBeVisible(); } },
+  { name: "play-launch-failed", query: "screen=play&scenario=launchFails",
+    reach: async (p) => { await p.getByRole("button", { name: "Play" }).click(); await expect(p.getByRole("button", { name: "Try again" })).toBeVisible(); } },
+];
