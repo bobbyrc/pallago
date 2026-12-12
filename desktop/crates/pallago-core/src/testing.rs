@@ -308,10 +308,12 @@ impl Connector for FakeConnector {
 
 // ---------- HTTP ----------
 
+type Answer = Result<(u16, Vec<u8>), FetchError>;
+
 /// Answers each URL from a table (404 with an empty body when missing); records what was asked.
 #[derive(Default)]
 pub struct FakeFetch {
-    answers: Mutex<BTreeMap<String, Result<(u16, Vec<u8>), FetchError>>>,
+    answers: Mutex<BTreeMap<String, Answer>>,
     asked: Mutex<Vec<String>>,
 }
 
