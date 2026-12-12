@@ -226,6 +226,8 @@ impl HelperConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::packets::ServerPacket;
+    use crate::session::{apply, make_base};
     use crate::testing::temp_dir;
     use std::fs;
 
@@ -323,29 +325,59 @@ mod tests {
         );
     }
 
-    // shortcut: the Swift test also checks `state.available` (checked and unknown locations removed),
-    // which is session.rs's computed set; this port checks only the stored availability.
     #[test]
     fn available_excludes_checked_and_unknown_locations() {
-        let mut state = SessionState::default();
+        let mut state = make_base();
         apply_helper_event(
             &HelperEvent::Available(BTreeSet::from([10, 11, 99])),
             &mut state,
         );
-        assert_eq!(
-            state.availability,
-            Availability::Ready(BTreeSet::from([10, 11, 99]))
-        );
+        assert_eq!(state.available(), BTreeSet::from([11]));
         apply_helper_event(
             &HelperEvent::Unavailable {
                 reason: "failed".into(),
             },
             &mut state,
         );
+        assert!(state.available().is_empty());
         assert_eq!(
             state.availability,
             Availability::Off(AvailabilityNote::FAILED.to_string())
         );
+    }
+
+    #[test]
+    fn connected_keeps_slot_data_and_items_keep_network_item() {
+        let mut state = SessionState::default();
+        apply(
+            &ServerPacket::Connected {
+                team: 0,
+                slot: 1,
+                players: vec![],
+                missing: vec![],
+                checked: vec![],
+                slot_games: BTreeMap::from([(1, "G".to_string())]),
+                slot_data: json!({"goal": 0}),
+            },
+            &mut state,
+            0,
+        );
+        assert_eq!(state.slot_data, json!({"goal": 0}));
+        let item = NetworkItem {
+            item: 5,
+            location: 10,
+            player: 1,
+            flags: 1,
+        };
+        apply(
+            &ServerPacket::ReceivedItems {
+                index: 0,
+                items: vec![item],
+            },
+            &mut state,
+            0,
+        );
+        assert_eq!(state.items[0].network, item);
     }
 
     #[test]

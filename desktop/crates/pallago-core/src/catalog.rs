@@ -347,7 +347,9 @@ pub fn player_file_name(name: &str, game: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::seams::Os;
     use crate::testing::temp_dir;
+    use std::collections::BTreeMap;
     use std::sync::Mutex;
 
     const OPTIONS_REPLY: &str = r#"{"game": "Pokemon Emerald", "groups": [
@@ -641,6 +643,60 @@ mod tests {
         assert_eq!(
             player_file_name("a/b:c", "Jak and Daxter: The Precursor Legacy"),
             "abc - Jak and Daxter The Precursor Legacy.yaml"
+        );
+    }
+    /// The real catalog.py on the dev checkout (`mise run setup`); skipped without it.
+    #[tokio::test]
+    async fn lists_games_through_the_dev_helper() {
+        let inherited: BTreeMap<String, String> = std::env::vars().collect();
+        let Some(config) =
+            HelperConfig::development(Os::current(), &HelperConfig::repo_root(), &inherited)
+        else {
+            eprintln!("skipped: helper/.dev not set up (run mise run setup)");
+            return;
+        };
+        let config = config.running("catalog.py");
+        let run: CatalogRun = Arc::new(move |arguments, input| {
+            let config = config.clone();
+            Box::pin(async move {
+                run_once(
+                    &config,
+                    &arguments,
+                    input.as_deref(),
+                    Duration::from_secs(120),
+                )
+                .await
+            })
+        });
+        let catalog = Catalog::new(None, run);
+        assert!(
+            catalog
+                .games()
+                .await
+                .unwrap()
+                .contains(&"Pokemon Emerald".to_string())
+        );
+        let options = catalog.options("Pokemon Emerald").await.unwrap();
+        assert!(
+            options
+                .groups
+                .iter()
+                .flat_map(|g| &g.options)
+                .any(|o| { o.key == "goal" && o.kind == crate::api::OptionKind::Choice })
+        );
+        let player = serde_json::json!({"goal": "norman"});
+        let yaml = catalog
+            .player_file("Pokemon Emerald", "Bridge", player.as_object().unwrap())
+            .await
+            .unwrap();
+        assert!(yaml.contains("goal: norman") && yaml.contains("name: Bridge"));
+        assert_eq!(
+            catalog
+                .player_file("Pokemon Emerald", &"x".repeat(17), &Map::new())
+                .await,
+            Err(CatalogError::Rejected(
+                "A player name can be at most 16 characters.".to_string()
+            ))
         );
     }
 }

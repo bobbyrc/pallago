@@ -159,8 +159,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 mod tests {
     use super::*;
     use crate::helper::{HelperEvent, decode_helper_event};
-    use crate::seams::Os;
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeSet;
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
@@ -219,18 +218,10 @@ mod tests {
         assert_eq!(helper.send("x"), Err(HelperClosed));
     }
 
-    // unix only: the script uses `sh`'s `read`. shortcut: the round trip needs no dev helper, but it is
-    // gated on `helper/.dev` as the port plan requires.
+    // unix only: the script uses `sh`'s `read`.
     #[cfg(unix)]
     #[tokio::test]
     async fn real_process_round_trip() {
-        let inherited: BTreeMap<String, String> = std::env::vars().collect();
-        if HelperConfig::development(Os::current(), &HelperConfig::repo_root(), &inherited)
-            .is_none()
-        {
-            eprintln!("skipped: helper/.dev not set up (run mise run setup)");
-            return;
-        }
         #[cfg(unix)]
         let script = r#"read l; echo '{"event":"available","locations":[3]}'; read l"#;
         #[cfg(windows)]
