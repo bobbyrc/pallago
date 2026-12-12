@@ -155,6 +155,14 @@ describe("Play", () => {
     await fireEvent.click(await button("Open RetroArch"));
     expect(fake.calls.some((c) => c.method === "playOpenRetroarch")).toBe(true);
   });
+  it("drops the install error once a focus refresh finds the core", async () => {
+    const fake = start("coreError", "play");
+    await fireEvent.click(await button("Install"));
+    await screen.findByText(/Couldn't install it automatically/);
+    fake.focusWindow();
+    expect(await screen.findByText("Installed")).toBeTruthy();
+    expect(screen.queryByText(/Couldn't install it automatically/)).toBeNull();
+  });
   it("asks the back end to refresh the checklist when the window regains focus", async () => {
     const fake = start("", "play");
     await screen.findByText("Your Pokemon Emerald ROM");

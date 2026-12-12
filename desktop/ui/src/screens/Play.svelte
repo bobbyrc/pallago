@@ -46,12 +46,11 @@
   const markLabel = (s: StepState) =>
     s.kind === "done" ? "Done" : s.kind === "running" ? "In progress" : s.kind === "failed" ? "Failed" : "Not done yet";
 
-  function rowDetail(item: ChecklistItem) {
-    if (item.row === "core" && coreError) return coreError;
-    if (item.row === "rom" && romError) return romError;
-    return item.detail;
-  }
-  const isProblem = (item: ChecklistItem) => (item.row === "core" && !!coreError) || (item.row === "rom" && !!romError);
+  // A done row has moved past any earlier error, e.g. a core installed by hand after a failed install.
+  const errorFor = (item: ChecklistItem) =>
+    item.done ? "" : item.row === "core" ? coreError : item.row === "rom" ? romError : "";
+  const rowDetail = (item: ChecklistItem) => errorFor(item) || item.detail;
+  const isProblem = (item: ChecklistItem) => !!errorFor(item);
 
   async function chooseRetroArch() {
     const picked = await shell.pickFiles("Choose RetroArch", [], false);

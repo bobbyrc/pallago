@@ -278,6 +278,8 @@ export class Fake {
       },
       async playRefresh() {
         fake.record("playRefresh", []);
+        // As if the player installed the core by hand in RetroArch before coming back.
+        if (s === "coreError") return fake.updateRow("core", true, "Installed");
         if (fake.playView) fake.emit({ kind: "play", value: fake.playView });
       },
       async playChooseRetroarch(path) {
