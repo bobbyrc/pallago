@@ -62,7 +62,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -q
-          sudo apt-get install -y -q p7zip-full xvfb libjack-jackd2-0
+          sudo apt-get install -y -q p7zip-full xvfb libjack-jackd2-0 libegl1 libgl1 libxkbcommon0 libasound2t64 libvulkan1 libxcb-xinerama0
           dest="$RUNNER_TEMP/ra"
           mkdir -p "$dest"
           curl -fsSL -o "$dest/RetroArch.7z" "$RETROARCH_BUILDBOT/$RETROARCH_VERSION/linux/x86_64/RetroArch.7z"
@@ -156,6 +156,13 @@ jobs:
           echo "::group::Full RetroArch log"
           cat "$log" || true
           echo "::endgroup::"
+
+          if [ "$case" = linux-flatpak ]; then
+            echo "::group::Inside the flatpak sandbox"
+            flatpak run --user --command=sh org.libretro.RetroArch -c \
+              'ls -ld /app/share/libretro/info; ls /app/share/libretro/info | grep -c . ; ls /app/share/libretro/info | grep mgba; touch /app/share/libretro/info/x 2>&1 | head -1' || true
+            echo "::endgroup::"
+          fi
 
           export CASE="$case" LOG="$log" STAMP="$stamp"
           python3 - <<'PY'
