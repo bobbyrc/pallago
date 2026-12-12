@@ -18,7 +18,7 @@ dir = "app"
 run = "swift build"
 
 [tasks.test]
-description = "Run all tests: Swift, Python helper, and packaging"
+description = "Run all tests: Swift, Python helper, packaging, Rust and the screens"
 depends = ["test:swift", "test:helper", "test:packaging", "test:rust", "test:ui"]
 
 [tasks."test:swift"]
@@ -68,6 +68,10 @@ set -euo pipefail
 if [ ! -d ui/node_modules ]; then (cd ui && npm ci); fi
 ui/node_modules/.bin/tauri dev
 '''
+
+[tasks.desktop-dmg]
+description = "Build build/Pallago.dmg from the Tauri app: signed and notarized when PALLAGO_SIGN_IDENTITY is set, ad-hoc otherwise"
+run = "packaging/build-tauri-macos.sh"
 
 [tasks.run]
 description = "Run the app from source"
