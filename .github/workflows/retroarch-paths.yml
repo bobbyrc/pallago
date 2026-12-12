@@ -1,0 +1,228 @@
+name: RetroArch paths
+
+# Measures where real RetroArch builds look for cores and core info files with a default config, and
+# fails if that differs from what `Paths::cores_dir` and `Paths::info_dir` in
+# desktop/crates/pallago-core/src/platform.rs install to. RetroArch is started headless with no
+# content, asked to quit over its network command port so that it saves retroarch.cfg, and the saved
+# `libretro_directory` and `libretro_info_path` are read back. No ROM is ever used.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - desktop/crates/pallago-core/src/platform.rs
+      - .github/workflows/retroarch-paths.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: retroarch-paths-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The one place the RetroArch version and download URLs are pinned.
+  RETROARCH_VERSION: '1.22.2'
+  RETROARCH_BUILDBOT: https://buildbot.libretro.com/stable
+  FLATHUB_REPO: https://dl.flathub.org/repo/flathub.flatpakrepo
+
+jobs:
+  measure:
+    name: ${{ matrix.case }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - case: windows-official
+            runner: windows-latest
+          - case: linux-official
+            runner: ubuntu-latest
+          - case: linux-flatpak
+            runner: ubuntu-latest
+          - case: linux-apt
+            runner: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install RetroArch (Windows official 7z)
+        if: matrix.case == 'windows-official'
+        run: |
+          set -euo pipefail
+          dest="$RUNNER_TEMP/ra"
+          mkdir -p "$dest"
+          curl -fsSL -o "$dest/RetroArch.7z" "$RETROARCH_BUILDBOT/$RETROARCH_VERSION/windows/x86_64/RetroArch.7z"
+          (cd "$dest" && 7z x -y RetroArch.7z > /dev/null)
+          ls "$dest"
+          echo "RA_DIR=$dest/RetroArch-Win64" >> "$GITHUB_ENV"
+
+      - name: Install RetroArch (Linux official 7z)
+        if: matrix.case == 'linux-official'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y -q p7zip-full xvfb
+          dest="$RUNNER_TEMP/ra"
+          mkdir -p "$dest"
+          curl -fsSL -o "$dest/RetroArch.7z" "$RETROARCH_BUILDBOT/$RETROARCH_VERSION/linux/x86_64/RetroArch.7z"
+          (cd "$dest" && 7z x -y RetroArch.7z > /dev/null)
+          find "$dest" -maxdepth 3 -not -name '*.7z' | head -30
+          echo "RA_DIR=$dest" >> "$GITHUB_ENV"
+
+      - name: Install RetroArch (Flathub flatpak)
+        if: matrix.case == 'linux-flatpak'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y -q flatpak xvfb dbus-x11
+          flatpak remote-add --user --if-not-exists flathub "$FLATHUB_REPO"
+          flatpak install --user -y --noninteractive flathub org.libretro.RetroArch
+          flatpak info --user org.libretro.RetroArch
+
+      - name: Install RetroArch (Ubuntu apt)
+        if: matrix.case == 'linux-apt'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y -q retroarch xvfb
+          dpkg -s retroarch | grep -E '^(Package|Version)'
+          command -v retroarch
+
+      - name: Measure and compare
+        run: |
+          set -uo pipefail
+          case="${{ matrix.case }}"
+          port=55355
+          cfgdir="$RUNNER_TEMP/measure"
+          mkdir -p "$cfgdir"
+          log="$cfgdir/retroarch.log"
+          append="$cfgdir/append.cfg"
+          # Flatpak apps can only see their own folders, so keep the helper files inside it.
+          if [ "$case" = linux-flatpak ]; then
+            cfgdir="$HOME/.var/app/org.libretro.RetroArch/config"
+            mkdir -p "$cfgdir"
+            log="$cfgdir/measure.log"
+            append="$cfgdir/append.cfg"
+          fi
+          {
+            echo 'network_cmd_enable = "true"'
+            echo "network_cmd_port = \"$port\""
+            echo 'audio_driver = "null"'
+            echo 'video_driver = "'"$([ "$case" = windows-official ] && echo gdi || echo gl)"'"'
+            echo 'menu_driver = "rgui"'
+            echo 'video_fullscreen = "false"'
+          } > "$append"
+
+          case "$case" in
+            windows-official)
+              cmd=("$RA_DIR/retroarch.exe") ;;
+            linux-official)
+              appimage="$(find "$RA_DIR" -name '*.AppImage' | head -1)"
+              chmod +x "$appimage"
+              export APPIMAGE_EXTRACT_AND_RUN=1
+              cmd=(xvfb-run -a "$appimage") ;;
+            linux-flatpak)
+              cmd=(xvfb-run -a dbus-run-session -- flatpak run --user org.libretro.RetroArch) ;;
+            linux-apt)
+              cmd=(xvfb-run -a retroarch) ;;
+          esac
+
+          stamp="$RUNNER_TEMP/stamp"
+          touch "$stamp"
+          sleep 1
+          "${cmd[@]}" --verbose --log-file "$log" --appendconfig "$append" &
+          pid=$!
+
+          sent=0
+          for i in $(seq 1 60); do
+            sleep 2
+            if ! kill -0 "$pid" 2>/dev/null; then break; fi
+            # Wait until RetroArch has started, then ask it to quit; twice, in case it confirms quitting.
+            if [ "$i" -ge 8 ]; then
+              python3 -c "import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.sendto(b'QUIT', ('127.0.0.1', $port))"
+              sent=$((sent + 1))
+            fi
+          done
+          if kill -0 "$pid" 2>/dev/null; then
+            echo "::warning::RetroArch did not quit after $sent QUIT commands; killing it"
+            kill "$pid" 2>/dev/null || true
+          fi
+          wait "$pid" 2>/dev/null || true
+
+          echo "::group::RetroArch log (path-related lines)"
+          grep -iE 'info|core|config|director|path' "$log" | head -80 || true
+          echo "::endgroup::"
+          echo "::group::Full RetroArch log"
+          cat "$log" || true
+          echo "::endgroup::"
+
+          export CASE="$case" LOG="$log" STAMP="$stamp"
+          python3 - <<'PY'
+          import os, sys
+
+          case = os.environ["CASE"]
+          home = os.path.expanduser("~")
+          ra_dir = os.environ.get("RA_DIR", "")
+          stamp = os.path.getmtime(os.environ["STAMP"])
+
+          xdg = os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
+          flatpak_cfg = os.path.join(home, ".var/app/org.libretro.RetroArch/config/retroarch")
+          candidates = {
+              "windows-official": [os.path.join(ra_dir, "retroarch.cfg")],
+              "linux-official": [os.path.join(xdg, "retroarch/retroarch.cfg")],
+              "linux-flatpak": [os.path.join(flatpak_cfg, "retroarch.cfg")],
+              "linux-apt": [os.path.join(xdg, "retroarch/retroarch.cfg")],
+          }[case]
+          # What Pallago installs to (platform.rs): keep in step with Paths::cores_dir/info_dir.
+          expected = {
+              "windows-official": (os.path.join(ra_dir, "cores"), os.path.join(ra_dir, "info")),
+              "linux-official": (os.path.join(xdg, "retroarch/cores"),) * 2,
+              "linux-flatpak": (os.path.join(flatpak_cfg, "cores"),) * 2,
+              "linux-apt": (os.path.join(xdg, "retroarch/cores"),) * 2,
+          }[case]
+
+          cfg = next((c for c in candidates if os.path.exists(c)), None)
+          if cfg is None:
+              print(f"::error::no retroarch.cfg found at {candidates}; RetroArch did not save its config")
+              sys.exit(1)
+          fresh = os.path.getmtime(cfg) >= stamp
+          print(f"config: {cfg} (written by this run: {fresh})")
+
+          values = {}
+          for line in open(cfg, encoding="utf-8", errors="replace"):
+              key, _, val = line.partition("=")
+              values[key.strip()] = val.strip().strip('"')
+          raw_cores = values.get("libretro_directory")
+          raw_info = values.get("libretro_info_path")
+          print(f"raw libretro_directory = {raw_cores!r}")
+          print(f"raw libretro_info_path = {raw_info!r}")
+
+          def resolve(raw):
+              if raw is None or raw in ("", "default"):
+                  return None
+              if raw.startswith(":"):  # RetroArch: relative to the executable's folder
+                  return os.path.join(ra_dir, raw[1:].lstrip("/\\"))
+              if raw.startswith("~"):
+                  return os.path.join(home, raw[1:].lstrip("/\\"))
+              return raw
+
+          def norm(p):
+              return os.path.normcase(os.path.normpath(p)) if p else p
+
+          cores, info = resolve(raw_cores), resolve(raw_info)
+          print(f"MEASURED {case}: cores={cores} info={info}")
+          print(f"EXPECTED {case}: cores={expected[0]} info={expected[1]}")
+
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a") as f:
+                  f.write(f"### {case}\n\n| | measured | Pallago uses |\n|---|---|---|\n")
+                  f.write(f"| cores | `{cores}` (raw `{raw_cores}`) | `{expected[0]}` |\n")
+                  f.write(f"| info | `{info}` (raw `{raw_info}`) | `{expected[1]}` |\n\n")
+
+          ok = norm(cores) == norm(expected[0]) and norm(info) == norm(expected[1]) and fresh
+          if not ok:
+              print(f"::error::{case}: measured paths differ from what Pallago installs to")
+              sys.exit(1)
+          PY
