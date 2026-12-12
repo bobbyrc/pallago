@@ -147,7 +147,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
 
 class UnreachableRetroArchTest(unittest.IsolatedAsyncioTestCase):
     async def test_no_listener_is_retroarch_error_twice(self):
-        # Second send exercises the drain: a stale ICMP error must not escape as ConnectionError.
+        # Windows reports ICMP port-unreachable as ConnectionResetError; elsewhere this is a timeout.
         probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]

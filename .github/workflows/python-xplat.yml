@@ -37,6 +37,9 @@ jobs:
         with:
           path: helper/.dev
           key: helper-dev-${{ runner.os }}-${{ hashFiles('helper/pins.env') }}
+      # The cached venv links to this exact uv-managed Python, which a fresh runner doesn't have yet.
+      - name: Pinned Python
+        run: uv python install "$(grep '^PYTHON_VERSION=' helper/pins.env | cut -d= -f2)"
       - name: Helper environment
         id: setup
         run: uv run --no-project --python 3.13 helper/dev.py setup
@@ -53,7 +56,8 @@ jobs:
 
       # Best effort: the bridge against a real RetroArch + mGBA, with the homemade ROM (no commercial ROM).
       - name: Live check (RetroArch, Linux)
-        if: runner.os == 'Linux' && steps.setup.outcome == 'success'
+        id: live
+        if: (success() || failure()) && runner.os == 'Linux' && steps.setup.outcome == 'success'
         continue-on-error: true  # best effort: a measurement, not a gate
         working-directory: bridge
         run: |
@@ -85,5 +89,5 @@ jobs:
           sleep 1
           AP_SRC="$PWD/../helper/.dev/Archipelago" $py live_check.py
       - name: RetroArch log
-        if: failure() && runner.os == 'Linux'
+        if: always() && steps.live.outcome == 'failure'
         run: tail -50 "$RUNNER_TEMP/ra.log" "$RUNNER_TEMP/bridge.log" || true
