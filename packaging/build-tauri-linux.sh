@@ -17,15 +17,22 @@ if [ "${PALLAGO_IN_CONTAINER:-}" != 1 ]; then
   image="pallago-linux-build:rust-$rust"
   "$engine" build --platform linux/amd64 --build-arg "RUST_VERSION=$rust" -t "$image" packaging/linux
   mkdir -p build/installers
+  # In a git worktree, .git is a file naming the main repository's git folder: mount that at the same path.
+  git_common="$(cd "$(git rev-parse --git-common-dir)" && pwd)"
+  mounts=()
+  case "$git_common" in "$ROOT"/*) ;; *) mounts=(-v "$git_common:$git_common") ;; esac
+  # Docker writes as root, so the container hands the installers back to this user. Rootless Podman
+  # already maps container root to this user, and a chown there would map to a sub-UID instead.
+  [ "$(basename "$engine")" = podman ] || mounts+=(-e "HOST_UID=$(id -u)" -e "HOST_GID=$(id -g)")
   "$engine" run --rm --platform linux/amd64 \
-    -v "$ROOT:/src" \
+    -v "$ROOT:/src" ${mounts[@]+"${mounts[@]}"} \
     -v "$ROOT/build/installers:/out" \
     -v pallago-linux-build:/src/build \
     -v pallago-linux-dev:/src/helper/.dev \
     -v pallago-linux-target:/src/desktop/target \
     -v pallago-linux-node:/src/desktop/ui/node_modules \
     -v pallago-linux-cargo:/usr/local/cargo/registry \
-    -e PALLAGO_IN_CONTAINER=1 -e "HOST_UID=$(id -u)" -e "HOST_GID=$(id -g)" \
+    -e PALLAGO_IN_CONTAINER=1 \
     -w /src "$image" packaging/build-tauri-linux.sh
   ls -l build/installers
   exit 0
@@ -75,5 +82,5 @@ echo "build-tauri-linux: the newest glibc any packaged file needs is $newest (fl
 rm -f /out/*.deb /out/*.AppImage /out/SHA256SUMS-linux.txt
 cp "${debs[0]}" "${appimages[0]}" /out/
 (cd /out && sha256sum ./*.deb ./*.AppImage > SHA256SUMS-linux.txt)
-[ -z "${HOST_UID:-}" ] || chown "$HOST_UID:${HOST_GID:-$HOST_UID}" /out/*   # Docker writes as root; Podman maps root to the user
+[ -z "${HOST_UID:-}" ] || chown "$HOST_UID:${HOST_GID:-$HOST_UID}" /out/*   # set under Docker only; see the host part
 cat /out/SHA256SUMS-linux.txt

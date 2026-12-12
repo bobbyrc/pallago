@@ -11,7 +11,8 @@ Spec: `docs/superpowers/specs/2026-12-12-cross-platform-rust-design.md`.
   WebKitGTK 4.1, so the app couldn't be built there.
 - **Glibc floor: 2.35.** That is Ubuntu 22.04's glibc. `build-tauri-linux.sh` extracts the
   `.deb`, reads the newest `GLIBC_x.y` symbol version that any ELF file in it needs (the app, the
-  bundled Python, `_speedups`, the wheels), and fails the build if it is newer than 2.35. Distros
+  bundled Python, `_speedups`, the wheels), and fails the build if it is newer than 2.35. The first
+  CI build measured 2.34 as the newest version anything needs, so the check has headroom. Distros
   at or above the floor: Ubuntu 22.04+, Debian 12+, Fedora 36+, and Linux Mint 21+. The installed
   app also needs WebKitGTK 4.1, which the `.deb` declares as a dependency.
 - **The container keeps its state in named volumes** (`pallago-linux-build`, `-dev`, `-target`,
