@@ -46,11 +46,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Only macOS has mise and the dev helper. Elsewhere the tests that need real Python skip themselves.
-      - name: Add Cargo to PATH
+      # The self-hosted Mac's runner account may have no Rust: install rustup into the tool cache.
+      - name: Install rustup
         if: runner.os == 'macOS'
-        run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+        shell: bash
+        run: |
+          export RUSTUP_HOME="$RUNNER_TOOL_CACHE/rustup" CARGO_HOME="$RUNNER_TOOL_CACHE/cargo"
+          if [ ! -x "$CARGO_HOME/bin/rustup" ]; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain none
+          fi
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=$CARGO_HOME" >> "$GITHUB_ENV"
+          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
 
+      # Only macOS has mise and the dev helper. Elsewhere the tests that need real Python skip themselves.
       - name: Helper environment
         if: runner.os == 'macOS'
         env:

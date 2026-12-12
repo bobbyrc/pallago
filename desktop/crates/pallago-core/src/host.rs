@@ -731,7 +731,7 @@ mod tests {
         let calls = launches.calls();
         assert_eq!(calls.len(), 3);
         assert_eq!(calls[1][..2], ["generate", "--out"]);
-        assert!(calls[1][2].starts_with("/tmp/hosted/"));
+        assert!(std::path::Path::new(&calls[1][2]).starts_with("/tmp/hosted"));
         assert_eq!(calls[1][3..], ["/p/ash.yaml", "/p/misty.yaml"]);
         assert_eq!(calls[2], ["upload", "/tmp/hosted/g/AP_1.zip"]);
         assert_eq!(

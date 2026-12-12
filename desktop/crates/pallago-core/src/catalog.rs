@@ -489,7 +489,7 @@ mod tests {
     }
 
     /// The same script for each OS: `sh -c` on unix, `cmd /C` on Windows.
-    #[cfg_attr(unix, allow(unused_variables))] // the Windows script is unused on unix
+    #[allow(unused_variables)] // each OS uses one of the two scripts
     fn shell(unix: &str, windows: &str, dir: &std::path::Path) -> HelperConfig {
         #[cfg(unix)]
         let (executable, flag, script) = ("/bin/sh", "-c", unix);
