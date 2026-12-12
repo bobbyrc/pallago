@@ -1,0 +1,86 @@
+# Builds build/runtime/ (the bundled Python, Archipelago and helpers) on each OS, moves it, and smoke-tests the copy.
+# Windows and Linux run on GitHub-hosted runners every time. The self-hosted Mac takes minutes, so it runs
+# only on pushes to main and on pull requests that touch packaging/ or helper/pins.env.
+
+name: Runtime
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runtime-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      mac: ${{ steps.check.outputs.mac }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: check
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT" = push ] || git diff --name-only "$BASE" HEAD | grep -qE '^(packaging/|helper/pins\.env$)'; then
+            echo mac=true >> "$GITHUB_OUTPUT"
+          else
+            echo mac=false >> "$GITHUB_OUTPUT"
+          fi
+
+  xplat:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash # Git Bash on Windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: helper/pins.env
+      - name: Cache Archipelago clone and venv
+        uses: actions/cache@v4
+        with:
+          path: helper/.dev
+          key: helper-dev-${{ runner.os }}-${{ hashFiles('helper/pins.env') }}
+      # The cached venv links to this exact uv-managed Python, which a fresh runner doesn't have yet.
+      - name: Pinned Python
+        run: uv python install "$(grep '^PYTHON_VERSION=' helper/pins.env | cut -d= -f2)"
+      - name: Build runtime
+        run: uv run --no-project --python 3.13 packaging/build_runtime.py
+      - name: Smoke test the moved runtime
+        run: |
+          mv build/runtime "$RUNNER_TEMP/moved runtime"
+          uv run --no-project --python 3.13 packaging/smoke.py --resources "$RUNNER_TEMP/moved runtime"
+
+  macos:
+    needs: changes
+    if: needs.changes.outputs.mac == 'true'
+    # Self-hosted on apple. The repo requires approval before any outside contributor's PR runs a workflow.
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build runtime
+        run: packaging/build-runtime.sh
+      - name: Smoke test the moved runtime
+        run: |
+          moved="$RUNNER_TEMP/moved runtime"
+          rm -rf "$moved"
+          mv build/runtime "$moved"
+          python3 packaging/smoke.py --resources "$moved"
+          rm -rf "$moved"

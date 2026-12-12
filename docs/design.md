@@ -79,8 +79,11 @@ into memory. How it reaches the emulator depends on the game. In the official re
 
 5. **Bundle a standalone Python, not Kivy.** Clients run with `--nogui`, so Kivy, KivyMD and
    pyshortcuts are left out (pycairo, which one of them pulls in, did not even build here). Use a
-   relocatable universal2 CPython 3.13 build. Archipelago rejects 3.14+ on macOS, and the Emerald
-   world needs `pkg_resources`, so pin `setuptools<81`.
+   relocatable CPython 3.13 from python-build-standalone per target: universal2 on macOS, x86_64 on
+   Windows (`python/python.exe`) and x86_64 glibc on Linux. `packaging/build-runtime.sh` (or
+   `.ps1`) builds it for the OS it runs on, with binary wheels only and `_speedups` compiled for
+   the target. Archipelago rejects 3.14+ on macOS, and the Emerald world needs `pkg_resources`, so
+   pin `setuptools<81`.
 
 6. **Bind everything to localhost, except a game the player chose to host on this Mac.**
    Archipelago's server listens on all interfaces by default (it printed the public IP during
@@ -174,8 +177,12 @@ An Emerald-shaped poll (2 reads and 3 guarded reads) takes 66 ms, inside the cli
 
 ## Distribution
 
-- Developer ID signing, hardened runtime and notarization for the app, the embedded Python and
-  SNI. Updates via Sparkle.
+- macOS: Developer ID signing, hardened runtime and notarization for the app, the embedded Python
+  and SNI. `packaging/sign-macos.sh` signs any built app, the Swift one or the Tauri one, one
+  Mach-O at a time and never with `--deep`; Tauri's own signing stays off.
+  `packaging/notarize.sh` notarizes and staples an `.app` or a signed `.dmg`. Updates via Sparkle.
+- Windows: Azure Trusted Signing in the release job (wave 3). Linux: unsigned, with published
+  SHA-256 checksums.
 - One app release per pinned Archipelago release, with user-installable `.apworld` files
   (community games) in a user folder.
 - Licensing: Archipelago, SNI, Kivy and the checked per-world licenses are MIT; nothing GPL is

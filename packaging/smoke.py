@@ -1,11 +1,13 @@
-"""Runs the bundled helper from a runtime folder on one CPU architecture.
+"""Runs the bundled helpers from a runtime folder, using only that folder's Python.
 
-Usage: python3 packaging/smoke.py --resources build/runtime --arch arm64|x86_64
-The helper's environment mirrors HelperConfig.bundled in the app.
+Usage: python3 packaging/smoke.py --resources build/runtime [--arch arm64|x86_64]
+--arch (macOS only) picks the slice of the universal2 Python; without it the native one runs.
+The helper's environment mirrors HelperConfig.bundled in the app. Move the folder first to prove it relocates.
 """
 import argparse
 import json
 import os
+import platform
 import subprocess
 import sys
 import tempfile
@@ -37,12 +39,13 @@ def helper_env(res: Path, user_dir: str) -> dict:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--resources", required=True)
-    ap.add_argument("--arch", required=True, choices=["arm64", "x86_64"])
+    ap.add_argument("--arch", choices=["arm64", "x86_64"])
     a = ap.parse_args()
     res = Path(a.resources).resolve()
-    if not (res / "python/bin/python3.13").exists():
-        fail(f"{res}/python/bin/python3.13 does not exist")
-    cmd = ["arch", f"-{a.arch}", str(res / "python/bin/python3.13")]
+    py = res / ("python/python.exe" if os.name == "nt" else "python/bin/python3.13")
+    if not py.exists():
+        fail(f"{py} does not exist")
+    cmd = ["arch", f"-{a.arch}", str(py)] if a.arch else [str(py)]
     user_dir = tempfile.mkdtemp(prefix="pallago-smoke-")
     env = helper_env(res, user_dir)
 
@@ -51,14 +54,24 @@ def main() -> None:
     if r.returncode:
         fail("import check", r.stderr)
 
+    r = subprocess.run([*cmd, str(res / "helper/catalog.py"), "games"], env=env, cwd=user_dir,
+                       capture_output=True, text=True, encoding="utf-8")
+    if r.returncode or "Pokemon Emerald" not in json.loads(r.stdout or "{}").get("games", []):
+        fail(f"catalog.py games did not list Pokemon Emerald: {r.stdout[:500]}", r.stderr)
+
+    r = subprocess.run([*cmd, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import ra_bizhawk_bridge",
+                        str(res / "bridge")], env=env, cwd=user_dir, capture_output=True, text=True)
+    if r.returncode:
+        fail("bridge import", r.stderr)
+
     marker = Path(tempfile.mkdtemp(prefix="pallago-marker-")) / "marker"
     marker.write_text("")
     marker_mtime = marker.stat().st_mtime
-    lines = FIXTURE.read_text()
-    with tempfile.TemporaryFile(mode="w+") as err:  # a file, not a pipe: noisy stderr must never block the helper
+    lines = FIXTURE.read_text(encoding="utf-8")
+    with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as err:  # a file, not a pipe: noisy stderr must never block the helper
         t = time.perf_counter()
         proc = subprocess.Popen([*cmd, str(res / "helper/availability_helper.py")], stdin=subprocess.PIPE,
-                                stdout=subprocess.PIPE, stderr=err, text=True, cwd=user_dir, env=env)
+                                stdout=subprocess.PIPE, stderr=err, text=True, encoding="utf-8", cwd=user_dir, env=env)
         proc.stdin.write(lines)
         proc.stdin.close()
         first_line = proc.stdout.readline()
@@ -82,7 +95,7 @@ def main() -> None:
         fail(f"files under --resources changed during the run: {newer[:10]}", stderr)
     if first_reply >= 30:
         fail(f"first reply took {first_reply:.1f}s", stderr)
-    print(f"smoke ok: arch={a.arch} first reply {first_reply:.1f}s, {len(first)} then {len(second)} locations")
+    print(f"smoke ok: arch={a.arch or platform.machine()} first reply {first_reply:.1f}s, {len(first)} then {len(second)} locations")
 
 
 if __name__ == "__main__":

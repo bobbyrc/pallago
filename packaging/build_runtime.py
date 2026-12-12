@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Builds build/runtime/ for the OS it runs on: exactly what an app ships as its resources.
+
+  build/runtime/python/        python-build-standalone CPython (macOS universal2, Linux or Windows x86_64)
+  build/runtime/Archipelago/   pinned source + worlds/tracker, _speedups built, bytecode precompiled
+  build/runtime/helper/*.py    every non-test helper script
+  build/runtime/bridge/ra_bizhawk_bridge.py
+  build/runtime/.complete      written last
+
+Run it through packaging/build-runtime.sh or packaging/build-runtime.ps1. Standard library only.
+"""
+
+import io
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "helper"))
+import dev  # noqa: E402  (helper/dev.py: pins and the dev venv)
+
+B = ROOT / "build"
+RT = B / "runtime"
+DEV = ROOT / "helper" / ".dev"
+
+# Stripped from every interpreter: tests, IDLE, Tk and headers are never used by the helpers.
+POSIX_STRIP = ["include", "share", "lib/python3.13/test", "lib/python3.13/idlelib", "lib/python3.13/tkinter",
+               "lib/python3.13/turtledemo", "lib/python3.13/ensurepip", "lib/python3.13/lib-dynload/_tkinter*",
+               "lib/tcl9*", "lib/tk9*", "lib/itcl*", "lib/thread*", "lib/libtcl*", "lib/libtk*"]
+WINDOWS_STRIP = ["include", "libs", "tcl", "Lib/test", "Lib/idlelib", "Lib/tkinter", "Lib/turtledemo",
+                 "Lib/ensurepip", "DLLs/_tkinter.pyd", "DLLs/tcl*.dll", "DLLs/tk*.dll"]
+
+
+def targets() -> list[dict]:
+    """One entry per interpreter to build; macOS builds two slices that fuse.py joins."""
+    if sys.platform == "darwin":
+        return [{"key": f"macos-{arch}-none", "platform": f"{arch}-apple-darwin", "stage": f"stage-{short}",
+                 "site": "lib/python3.13/site-packages", "strip": POSIX_STRIP}
+                for arch, short in (("aarch64", "arm64"), ("x86_64", "x86_64"))]
+    if platform.machine().lower() not in ("x86_64", "amd64"):
+        sys.exit(f"build_runtime: only x86_64 is supported on {sys.platform}, not {platform.machine()}")
+    if sys.platform == "win32":
+        return [{"key": "windows-x86_64-none", "platform": "x86_64-pc-windows-msvc", "stage": "stage",
+                 "site": "Lib/site-packages", "strip": WINDOWS_STRIP}]
+    if sys.platform.startswith("linux"):
+        return [{"key": "linux-x86_64-gnu", "platform": "x86_64-unknown-linux-gnu", "stage": "stage",
+                 "site": "lib/python3.13/site-packages", "strip": POSIX_STRIP}]
+    sys.exit(f"build_runtime: unsupported OS {sys.platform}")
+
+
+def run(*cmd, **kw) -> None:
+    subprocess.run([str(c) for c in cmd], check=True, **kw)
+
+
+def remove(path: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    elif path.exists() or path.is_symlink():
+        path.unlink()
+
+
+def strip(root: Path, patterns: list[str]) -> None:
+    for pattern in patterns:
+        for path in root.glob(pattern):
+            remove(path)
+
+
+def build_python(pins: dict, t: dict, requirements: Path) -> Path:
+    name = f"cpython-{pins['PYTHON_VERSION']}-{t['key']}"
+    run("uv", "python", "install", name, env={**os.environ, "UV_PYTHON_INSTALL_DIR": str(B / "py")})
+    stage = B / t["stage"] / "python"
+    stage.parent.mkdir(parents=True)
+    shutil.copytree(B / "py" / name, stage, symlinks=True)
+    strip(stage, t["strip"])
+    sp = stage / t["site"]
+    run("uv", "pip", "install", "--quiet", "--python-version", "3.13", "--python-platform", t["platform"],
+        "--only-binary", ":all:", "--target", sp, "-r", requirements, "setuptools<81")
+    for scripts in ("bin", "Scripts"):  # console scripts carry build-machine paths and are not needed
+        remove(sp / scripts)
+    for cache in list(stage.rglob("__pycache__")):  # compileall rebuilds them at the end
+        remove(cache)
+    return stage
+
+
+def build_speedups(dest: Path) -> None:
+    """Builds Archipelago's _speedups extension with the dev venv's Cython and the host compiler."""
+    ap = DEV / "Archipelago"
+    with tempfile.TemporaryDirectory() as tmp:
+        for f in ("_speedups.pyx", "intset.h", "_speedups.pyxbld"):
+            if (ap / f).exists():
+                shutil.copy(ap / f, tmp)
+        env = {**os.environ, "SKIP_REQUIREMENTS_UPDATE": "1"}
+        if sys.platform == "darwin":
+            env["ARCHFLAGS"] = "-arch arm64 -arch x86_64"
+        run(dev.venv_python(DEV), "-m", "Cython.Build.Cythonize", "-b", "-i", "_speedups.pyx", cwd=tmp, env=env)
+        built = [p for p in Path(tmp).iterdir() if p.name.startswith("_speedups") and p.suffix in (".so", ".pyd")]
+        if len(built) != 1:
+            sys.exit(f"build_runtime: expected one built _speedups, found {[p.name for p in built]}")
+        shutil.copy(built[0], dest)
+    if sys.platform == "darwin":
+        archs = subprocess.run(["lipo", "-archs", str(dest / built[0].name)], check=True, capture_output=True,
+                               text=True).stdout.split()
+        print(f"_speedups slices: {' '.join(archs)}")
+        if not {"arm64", "x86_64"} <= set(archs):
+            sys.exit("build_runtime: _speedups is not universal2")
+
+
+def main() -> int:
+    pins = dev.read_pins(ROOT / "helper" / "pins.env")
+    run(sys.executable, ROOT / "helper" / "dev.py", "setup")
+    plan = targets()
+
+    for path in [RT, *(B / t["stage"] for t in plan)]:  # a failed run can leave any of these behind
+        remove(path)
+    B.mkdir(exist_ok=True)
+    # Cython only builds _speedups (below). Its arm64 and x86_64 wheels differ in file names, so it cannot be fused.
+    lines = (DEV / "requirements.txt").read_bytes().splitlines(keepends=True)
+    requirements = B / "requirements-runtime.txt"
+    requirements.write_bytes(b"".join(l for l in lines if not re.match(rb"(?i)cython[^A-Za-z0-9_.\r\n-]", l)))
+
+    stages = [build_python(pins, t, requirements) for t in plan]
+    if len(stages) == 2:
+        run(sys.executable, ROOT / "packaging" / "fuse.py", stages[0], stages[1], RT / "python")
+    else:
+        RT.mkdir(parents=True)
+        shutil.move(stages[0], RT / "python")
+    for t in plan:
+        remove(B / t["stage"])
+
+    ap = RT / "Archipelago"
+    ap.mkdir()
+    archive = subprocess.run(["git", "-C", str(DEV / "Archipelago"), "archive", pins["AP_COMMIT"]],
+                             check=True, capture_output=True).stdout
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        tar.extractall(ap, filter="tar")
+    shutil.copytree(DEV / "Archipelago" / "worlds" / "tracker", ap / "worlds" / "tracker",
+                    ignore=shutil.ignore_patterns("__pycache__"))  # the dev venv's bytecode holds dev paths
+    build_speedups(ap)
+    for f in ("_speedups.pyx", "_speedups.pyxbld"):
+        remove(ap / f)
+
+    (RT / "helper").mkdir()
+    for f in sorted((ROOT / "helper").glob("*.py")):  # every helper script; tests stay out of the bundle
+        if not f.name.startswith("test_"):
+            shutil.copy(f, RT / "helper")
+    (RT / "bridge").mkdir()
+    shutil.copy(ROOT / "bridge" / "ra_bizhawk_bridge.py", RT / "bridge")  # beside helper/, as HelperConfig expects
+
+    py = RT / "python" / ("python.exe" if sys.platform == "win32" else "bin/python3.13")
+    # PYTHONDONTWRITEBYTECODE: otherwise the modules compileall itself imports get timestamp .pyc files first,
+    # which go stale when an installer resets file times.
+    run(py, "-m", "compileall", "-q", "-j0", "--invalidation-mode", "unchecked-hash",
+        RT / "python", RT / "Archipelago", RT / "helper", RT / "bridge",
+        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+
+    for part in ("python", "Archipelago", "helper", "bridge"):
+        size = sum(p.stat().st_size for p in (RT / part).rglob("*") if p.is_file() and not p.is_symlink())
+        print(f"{size / 1e6:8.1f} MB  {RT / part}")
+    (RT / ".complete").touch()  # last step: a runtime without it is partial
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
