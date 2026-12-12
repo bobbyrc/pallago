@@ -7,11 +7,11 @@ use std::io;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{ChildStdin, ChildStdout, Command};
-use tokio::sync::{mpsc, oneshot};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::sync::mpsc;
 
-/// Starts real child processes. Call it inside a tokio runtime: it spawns the reader, writer and
-/// waiter tasks.
+/// Starts real child processes. Call it inside a tokio runtime: it spawns the reader and writer
+/// tasks.
 pub struct ProcessLauncher;
 
 /// One reader serves both the availability helper and Play's RetroArch child.
@@ -44,37 +44,39 @@ impl Launcher for ProcessLauncher {
 
         let (line_tx, lines) = mpsc::unbounded_channel();
         let (write_tx, write_rx) = mpsc::unbounded_channel();
-        let (kill_tx, kill_rx) = oneshot::channel();
         let shared = Arc::new(Shared {
             inner: Mutex::new(Inner {
                 stopped: false,
                 writes: Some(write_tx),
-                kill: Some(kill_tx),
+                child: Some(child),
             }),
         });
 
         tokio::spawn(read_lines(stdout, line_tx));
         tokio::spawn(write_lines(stdin, write_rx, shared.clone()));
-        tokio::spawn(async move {
-            tokio::select! {
-                _ = child.wait() => {}
-                // A dropped sender also resolves this branch, so the child is killed then too.
-                _ = kill_rx => {
-                    let _ = child.start_kill();
-                    let _ = child.wait().await;
-                }
-            }
-        });
         Ok((Arc::new(Running { shared }), lines))
     }
 }
 
 /// Sends each line as soon as it is read, and drops the sender at end of output so `recv` ends.
+/// Bytes are decoded lossily, so a non-UTF-8 line does not end output.
 async fn read_lines(stdout: ChildStdout, tx: mpsc::UnboundedSender<String>) {
-    let mut lines = BufReader::new(stdout).lines();
-    while let Ok(Some(line)) = lines.next_line().await {
-        let trimmed = line.strip_suffix('\r').unwrap_or(&line).to_string();
-        if tx.send(trimmed).is_err() {
+    let mut reader = BufReader::new(stdout);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        if buf.last() == Some(&b'\n') {
+            buf.pop();
+        }
+        if buf.last() == Some(&b'\r') {
+            buf.pop();
+        }
+        let line = String::from_utf8_lossy(&buf).into_owned();
+        if tx.send(line).is_err() {
             break;
         }
     }
@@ -98,8 +100,9 @@ struct Inner {
     stopped: bool,
     /// Dropping this closes the child's stdin.
     writes: Option<mpsc::UnboundedSender<String>>,
-    /// Firing (or dropping) this kills the child.
-    kill: Option<oneshot::Sender<()>>,
+    /// Taken and killed by `stop`. A child that exits by itself is reaped when its channel is
+    /// dropped or stopped (tokio reaps dropped children).
+    child: Option<Child>,
 }
 
 struct Shared {
@@ -107,19 +110,19 @@ struct Shared {
 }
 
 impl Shared {
-    /// Only the first call acts: marks stopped, closes stdin and kills the child.
+    /// Only the first call acts: marks stopped, closes stdin and kills the child synchronously.
     fn stop(&self) {
-        let kill = {
+        let child = {
             let mut inner = lock(&self.inner);
             if inner.stopped {
                 return;
             }
             inner.stopped = true;
             inner.writes = None;
-            inner.kill.take()
+            inner.child.take()
         };
-        if let Some(kill) = kill {
-            let _ = kill.send(());
+        if let Some(mut child) = child {
+            let _ = child.start_kill();
         }
     }
 }
@@ -158,8 +161,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::helper::{HelperEvent, decode_helper_event};
-    use std::collections::BTreeSet;
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
@@ -189,10 +190,20 @@ mod tests {
     /// A child that prints nothing and never reads its stdin.
     fn sleeping() -> HelperConfig {
         #[cfg(unix)]
-        let script = "exec sleep 30"; // exec: the sleep itself holds stdout, so killing sh ends the output
+        {
+            // exec: the sleep itself holds stdout, so killing sh ends the output
+            shell("exec sleep 30")
+        }
         #[cfg(windows)]
-        let script = "ping -n 31 127.0.0.1 > nul";
-        shell(script)
+        {
+            // Ping runs directly: killing cmd would leave ping holding the stdout pipe.
+            let system_root = std::env::var("SYSTEMROOT").unwrap_or_else(|_| r"C:\Windows".into());
+            HelperConfig {
+                executable: PathBuf::from(system_root).join("System32").join("PING.EXE"),
+                arguments: ["-n", "31", "127.0.0.1"].map(String::from).to_vec(),
+                ..shell("")
+            }
+        }
     }
 
     #[tokio::test]
@@ -222,10 +233,10 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn real_process_round_trip() {
-        #[cfg(unix)]
+        use crate::helper::{HelperEvent, decode_helper_event};
+        use std::collections::BTreeSet;
+
         let script = r#"read l; echo '{"event":"available","locations":[3]}'; read l"#;
-        #[cfg(windows)]
-        let script = "set /p l= & echo {\"event\":\"available\",\"locations\":[3]} & set /p l=";
         let (channel, mut lines) = ProcessLauncher.launch(&shell(script)).expect("launch");
         channel.send("hello").expect("send");
         let first = lines.recv().await;
@@ -242,13 +253,24 @@ mod tests {
         #[cfg(unix)]
         let script = "echo ready; exec sleep 5";
         #[cfg(windows)]
-        let script = "echo ready & ping -n 6 127.0.0.1 > nul";
+        let script = "echo ready& ping -n 6 127.0.0.1 > nul";
         let (channel, mut lines) = ProcessLauncher.launch(&shell(script)).expect("launch");
         // The line must arrive while the child is still sleeping, not when it exits.
         let first = tokio::time::timeout(Duration::from_secs(3), lines.recv()).await;
         assert_eq!(first, Ok(Some("ready".to_string())));
         channel.stop();
-        let end = tokio::time::timeout(Duration::from_secs(5), lines.recv()).await;
+        // Windows: cmd's ping inherits the pipe, so end of output waits until ping ends.
+        let end = tokio::time::timeout(Duration::from_secs(10), lines.recv()).await;
         assert_eq!(end, Ok(None));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn non_utf8_line_does_not_end_output() {
+        let (_channel, mut lines) = ProcessLauncher
+            .launch(&shell(r"printf 'a\377b\nnext\n'"))
+            .expect("launch");
+        assert_eq!(lines.recv().await.as_deref(), Some("a\u{FFFD}b"));
+        assert_eq!(lines.recv().await.as_deref(), Some("next"));
     }
 }
