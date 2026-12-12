@@ -51,6 +51,7 @@ class RetroArch:
         self.addr = (host, port)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setblocking(False)
+        self.sock.bind(("", 0))  # what POSIX does on the first sendto; Windows can't recv on an unbound socket
 
     async def send(self, cmds: list[str], timeout: float = 1.0) -> list[str]:
         """Sends commands back to back, so RetroArch handles them in one frame; returns the replies in order."""
@@ -60,6 +61,8 @@ class RetroArch:
                 self.sock.recv(65536)
             except BlockingIOError:
                 break
+            except ConnectionError:
+                continue  # Windows reports an earlier ICMP port-unreachable here
         for cmd in cmds:
             self.sock.sendto(cmd.encode() + b"\n", self.addr)
         replies = []
@@ -68,7 +71,7 @@ class RetroArch:
                 continue
             try:
                 data = await asyncio.wait_for(loop.sock_recv(self.sock, 65536), timeout)
-            except (asyncio.TimeoutError, ConnectionRefusedError) as exc:
+            except (asyncio.TimeoutError, ConnectionError) as exc:  # Windows raises ConnectionResetError here
                 raise RetroArchError(f"no reply to {cmd.split()[0]}") from exc
             reply = data.decode().strip()
             if reply.split(" ", 1)[0] != cmd.split(" ", 1)[0]:

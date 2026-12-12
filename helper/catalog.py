@@ -152,7 +152,9 @@ def run(argv: list[str], stdin) -> dict:
 
 if __name__ == "__main__":
     # Keep fd 1 for the reply only: Archipelago and C extensions print to fd 1 directly.
-    out = os.fdopen(os.dup(1), "w")
+    # Windows would write \r\n and use the ANSI code page; the wire is UTF-8 with \n.
+    sys.stdin.reconfigure(encoding="utf-8")
+    out = os.fdopen(os.dup(1), "w", encoding="utf-8", newline="\n")
     os.dup2(2, 1)
     sys.stdout = sys.stderr
     if user_dir := os.environ.get("PALLAGO_AP_USER_DIR"):

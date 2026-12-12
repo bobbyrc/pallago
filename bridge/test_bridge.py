@@ -145,5 +145,19 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             await self.bh.ping(self.ctx)
 
 
+class UnreachableRetroArchTest(unittest.IsolatedAsyncioTestCase):
+    async def test_no_listener_is_retroarch_error_twice(self):
+        # Windows reports ICMP port-unreachable as ConnectionResetError; elsewhere this is a timeout.
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+        probe.close()
+        ra = rb.RetroArch("127.0.0.1", port)
+        self.addCleanup(ra.sock.close)
+        for _ in range(2):
+            with self.assertRaises(rb.RetroArchError):
+                await ra.send(["GET_STATUS"], timeout=0.5)
+
+
 if __name__ == "__main__":
     unittest.main()

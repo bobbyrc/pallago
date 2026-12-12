@@ -8,6 +8,7 @@ from pathlib import Path
 from fuse import fuse, FuseError
 
 C_SRC = "int f(void) { return 0; }\n"
+MACOS_TOOLS = shutil.which("lipo") is not None and shutil.which("cc") is not None
 
 
 def build_dylib(path: Path, arch: str) -> None:
@@ -33,12 +34,14 @@ class FuseTest(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
+    @unittest.skipUnless(MACOS_TOOLS, "needs macOS lipo and cc")
     def test_thin_pair_becomes_universal(self):
         build_dylib(self.arm / "lib.dylib", "arm64")
         build_dylib(self.x86 / "lib.dylib", "x86_64")
         fuse(self.arm, self.x86, self.out)
         self.assertEqual(archs(self.out / "lib.dylib"), {b"x86_64", b"arm64"})
 
+    @unittest.skipUnless(MACOS_TOOLS, "needs macOS lipo and cc")
     def test_already_universal_is_copied(self):
         parts = self.root / "parts"
         parts.mkdir()
@@ -85,8 +88,8 @@ class FuseTest(unittest.TestCase):
         self.assertEqual((self.out / rel).read_text(), "arm")
 
     def test_nonempty_out_raises(self):
-        build_dylib(self.arm / "lib.dylib", "arm64")
-        build_dylib(self.x86 / "lib.dylib", "x86_64")
+        for side in (self.arm, self.x86):
+            (side / "a.txt").write_text("same\n")
         self.out.mkdir()
         (self.out / "junk").write_text("x")
         with self.assertRaises(FuseError):

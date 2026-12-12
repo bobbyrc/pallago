@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Dev tooling for helper/, on macOS, Linux and Windows. Standard library only.
+
+  dev.py setup              build helper/.dev (Archipelago, Universal Tracker, Python venv)
+  dev.py test [args...]     run the helper unittest suite
+  dev.py bridge-test [args] run bridge/test_bridge.py (needs AP_SRC, set here from setup)
+
+Run it through helper/setup-dev.sh, helper/setup-dev.ps1, helper/test.sh or helper/test.ps1.
+"""
+
+import hashlib
+import io
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HELPER = Path(__file__).resolve().parent
+REPO = HELPER.parent
+DEV = HELPER / ".dev"
+AP = DEV / "Archipelago"
+UT_URL = "https://github.com/FarisTheAncient/Archipelago.git"
+AP_URL = "https://github.com/ArchipelagoMW/Archipelago.git"
+# Packages that the Archipelago requirements file pulls in but that Pallago does not run.
+SKIPPED_REQUIREMENTS = re.compile(rb"(?i)^(kivy|kivymd|pyshortcuts|pymem)([^A-Za-z0-9_.-]|$)")
+
+
+def read_pins(path: Path) -> dict[str, str]:
+    pins = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        key, _, value = line.partition("=")
+        pins[key.strip()] = value.strip()
+    return pins
+
+
+def venv_python(dev: Path) -> Path:
+    if os.name == "nt":
+        return dev / "venv" / "Scripts" / "python.exe"
+    return dev / "venv" / "bin" / "python"
+
+
+def filter_requirements(data: bytes) -> bytes:
+    # Works on raw bytes and keeps each line's own line ending, so the output matches what grep produced.
+    return b"".join(line for line in io.BytesIO(data) if not SKIPPED_REQUIREMENTS.match(line))
+
+
+def install_universal_tracker(pins: dict[str, str], tracker: Path) -> None:
+    # TemporaryDirectory copes with git's read-only files on Windows; a plain rmtree does not.
+    with tempfile.TemporaryDirectory() as tmp:
+        ut = Path(tmp) / "ut"
+        subprocess.run(["git", "clone", "--depth", "1", "--branch", pins["UT_TAG"], UT_URL, str(ut)], check=True)
+        head = subprocess.run(["git", "-C", str(ut), "rev-parse", "HEAD"], check=True,
+                              capture_output=True, text=True).stdout.strip()
+        if head != pins["UT_COMMIT"]:
+            sys.exit(f"Universal Tracker tag {pins['UT_TAG']} is not {pins['UT_COMMIT']}")
+        if tracker.exists():
+            shutil.rmtree(tracker)
+        shutil.copytree(ut / "worlds" / "tracker", tracker)
+        (tracker / ".ut-commit").write_text(pins["UT_COMMIT"] + "\n", encoding="utf-8")
+
+
+def setup() -> int:
+    pins = read_pins(HELPER / "pins.env")
+    DEV.mkdir(parents=True, exist_ok=True)
+
+    if not (AP / ".git").is_dir():
+        subprocess.run(["git", "clone", "--filter=blob:none", AP_URL, str(AP)], check=True)
+    subprocess.run(["git", "-C", str(AP), "checkout", "--quiet", pins["AP_COMMIT"]], check=True)
+
+    tracker = AP / "worlds" / "tracker"
+    ut_marker = tracker / ".ut-commit"
+    current_ut = ut_marker.read_text(encoding="utf-8").strip() if ut_marker.exists() else ""
+    if current_ut != pins["UT_COMMIT"]:
+        install_universal_tracker(pins, tracker)
+
+    (AP / "Players").mkdir(exist_ok=True)
+
+    py = venv_python(DEV)
+    if not py.exists():
+        subprocess.run(["uv", "venv", "--python", pins["PYTHON_VERSION"], str(DEV / "venv")], check=True)
+
+    data = filter_requirements((AP / "requirements.txt").read_bytes())
+    (DEV / "requirements.txt").write_bytes(data)
+    stamp = f"archipelago={pins['AP_COMMIT']} ut={pins['UT_COMMIT']} requirements={hashlib.sha256(data).hexdigest()}"
+    installed = DEV / ".requirements-installed"
+    current = installed.read_text(encoding="utf-8").strip() if installed.exists() else ""
+    if current != stamp:
+        subprocess.run(["uv", "pip", "install", "--python", str(py), "-r", str(DEV / "requirements.txt"),
+                        "setuptools<81"], check=True)
+        installed.write_text(stamp + "\n", encoding="utf-8")
+
+    if not (AP / "host.yaml").exists():
+        subprocess.run([str(py), "-c", "import settings; settings.get_settings()"], cwd=AP,
+                       env={**os.environ, "SKIP_REQUIREMENTS_UPDATE": "1"}, check=True)
+
+    print(f"Archipelago: {AP}")
+    print(f"Python:      {py}")
+    return 0
+
+
+def run_tests(extra: list[str]) -> int:
+    env = {**os.environ, "SKIP_REQUIREMENTS_UPDATE": "1", "PYTHONPATH": str(HELPER) + os.pathsep + "."}
+    cmd = [str(venv_python(DEV)), "-m", "unittest", "discover", "-s", str(HELPER), "-p", "test_*.py", *extra]
+    return subprocess.run(cmd, cwd=AP, env=env).returncode
+
+
+def run_bridge_tests(extra: list[str]) -> int:
+    env = {**os.environ, "AP_SRC": str(AP)}
+    cmd = [str(venv_python(DEV)), "-m", "unittest", "test_bridge", *extra]
+    return subprocess.run(cmd, cwd=REPO / "bridge", env=env).returncode
+
+
+def main(argv: list[str]) -> int:
+    commands = ("setup", "test", "bridge-test")
+    if not argv or argv[0] not in commands:
+        print(f"usage: dev.py {{{'|'.join(commands)}}} [args...]", file=sys.stderr)
+        return 2
+    cmd, extra = argv[0], argv[1:]
+    try:
+        if cmd == "setup":
+            return setup()
+        if cmd == "test":
+            return run_tests(extra)
+        return run_bridge_tests(extra)
+    except subprocess.CalledProcessError as error:
+        return error.returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
