@@ -1,0 +1,209 @@
+# Builds the Windows (NSIS) and Linux (.deb, AppImage) installers, installs each, smoke-tests the bundled
+# helper from the installed location, launches the installed app, then uninstalls. Uploads the installers.
+# GitHub-hosted runners only; no secrets. Windows signing stays off (packaging/build-tauri-windows.ps1).
+
+name: Installers
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - desktop/**
+      - packaging/**
+      - helper/**
+      - .github/workflows/installers.yml
+  pull_request:
+    paths:
+      - desktop/**
+      - packaging/**
+      - helper/**
+      - .github/workflows/installers.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Toolchain
+        working-directory: desktop
+        shell: bash
+        run: rustup toolchain install
+
+      - name: Build the installer
+        shell: pwsh
+        run: packaging/build-tauri-windows.ps1
+
+      # Signing is off, so check its wiring without signing: fake settings, dry run. It must find signtool,
+      # fetch Microsoft's Artifact Signing dlib and print the signtool command it would run.
+      - name: Signing hook (dry run)
+        shell: pwsh
+        env:
+          PALLAGO_WIN_SIGN_ENDPOINT: https://example.invalid/
+          PALLAGO_WIN_SIGN_ACCOUNT: placeholder-account
+          PALLAGO_WIN_SIGN_PROFILE: placeholder-profile
+          PALLAGO_WIN_SIGN_DRY_RUN: '1'
+        run: |
+          $installer = (Get-ChildItem build/installers -Filter '*-setup.exe').FullName
+          $out = & packaging/build-tauri-windows.ps1 -SignFile $installer 6>&1 | Out-String
+          Write-Host $out
+          if ($out -notmatch 'dry run: .*signtool\.exe.* /dlib .*Azure\.CodeSigning\.Dlib\.dll.* /dmdf ') { throw 'the signing hook did not compose a signtool command' }
+          Get-Content build/signing/metadata.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pallago-windows-x64
+          path: |
+            build/installers/*-setup.exe
+            build/installers/SHA256SUMS-windows.txt
+          if-no-files-found: error
+
+      - name: Silent install
+        shell: pwsh
+        run: |
+          $installer = (Get-ChildItem build/installers -Filter '*-setup.exe').FullName
+          $p = Start-Process $installer -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode) { throw "installer exited $($p.ExitCode)" }
+          $dir = Join-Path $env:LOCALAPPDATA 'Pallago'
+          $exe = Get-ChildItem $dir -Filter '*.exe' -File | Where-Object Name -notlike 'uninstall*' | Select-Object -First 1
+          if (-not $exe) { throw "no app exe in $dir" }
+          if (-not (Test-Path (Join-Path $dir 'python\python.exe'))) { throw 'the runtime is not beside the app' }
+          $link = Get-ChildItem (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs') -Recurse -Filter 'Pallago*.lnk'
+          if (-not $link) { throw 'no Start-menu entry' }
+          if (-not (Test-Path 'HKCU:\Software\Classes\.apemerald')) { throw 'no per-user .apemerald association' }
+          Write-Host "installed $($exe.FullName); Start menu: $($link.FullName)"
+          Get-ItemProperty 'HKCU:\Software\Classes\.apemerald' | Format-List
+          "APP_DIR=$dir" >> $env:GITHUB_ENV
+          "APP_EXE=$($exe.FullName)" >> $env:GITHUB_ENV
+
+      - name: Smoke test from the installed location
+        shell: bash
+        run: uv run --no-project --python 3.13 packaging/smoke.py --resources "$APP_DIR"
+
+      - name: Launch the installed app
+        shell: pwsh
+        run: |
+          $app = Start-Process $env:APP_EXE -PassThru
+          Start-Sleep 10
+          if ($app.HasExited) { throw "the app exited with $($app.ExitCode) within 10 s" }
+          # A second launch with a patch hands it to the running app and exits (single instance).
+          $patch = Join-Path $env:RUNNER_TEMP 'test.apemerald'
+          Set-Content $patch 'not a real patch'
+          $second = Start-Process $env:APP_EXE -ArgumentList "`"$patch`"" -PassThru
+          if (-not $second.WaitForExit(20000)) { Stop-Process -Id $second.Id; throw 'a second launch did not exit' }
+          if ($app.HasExited) { throw 'the first app exited after the second launch' }
+          Stop-Process -Id $app.Id
+          Write-Host "ran 10 s; a second launch exited with $($second.ExitCode)"
+
+      - name: Uninstall
+        shell: pwsh
+        run: |
+          # Stand-in user data: the uninstaller must leave it.
+          $data = Join-Path $env:APPDATA 'Pallago'
+          New-Item -ItemType Directory -Force $data | Out-Null
+          Set-Content (Join-Path $data 'keep.txt') 'user data'
+          $p = Start-Process (Join-Path $env:APP_DIR 'uninstall.exe') -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode) { throw "uninstaller exited $($p.ExitCode)" }
+          # The NSIS uninstaller re-runs itself from a temp copy, so wait for the app to go.
+          for ($i = 0; $i -lt 60 -and (Test-Path $env:APP_EXE); $i++) { Start-Sleep 1 }
+          if (Test-Path $env:APP_EXE) { throw 'the app is still installed' }
+          if (Test-Path 'HKCU:\Software\Classes\.apemerald\OpenWithProgids') { Get-ItemProperty 'HKCU:\Software\Classes\.apemerald\OpenWithProgids' | Format-List }
+          if (-not (Test-Path (Join-Path $data 'keep.txt'))) { throw 'the uninstaller removed user data' }
+          Write-Host 'uninstalled; user data kept'
+
+  linux:
+    name: Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+
+      # The same container definition as a local build, under Podman (preinstalled on the runner).
+      - name: Build the installers
+        run: packaging/build-tauri-linux.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pallago-linux-x86_64
+          path: |
+            build/installers/*.deb
+            build/installers/*.AppImage
+            build/installers/SHA256SUMS-linux.txt
+          if-no-files-found: error
+
+      - name: Install the .deb
+        run: |
+          deb="$(ls build/installers/*.deb)"
+          pkg="$(dpkg-deb -f "$deb" Package)"
+          sudo apt-get update
+          sudo apt-get install -y "./$deb" xvfb dbus-x11
+          helper="$(dpkg -L "$pkg" | grep '/helper/availability_helper.py$')"
+          bin="$(dpkg -L "$pkg" | grep '^/usr/bin/' | head -1)"
+          desktop="$(dpkg -L "$pkg" | grep '^/usr/share/applications/.*\.desktop$')"
+          echo "PKG=$pkg" >> "$GITHUB_ENV"
+          echo "APP_RES=$(dirname "$(dirname "$helper")")" >> "$GITHUB_ENV"
+          echo "APP_BIN=$bin" >> "$GITHUB_ENV"
+          cat "$desktop"
+          grep -qx 'MimeType=application/x-apemerald;' "$desktop"
+          grep -q '^Exec=.* %F$' "$desktop"
+          grep -q 'apemerald' /usr/share/mime/globs2   # the MIME package was registered
+          echo "installed $pkg: $bin, resources in $(dirname "$(dirname "$helper")")"
+
+      - name: Smoke test from the installed location
+        run: uv run --no-project --python 3.13 packaging/smoke.py --resources "$APP_RES"
+
+      - name: Launch the installed app and the AppImage
+        run: |
+          export XDG_DATA_HOME="$RUNNER_TEMP/xdg/data" XDG_CONFIG_HOME="$RUNNER_TEMP/xdg/config" XDG_CACHE_HOME="$RUNNER_TEMP/xdg/cache"
+          Xvfb :99 -screen 0 1280x800x24 & xvfb=$!
+          export DISPLAY=:99
+          eval "$(dbus-launch --sh-syntax)"   # the single-instance plugin talks over the session bus
+          patch="$RUNNER_TEMP/test.apemerald"
+          echo 'not a real patch' > "$patch"
+          # Each launch is its own process group (setsid), so only what this step started is stopped.
+          launch() {
+            setsid "$@" & app=$!
+            sleep 10
+            kill -0 "$app" || { echo "$* exited within 10 s"; return 1; }
+            timeout 30 "$@" "$patch" || { echo "a second launch did not exit cleanly"; return 1; }
+            kill -0 "$app" || { echo "the first app exited after the second launch"; return 1; }
+            kill -- "-$app"; wait "$app" || true
+            echo "ok: $* ran 10 s and handed a second launch over"
+          }
+          launch "$APP_BIN"
+          chmod +x build/installers/*.AppImage
+          export APPIMAGE_EXTRACT_AND_RUN=1   # the runner has no FUSE 2
+          launch "$(ls "$PWD"/build/installers/*.AppImage)"
+          kill "$DBUS_SESSION_BUS_PID" "$xvfb"
+
+      - name: Smoke test the AppImage's runtime
+        run: |
+          dir="$RUNNER_TEMP/appimage"
+          mkdir -p "$dir"
+          appimage="$(ls "$PWD"/build/installers/*.AppImage)"
+          (cd "$dir" && "$appimage" --appimage-extract > /dev/null)
+          helper="$(find "$dir/squashfs-root" -path '*/helper/availability_helper.py' | head -1)"
+          uv run --no-project --python 3.13 packaging/smoke.py --resources "$(dirname "$(dirname "$helper")")"
+
+      - name: Remove the .deb
+        run: |
+          sudo apt-get remove -y "$PKG"
+          if [ -e "$APP_BIN" ]; then echo "$APP_BIN is still there"; exit 1; fi
+          if [ -d "$APP_RES" ]; then echo "$APP_RES is still there"; exit 1; fi

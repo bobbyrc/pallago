@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name={{name}}
+Comment=Archipelago client and tracker
+Exec={{exec}} %F
+Icon={{icon}}
+Terminal=false
+Categories=Game;
+MimeType=application/x-apemerald;

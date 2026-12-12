@@ -71,6 +71,30 @@ fn offer_file(handle: &AppHandle, path: String) {
     }
 }
 
+/// The arguments that name existing files, made absolute against `cwd`. Windows and Linux pass a
+/// double-clicked patch as an argument, to this process or to a second one (see `hand_over`).
+fn file_args(args: impl IntoIterator<Item = String>, cwd: &Path) -> Vec<String> {
+    args.into_iter()
+        .map(|arg| cwd.join(arg))
+        .filter(|path| path.is_file())
+        .filter_map(|path| path.to_str().map(str::to_owned))
+        .collect()
+}
+
+/// A second launch on Windows or Linux: the single-instance plugin stops it and passes its
+/// arguments here, so the running app opens the files and comes to the front.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn hand_over(handle: &AppHandle, argv: Vec<String>, cwd: String) {
+    for path in file_args(argv.into_iter().skip(1), Path::new(&cwd)) {
+        offer_file(handle, path);
+    }
+    if let Some(window) = handle.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
 // ---------- Commands: one per `Backend` method, same name, same arguments ----------
 
 #[tauri::command]
@@ -294,7 +318,11 @@ fn find_helper(
 }
 
 fn main() {
-    let tauri_app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Registered first, as the plugin requires, so a second launch exits before doing anything else.
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(hand_over));
+    let tauri_app = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -348,7 +376,10 @@ fn main() {
             app.manage(core);
 
             // For evidence screenshots: force light or dark without changing the system setting.
-            if let Some(window) = app.get_webview_window("main") {
+            // Debug builds only, so an inherited variable never changes a shipped app.
+            if cfg!(debug_assertions)
+                && let Some(window) = app.get_webview_window("main")
+            {
                 match std::env::var("PALLAGO_APPEARANCE").as_deref() {
                     Ok("light") => window.set_theme(Some(tauri::Theme::Light))?,
                     Ok("dark") => window.set_theme(Some(tauri::Theme::Dark))?,
@@ -357,10 +388,9 @@ fn main() {
             }
 
             // Windows and Linux pass a patch's path as a command-line argument.
-            for arg in std::env::args().skip(1) {
-                if Path::new(&arg).is_file() {
-                    offer_file(app.handle(), arg);
-                }
+            let cwd = std::env::current_dir().unwrap_or_default();
+            for path in file_args(std::env::args().skip(1), &cwd) {
+                offer_file(app.handle(), path);
             }
             Ok(())
         })
@@ -384,7 +414,8 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::OpenFiles;
+    use super::{OpenFiles, file_args};
+    use std::fs;
 
     #[test]
     fn paths_queue_until_the_screens_are_ready_then_emit_directly() {
@@ -397,5 +428,30 @@ mod tests {
             Some(vec!["c.apemerald".into()])
         );
         assert!(open.ready().is_empty());
+    }
+
+    #[test]
+    fn file_args_keeps_existing_files_and_resolves_them_against_cwd() {
+        let dir = std::env::temp_dir().join(format!("pallago-file-args-{}", std::process::id()));
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::write(dir.join("a.apemerald"), "").unwrap();
+        let absolute = dir.join("sub").join("b.apemerald");
+        fs::write(&absolute, "").unwrap();
+        let args = [
+            "a.apemerald".to_owned(),
+            absolute.to_str().unwrap().to_owned(),
+            "missing.apemerald".to_owned(),
+            "sub".to_owned(),
+            "--flag".to_owned(),
+        ];
+        let found = file_args(args, &dir);
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            found,
+            vec![
+                dir.join("a.apemerald").to_str().unwrap().to_owned(),
+                absolute.to_str().unwrap().to_owned(),
+            ]
+        );
     }
 }

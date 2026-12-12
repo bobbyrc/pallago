@@ -1,0 +1,18 @@
+{
+  "bundle": {
+    "linux": {
+      "deb": {
+        "section": "games",
+        "desktopTemplate": "../../packaging/linux/pallago.desktop",
+        "files": {
+          "/usr/share/mime/packages/io.github.bobbyrc.pallago.xml": "../../packaging/linux/apemerald-mime.xml"
+        }
+      },
+      "appimage": {
+        "files": {
+          "/usr/share/mime/packages/io.github.bobbyrc.pallago.xml": "../../packaging/linux/apemerald-mime.xml"
+        }
+      }
+    }
+  }
+}
