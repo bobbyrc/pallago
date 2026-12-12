@@ -404,13 +404,15 @@ impl Inner {
     async fn look_up_room(&self, input: String) -> Result<RoomLookup, String> {
         match parse_join_target(&input) {
             None => Err(LOOK_UP_PROBLEM.to_string()),
-            Some(JoinTarget::Address(_)) => Ok(RoomLookup {
+            Some(JoinTarget::Address(address)) => Ok(RoomLookup {
                 target: input.trim().to_string(),
+                address,
                 players: None,
             }),
             Some(JoinTarget::Link(link)) => match fetch_room(&link, &*self.fetch).await {
-                Ok((_address, players)) => Ok(RoomLookup {
+                Ok((address, players)) => Ok(RoomLookup {
                     target: link.canonical(),
+                    address,
                     players: Some(players),
                 }),
                 Err(error) => Err(error.message().to_string()),
@@ -455,6 +457,23 @@ impl Inner {
         })
     }
 
+    /// The YAML for these values, and the changes it records. Writes nothing.
+    async fn render_player_file(
+        &self,
+        game: &str,
+        name: &str,
+        values: &Map<String, Value>,
+    ) -> Result<(String, Map<String, Value>), String> {
+        let catalog = self.catalog()?;
+        let groups = self.option_groups(game).await?;
+        let changes = catalog::changed_options(values, &groups);
+        let yaml = catalog
+            .player_file(game, name, &changes)
+            .await
+            .map_err(|e| e.message())?;
+        Ok((yaml, changes))
+    }
+
     async fn save_player_file(
         &self,
         game: String,
@@ -462,13 +481,7 @@ impl Inner {
         values: Map<String, Value>,
         path: String,
     ) -> Result<(), String> {
-        let catalog = self.catalog()?;
-        let groups = self.option_groups(&game).await?;
-        let changes = catalog::changed_options(&values, &groups);
-        let yaml = catalog
-            .player_file(&game, &name, &changes)
-            .await
-            .map_err(|e| e.message())?;
+        let (yaml, changes) = self.render_player_file(&game, &name, &values).await?;
         fs::write(&path, yaml).map_err(|error| format!("Couldn't save the file: {error}"))?;
         let draft = PlayerFileDraft {
             name,
@@ -599,6 +612,25 @@ impl Inner {
                 game.core_name
             ))
         }
+    }
+
+    /// Opens the RetroArch the checklist found, without a game, and reaps it when it quits.
+    fn open_retroarch(&self) -> Result<(), String> {
+        let retroarch = lock(&self.open_patch)
+            .as_ref()
+            .and_then(|open| open.setup.retroarch.clone());
+        let Some(retroarch) = retroarch else {
+            return Err("Pallago can't find RetroArch.".into());
+        };
+        let (program, args) = platform::open_retroarch_command(self.os, &retroarch);
+        let mut child = std::process::Command::new(program)
+            .args(args)
+            .spawn()
+            .map_err(|_| "Couldn't open RetroArch.".to_string())?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
     }
 
     /// Checks a ROM against the open patch, and remembers it when it is the right one.
@@ -786,6 +818,16 @@ impl Backend for App {
         catalog::player_file_name(&name, &game)
     }
 
+    async fn player_file_yaml(
+        &self,
+        game: String,
+        name: String,
+        values: Map<String, Value>,
+    ) -> Result<String, String> {
+        let (yaml, _) = self.inner.render_player_file(&game, &name, &values).await?;
+        Ok(yaml)
+    }
+
     async fn save_player_file(
         &self,
         game: String,
@@ -835,6 +877,14 @@ impl Backend for App {
 
     async fn play_install_core(&self) -> Result<(), String> {
         self.inner.play_install_core().await
+    }
+
+    async fn play_open_retroarch(&self) -> Result<(), String> {
+        self.inner.open_retroarch()
+    }
+
+    async fn play_refresh(&self) {
+        self.inner.refresh_setup();
     }
 
     async fn play_choose_rom(&self, path: String) {
@@ -939,6 +989,8 @@ mod tests {
         launcher: Arc<FakeLauncher>,
         catalog: Option<CatalogRun>,
         present: Vec<PathBuf>,
+        /// Files that appear on the fake disk after the app is built, such as a RetroArch install.
+        late: Arc<Mutex<Vec<PathBuf>>>,
         home: PathBuf,
         quits: Arc<Mutex<usize>>,
     }
@@ -951,6 +1003,7 @@ mod tests {
                 launcher: scripted_launcher(),
                 catalog: None,
                 present: Vec::new(),
+                late: Arc::new(Mutex::new(Vec::new())),
                 home: home.to_path_buf(),
                 quits: Arc::new(Mutex::new(0)),
             }
@@ -958,6 +1011,7 @@ mod tests {
 
         fn deps(&self) -> Deps {
             let present = self.present.clone();
+            let late = self.late.clone();
             let quits = self.quits.clone();
             Deps {
                 os: Os::Linux,
@@ -969,7 +1023,9 @@ mod tests {
                     os: Os::Linux,
                     home: self.home.clone(),
                     env: BTreeMap::new(),
-                    file_exists: Arc::new(move |path: &Path| present.iter().any(|p| p == path)),
+                    file_exists: Arc::new(move |path: &Path| {
+                        present.iter().any(|p| p == path) || lock(&late).iter().any(|p| p == path)
+                    }),
                 },
                 quit_retroarch: Arc::new(move || *lock_count(&quits) += 1),
                 reply_deadline: Duration::from_secs(30),
@@ -1304,6 +1360,7 @@ mod tests {
 
         let link = app.look_up_room(ROOM_PAGE.into()).await.unwrap();
         assert_eq!(link.target, ROOM_PAGE);
+        assert_eq!(link.address, ADDRESS);
         assert_eq!(
             link.players,
             Some(vec![RoomPlayer {
@@ -1317,6 +1374,7 @@ mod tests {
             address,
             RoomLookup {
                 target: ADDRESS.into(),
+                address: ADDRESS.into(),
                 players: None,
             }
         );
@@ -1512,6 +1570,27 @@ mod tests {
             Some(draft)
         );
         assert_eq!(app_two.player_file_draft("Other".into()).await, None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn player_file_yaml_returns_the_yaml_without_saving() {
+        let dir = temp_dir("player-yaml");
+        let mut parts = Parts::new(&dir);
+        parts.catalog = Some(catalog_run());
+        let app = new_app(&dir, Some(make_helper(&dir)), &Recorder::new(), &parts);
+
+        let values = json!({"goal": 1, "progression_balancing": 50, "accessibility": false});
+        let yaml = app
+            .player_file_yaml(
+                "Pokemon Emerald".into(),
+                "Bridge".into(),
+                values.as_object().unwrap().clone(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(yaml, "name: Bridge\ngame: Pokemon Emerald\n");
+        assert!(!dir.join("Bridge - Pokemon Emerald.yaml").exists());
+        assert_eq!(app.player_file_draft("Pokemon Emerald".into()).await, None);
     }
 
     #[tokio::test(start_paused = true)]
@@ -1760,6 +1839,41 @@ mod tests {
         assert_eq!(
             app_refused.play_install_core().await,
             Err(CORE_INSTALL_FAILED.to_string())
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn play_refresh_finds_retroarch_installed_after_opening() {
+        let dir = temp_dir("refresh");
+        let parts = Parts::new(&dir);
+        let sink = Recorder::new();
+        let app = new_app(&dir, Some(make_helper(&dir)), &sink, &parts);
+
+        app.play_open("/patches/linked.apemerald".into())
+            .await
+            .unwrap();
+        assert!(!row(&sink.last_play().unwrap(), ChecklistRow::RetroArch).done);
+
+        // A Flatpak install, which the checklist looks for on Linux.
+        lock(&parts.late).push(PathBuf::from(
+            "/var/lib/flatpak/exports/bin/org.libretro.RetroArch",
+        ));
+        app.play_refresh().await;
+        assert!(row(&sink.last_play().unwrap(), ChecklistRow::RetroArch).done);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn play_open_retroarch_without_retroarch_says_so() {
+        let dir = temp_dir("open-retroarch");
+        let parts = Parts::new(&dir);
+        let app = new_app(&dir, Some(make_helper(&dir)), &Recorder::new(), &parts);
+
+        app.play_open("/patches/linked.apemerald".into())
+            .await
+            .unwrap();
+        assert_eq!(
+            app.play_open_retroarch().await,
+            Err("Pallago can't find RetroArch.".to_string())
         );
     }
 

@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { SessionView } from "./lib/api";
-  import type { Connection } from "./lib/backend";
+  import { inTauri, type Connection } from "./lib/backend";
+  import { currentOs } from "./lib/os";
   import { afterStatusChange, inRoom, screenFor, type Destination } from "./lib/routing";
   import Home from "./screens/Home.svelte";
   import Join from "./screens/Join.svelte";
@@ -48,11 +49,13 @@
   const status = $derived(session?.status ?? { kind: "idle" as const });
   const which = $derived(screenFor(destination, status));
   const back = () => { destination = null; };
+  // In the macOS app the title bar is an overlay under the traffic lights, so the strip leaves room for them.
+  const macInset = inTauri() && currentOs() === "macos";
 </script>
 
 <div class="window">
-  <header class="title-bar">
-    <span>{inRoom(status) && session?.room ? session.room : "Pallago"}</span>
+  <header class="title-bar" class:mac-inset={macInset} data-tauri-drag-region>
+    <span data-tauri-drag-region>{inRoom(status) && session?.room ? session.room : "Pallago"}</span>
   </header>
   <main class="content">
     {#if which === "destination" && destination}
@@ -86,7 +89,9 @@
   .title-bar {
     flex: none; height: 38px; display: flex; align-items: center; padding-left: 16px;
     font-size: 12px; color: var(--muted); background: var(--title-bar); border-bottom: 1px solid var(--separator);
+    user-select: none; -webkit-user-select: none;
   }
+  .title-bar.mac-inset { padding-left: 78px; }
   .content { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
   .tracker-window { flex: 1; min-height: 0; display: flex; }
 </style>

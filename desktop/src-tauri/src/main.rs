@@ -1,0 +1,401 @@
+//! The Tauri shell: runs `pallago_core::App` and exposes its `Backend` to the Svelte screens as
+//! commands, and pushes its `Event`s to the webview on the `pallago` event.
+#![cfg_attr(
+    all(not(debug_assertions), target_os = "windows"),
+    windows_subsystem = "windows"
+)]
+
+use pallago_core::api::{
+    Backend, Event, EventSink, HostRoute, HostView, OptionsLayout, PlayView, PlayerFileDraft,
+    RecentRoom, RoomLookup, SessionView, TrackerFilter,
+};
+use pallago_core::seams::{HelperConfig, Os};
+use pallago_core::{App, AppOptions};
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
+
+/// The event name the screens subscribe to. Payload: an `api::Event`.
+const EVENT: &str = "pallago";
+/// Emitted with a `string[]` of patch paths once the screens are listening.
+const OPEN_FILES_EVENT: &str = "open-files";
+
+/// Pushes every core event to the webview.
+struct WebviewSink(AppHandle);
+
+impl EventSink for WebviewSink {
+    fn emit(&self, event: Event) {
+        let _ = self.0.emit(EVENT, event);
+    }
+}
+
+/// Patch files the OS asked us to open, held until the screens say they are listening. Without
+/// the queue, a file opened at launch would be emitted before anyone is subscribed and lost.
+#[derive(Default)]
+struct OpenFiles {
+    ready: bool,
+    queue: Vec<String>,
+}
+
+impl OpenFiles {
+    /// Returns the paths to emit now. Empty-handed means the path was queued.
+    fn push(&mut self, path: String) -> Option<Vec<String>> {
+        if self.ready {
+            Some(vec![path])
+        } else {
+            self.queue.push(path);
+            None
+        }
+    }
+
+    /// The screens are listening: drain the queue and emit directly from now on.
+    fn ready(&mut self) -> Vec<String> {
+        self.ready = true;
+        std::mem::take(&mut self.queue)
+    }
+}
+
+struct OpenFilesState(Mutex<OpenFiles>);
+
+fn offer_file(handle: &AppHandle, path: String) {
+    let state = handle.state::<OpenFilesState>();
+    let emit_now = state
+        .0
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .push(path);
+    if let Some(paths) = emit_now {
+        let _ = handle.emit(OPEN_FILES_EVENT, paths);
+    }
+}
+
+// ---------- Commands: one per `Backend` method, same name, same arguments ----------
+
+#[tauri::command]
+async fn session(app: State<'_, App>) -> Result<SessionView, String> {
+    Ok(app.session().await)
+}
+
+#[tauri::command]
+async fn set_tracker_filter(app: State<'_, App>, filter: TrackerFilter) -> Result<(), String> {
+    app.set_tracker_filter(filter).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn look_up_room(app: State<'_, App>, input: String) -> Result<RoomLookup, String> {
+    app.look_up_room(input).await
+}
+
+#[tauri::command]
+async fn join(
+    app: State<'_, App>,
+    target: String,
+    name: String,
+    password: Option<String>,
+) -> Result<(), String> {
+    app.join(target, name, password).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn disconnect(app: State<'_, App>) -> Result<(), String> {
+    app.disconnect().await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn recent_rooms(app: State<'_, App>) -> Result<Vec<RecentRoom>, String> {
+    Ok(app.recent_rooms().await)
+}
+
+#[tauri::command]
+async fn catalog_games(app: State<'_, App>) -> Result<Vec<String>, String> {
+    app.catalog_games().await
+}
+
+#[tauri::command]
+async fn game_options(app: State<'_, App>, game: String) -> Result<OptionsLayout, String> {
+    app.game_options(game).await
+}
+
+#[tauri::command]
+async fn player_name_problem(app: State<'_, App>, name: String) -> Result<Option<String>, String> {
+    Ok(app.player_name_problem(name).await)
+}
+
+#[tauri::command]
+async fn player_file_draft(
+    app: State<'_, App>,
+    game: String,
+) -> Result<Option<PlayerFileDraft>, String> {
+    Ok(app.player_file_draft(game).await)
+}
+
+#[tauri::command]
+async fn player_file_name(
+    app: State<'_, App>,
+    game: String,
+    name: String,
+) -> Result<String, String> {
+    Ok(app.player_file_name(game, name).await)
+}
+
+#[tauri::command]
+async fn player_file_yaml(
+    app: State<'_, App>,
+    game: String,
+    name: String,
+    values: Map<String, Value>,
+) -> Result<String, String> {
+    app.player_file_yaml(game, name, values).await
+}
+
+#[tauri::command]
+async fn save_player_file(
+    app: State<'_, App>,
+    game: String,
+    name: String,
+    values: Map<String, Value>,
+    path: String,
+) -> Result<(), String> {
+    app.save_player_file(game, name, values, path).await
+}
+
+#[tauri::command]
+async fn host(app: State<'_, App>) -> Result<HostView, String> {
+    Ok(app.host().await)
+}
+
+#[tauri::command]
+async fn host_add(app: State<'_, App>, paths: Vec<String>) -> Result<(), String> {
+    app.host_add(paths).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn host_remove(app: State<'_, App>, id: String) -> Result<(), String> {
+    app.host_remove(id).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn host_create(app: State<'_, App>, route: HostRoute) -> Result<(), String> {
+    app.host_create(route).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn host_stop(app: State<'_, App>) -> Result<(), String> {
+    app.host_stop().await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn host_reset(app: State<'_, App>) -> Result<(), String> {
+    app.host_reset().await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn is_patch_file(app: State<'_, App>, path: String) -> Result<bool, String> {
+    Ok(app.is_patch_file(path).await)
+}
+
+#[tauri::command]
+async fn play_open(app: State<'_, App>, path: String) -> Result<PlayView, String> {
+    app.play_open(path).await
+}
+
+#[tauri::command]
+async fn play_choose_retroarch(app: State<'_, App>, path: String) -> Result<(), String> {
+    app.play_choose_retroarch(path).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn play_install_core(app: State<'_, App>) -> Result<(), String> {
+    app.play_install_core().await
+}
+
+#[tauri::command]
+async fn play_open_retroarch(app: State<'_, App>) -> Result<(), String> {
+    app.play_open_retroarch().await
+}
+
+#[tauri::command]
+async fn play_refresh(app: State<'_, App>) -> Result<(), String> {
+    app.play_refresh().await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn play_choose_rom(app: State<'_, App>, path: String) -> Result<(), String> {
+    app.play_choose_rom(path).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn play_set_room_address(app: State<'_, App>, address: String) -> Result<(), String> {
+    app.play_set_room_address(address).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn play_start(app: State<'_, App>) -> Result<(), String> {
+    app.play_start().await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn play_stop(app: State<'_, App>) -> Result<(), String> {
+    app.play_stop().await;
+    Ok(())
+}
+
+/// Called by the screens after they subscribe to `open-files`. Returns what arrived before.
+#[tauri::command]
+fn open_files_ready(open_files: State<'_, OpenFilesState>) -> Vec<String> {
+    open_files
+        .0
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .ready()
+}
+
+// ---------- Startup ----------
+
+/// Everything in the process environment that is valid Unicode, as the helper needs it.
+fn inherited_env() -> BTreeMap<String, String> {
+    std::env::vars_os()
+        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+        .collect()
+}
+
+/// The helper: the one bundled in the app's resources, or in debug builds the one from
+/// `mise run setup`. A release build without a bundled helper runs with none.
+fn find_helper(
+    resource_dir: Option<PathBuf>,
+    data_dir: &Path,
+    env: &BTreeMap<String, String>,
+) -> Option<HelperConfig> {
+    let os = Os::current();
+    resource_dir
+        .and_then(|dir| HelperConfig::bundled(os, &dir, &data_dir.join("Archipelago"), env))
+        .or_else(|| {
+            if cfg!(debug_assertions) {
+                HelperConfig::development(os, &HelperConfig::repo_root(), env)
+            } else {
+                None
+            }
+        })
+}
+
+fn main() {
+    let tauri_app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .manage(OpenFilesState(Mutex::new(OpenFiles::default())))
+        .invoke_handler(tauri::generate_handler![
+            session,
+            set_tracker_filter,
+            look_up_room,
+            join,
+            disconnect,
+            recent_rooms,
+            catalog_games,
+            game_options,
+            player_name_problem,
+            player_file_draft,
+            player_file_name,
+            player_file_yaml,
+            save_player_file,
+            host,
+            host_add,
+            host_remove,
+            host_create,
+            host_stop,
+            host_reset,
+            is_patch_file,
+            play_open,
+            play_choose_retroarch,
+            play_install_core,
+            play_open_retroarch,
+            play_refresh,
+            play_choose_rom,
+            play_set_room_address,
+            play_start,
+            play_stop,
+            open_files_ready,
+        ])
+        .setup(|app| {
+            let data_dir = pallago_core::platform::default_app_data_dir()
+                .ok_or("Pallago couldn't find its data folder in your home folder.")?;
+            let env = inherited_env();
+            let helper = find_helper(app.path().resource_dir().ok(), &data_dir, &env);
+
+            // App::new spawns tasks, so it needs a tokio runtime entered on this thread.
+            let runtime = tauri::async_runtime::handle();
+            let _guard = runtime.inner().enter();
+            let core = App::new(AppOptions {
+                data_dir,
+                helper,
+                sink: std::sync::Arc::new(WebviewSink(app.handle().clone())),
+            });
+            app.manage(core);
+
+            // For evidence screenshots: force light or dark without changing the system setting.
+            if let Some(window) = app.get_webview_window("main") {
+                match std::env::var("PALLAGO_APPEARANCE").as_deref() {
+                    Ok("light") => window.set_theme(Some(tauri::Theme::Light))?,
+                    Ok("dark") => window.set_theme(Some(tauri::Theme::Dark))?,
+                    _ => {}
+                }
+            }
+
+            // Windows and Linux pass a patch's path as a command-line argument.
+            for arg in std::env::args().skip(1) {
+                if Path::new(&arg).is_file() {
+                    offer_file(app.handle(), arg);
+                }
+            }
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building Pallago");
+
+    tauri_app.run(|handle, event| match event {
+        // macOS delivers a double-clicked patch as an Apple event, not as an argument.
+        #[cfg(target_os = "macos")]
+        RunEvent::Opened { urls } => {
+            for path in urls.iter().filter_map(|url| url.to_file_path().ok()) {
+                if let Some(path) = path.to_str() {
+                    offer_file(handle, path.to_owned());
+                }
+            }
+        }
+        RunEvent::Exit => handle.state::<App>().shutdown(),
+        _ => {}
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::OpenFiles;
+
+    #[test]
+    fn paths_queue_until_the_screens_are_ready_then_emit_directly() {
+        let mut open = OpenFiles::default();
+        assert_eq!(open.push("a.apemerald".into()), None);
+        assert_eq!(open.push("b.apemerald".into()), None);
+        assert_eq!(open.ready(), vec!["a.apemerald", "b.apemerald"]);
+        assert_eq!(
+            open.push("c.apemerald".into()),
+            Some(vec!["c.apemerald".into()])
+        );
+        assert!(open.ready().is_empty());
+    }
+}

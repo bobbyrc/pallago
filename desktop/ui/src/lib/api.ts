@@ -1,5 +1,6 @@
-// The contract between Pallago's screens and its Rust side. FROZEN for wave 1: change it only
-// through the coordinator. Mirrors `desktop/crates/pallago-core/src/api.rs` field for field.
+// The contract between Pallago's screens and its Rust side. Wave 1 froze it; wave 2 (the app stream)
+// extended it with the file-drop, focus, clipboard and reveal calls below. Change it only through
+// the coordinator. Mirrors `desktop/crates/pallago-core/src/api.rs` field for field.
 //
 // Rust owns all state. Screens call `Backend` methods (Tauri commands of the same name in
 // snake_case in wave 2) and render the snapshots that arrive as `PallagoEvent`s. A rejected
@@ -80,6 +81,8 @@ export interface RoomPlayer {
 export interface RoomLookup {
   /** What `join` takes: the canonical room link, or a host:port address. */
   target: string;
+  /** The host:port the client connects to, shown on Join as "Room: …". */
+  address: string;
   /** null for a bare address, whose players can't be listed. */
   players: RoomPlayer[] | null;
 }
@@ -228,6 +231,8 @@ export interface Backend {
   playerFileDraft(game: string): Promise<PlayerFileDraft | null>;
   /** The file name to suggest in the save dialog. */
   playerFileName(game: string, name: string): Promise<string>;
+  /** The YAML that savePlayerFile would write, for Copy. */
+  playerFileYaml(game: string, name: string, values: { [key: string]: JsonValue }): Promise<string>;
   /** Writes the YAML to `path` and remembers the draft. `values` holds every option's value. */
   savePlayerFile(game: string, name: string, values: { [key: string]: JsonValue }, path: string): Promise<void>;
 
@@ -244,6 +249,10 @@ export interface Backend {
   playOpen(path: string): Promise<PlayView>;
   playChooseRetroarch(path: string): Promise<void>;
   playInstallCore(): Promise<void>;
+  /** Opens RetroArch with no game, so the player can install the core by hand. */
+  playOpenRetroarch(): Promise<void>;
+  /** Finds RetroArch and the core again, then sends a "play" event. */
+  playRefresh(): Promise<void>;
   playChooseRom(path: string): Promise<void>;
   playSetRoomAddress(address: string): Promise<void>;
   playStart(): Promise<void>;
@@ -253,7 +262,10 @@ export interface Backend {
   onEvent(handler: (event: PallagoEvent) => void): () => void;
 }
 
-/** What only the window shell can do (Tauri's dialog and opener plugins in wave 2). */
+/** Files dragged over the window (paths may be empty while hovering), dropped on it, or taken away. */
+export type FileDrop = { kind: "hover"; paths: string[] } | { kind: "drop"; paths: string[] } | { kind: "cancel" };
+
+/** What only the window shell can do (Tauri's dialog, opener and clipboard plugins in wave 2). */
 export interface Shell {
   /** null when the player cancels. */
   pickFiles(title: string, extensions: string[], multiple: boolean): Promise<string[] | null>;
@@ -262,4 +274,12 @@ export interface Shell {
   openLink(url: string): Promise<void>;
   /** Patch files opened from the file manager, including the one that launched the app. */
   onOpenFiles(handler: (paths: string[]) => void): () => void;
+  /** Puts text on the clipboard. */
+  copyText(text: string): Promise<void>;
+  /** Shows the file selected in the file manager (Finder, Explorer, …). */
+  showInFolder(path: string): Promise<void>;
+  /** Files dragged onto the window, with full paths. Returns an unsubscribe function. */
+  onFileDrop(handler: (drop: FileDrop) => void): () => void;
+  /** The window became the active one again. Returns an unsubscribe function. */
+  onWindowFocus(handler: () => void): () => void;
 }

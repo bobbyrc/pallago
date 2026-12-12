@@ -3,6 +3,11 @@
 # The Command Line Tools lack SwiftUI's macro plugin and Swift Testing; use Xcode's toolchain.
 DEVELOPER_DIR = "/Applications/Xcode.app/Contents/Developer"
 
+[tools]
+node = "24"
+# Must match desktop/rust-toolchain.toml.
+rust = "1.100.1"
+
 [tasks.setup]
 description = "One-time: clone Archipelago + Universal Tracker and build the helper venv (helper/.dev)"
 run = "helper/setup-dev.sh"
@@ -14,7 +19,7 @@ run = "swift build"
 
 [tasks.test]
 description = "Run all tests: Swift, Python helper, and packaging"
-depends = ["test:swift", "test:helper", "test:packaging"]
+depends = ["test:swift", "test:helper", "test:packaging", "test:rust", "test:ui"]
 
 [tasks."test:swift"]
 description = "Swift tests"
@@ -29,6 +34,40 @@ run = "helper/test.sh"
 description = "packaging/fuse.py tests"
 dir = "packaging"
 run = "python3 -m unittest test_fuse"
+
+[tasks."test:rust"]
+description = "Rust checks for the desktop workspace: fmt, clippy, tests"
+dir = "desktop"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+'''
+
+[tasks."test:ui"]
+description = "Screens checks: type check, component tests, Playwright browser tests"
+dir = "desktop/ui"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+npm ci
+npm run check
+npm test
+npx playwright install chromium
+npx playwright test
+'''
+
+[tasks.desktop]
+description = "Run the Rust and Tauri app in dev, with Vite and the dev helper (needs `mise run setup`)"
+dir = "desktop"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+if [ ! -d ui/node_modules ]; then (cd ui && npm ci); fi
+ui/node_modules/.bin/tauri dev
+'''
 
 [tasks.run]
 description = "Run the app from source"

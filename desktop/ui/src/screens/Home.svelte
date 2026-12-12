@@ -15,7 +15,13 @@
   let note = $state("");
   let dropTargeted = $state(false);
 
-  onMount(() => { backend.recentRooms().then((r) => (recents = r)); });
+  onMount(() => {
+    backend.recentRooms().then((r) => (recents = r));
+    return shell.onFileDrop((d) => {
+      dropTargeted = d.kind === "hover";
+      if (d.kind === "drop" && d.paths[0]) open(d.paths[0]);
+    });
+  });
 
   async function open(path: string) {
     if (await backend.isPatchFile(path)) { note = ""; onPatch(path); return; }
@@ -28,7 +34,7 @@
     if (picked?.[0]) await open(picked[0]);
   }
 
-  // shortcut: a browser drop gives only the file name; wave 2 feeds Tauri's drag-drop paths here.
+  // shortcut: a browser drop gives only the file name; in Tauri the full paths arrive through shell.onFileDrop.
   function drop(e: DragEvent) {
     e.preventDefault();
     dropTargeted = false;

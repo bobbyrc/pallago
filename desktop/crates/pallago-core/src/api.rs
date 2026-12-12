@@ -1,5 +1,6 @@
-//! The contract between Pallago's Rust side and its screens. FROZEN for wave 1: change it only
-//! through the coordinator. `desktop/ui/src/lib/api.ts` mirrors it field for field.
+//! The contract between Pallago's Rust side and its screens. FROZEN for wave 1, and extended in
+//! wave 2 by the app stream: change it only through the coordinator. `desktop/ui/src/lib/api.ts`
+//! mirrors it field for field.
 //!
 //! Rust owns all state. Screens call `Backend` methods (Tauri commands of the same snake_case
 //! name in wave 2) and render the snapshots that arrive as `Event`s. Every `Err(String)` is one
@@ -121,6 +122,8 @@ pub struct RoomPlayer {
 pub struct RoomLookup {
     /// What `join` takes: the canonical room link, or a host:port address.
     pub target: String,
+    /// The host:port the client connects to, shown on Join as "Room: …".
+    pub address: String,
     /// `None` for a bare address, whose players can't be listed.
     pub players: Option<Vec<RoomPlayer>>,
 }
@@ -325,6 +328,8 @@ pub trait Backend {
     async fn player_file_draft(&self, game: String) -> Option<PlayerFileDraft>;
     /// The file name to suggest in the save dialog.
     async fn player_file_name(&self, game: String, name: String) -> String;
+    /// The YAML that `save_player_file` would write, for Copy. `values` holds every option's value.
+    async fn player_file_yaml(&self, game: String, name: String, values: Map<String, Value>) -> Result<String, String>;
     /// Writes the YAML to `path` and remembers the draft. `values` holds every option's value.
     async fn save_player_file(
         &self,
@@ -347,6 +352,10 @@ pub trait Backend {
     async fn play_open(&self, path: String) -> Result<PlayView, String>;
     async fn play_choose_retroarch(&self, path: String);
     async fn play_install_core(&self) -> Result<(), String>;
+    /// Opens the RetroArch the checklist found, with no game, so the player can install the core by hand.
+    async fn play_open_retroarch(&self) -> Result<(), String>;
+    /// Finds RetroArch and the core again (the player may have just installed them), then sends `Event::Play`.
+    async fn play_refresh(&self);
     async fn play_choose_rom(&self, path: String);
     async fn play_set_room_address(&self, address: String);
     async fn play_start(&self);

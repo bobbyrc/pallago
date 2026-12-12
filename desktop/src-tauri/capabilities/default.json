@@ -1,0 +1,18 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The main window: the screens, file pickers, opening web links, revealing files and copying text.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "dialog:allow-open",
+    "dialog:allow-save",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [{ "url": "https://*" }, { "url": "http://*" }]
+    },
+    "opener:allow-reveal-item-in-dir",
+    "core:window:allow-start-dragging",
+    "clipboard-manager:allow-write-text"
+  ]
+}

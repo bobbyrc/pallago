@@ -26,7 +26,12 @@
   onMount(() => {
     const stop = backend.onEvent((e) => { if (e.kind === "host") { seen = true; host = e.value; } });
     backend.host().then((h) => { if (!seen) host = h; });
-    return stop;
+    // Only the drop zone takes files, so a drop while the game is starting or running is ignored.
+    const stopDrop = shell.onFileDrop((d) => {
+      dropTargeted = d.kind === "hover";
+      if (d.kind === "drop" && d.paths.length && dropZoneShown) add(d.paths);
+    });
+    return () => { stop(); stopDrop(); };
   });
 
   $effect(() => { if (status.kind === "refused" || status.kind === "idle") joining = false; });
@@ -35,13 +40,14 @@
   });
 
   const failedPlayer = $derived(host.phase.kind === "failed" ? host.phase.player : null);
+  const dropZoneShown = $derived(host.phase.kind !== "hosted" && host.phase.kind !== "creating");
 
   async function choose() {
     const paths = await shell.pickFiles("Choose player files", ["yaml", "yml"], true);
     if (paths?.length) await add(paths);
   }
 
-  // shortcut: a browser drop gives only file names; wave 2 feeds Tauri's drag-drop paths here.
+  // shortcut: a browser drop gives only file names; in Tauri the full paths arrive through shell.onFileDrop.
   function drop(e: DragEvent) {
     e.preventDefault();
     dropTargeted = false;

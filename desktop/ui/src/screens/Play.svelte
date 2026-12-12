@@ -20,8 +20,10 @@
 
   onMount(() => {
     const stop = backend.onEvent((e) => { if (e.kind === "play") view = e.value; });
+    // Coming back to the window may mean the player just installed RetroArch or the core.
+    const stopFocus = shell.onWindowFocus(() => backend.playRefresh());
     backend.playOpen(path).then((v) => { view ??= v; }, (e: Error) => (loadError = e.message));
-    return stop;
+    return () => { stop(); stopFocus(); };
   });
 
   const showSteps = $derived(launching || (view?.running ?? false));
@@ -60,6 +62,10 @@
     installing = true;
     try { await backend.playInstallCore(); coreError = ""; } catch (e) { coreError = (e as Error).message; }
     installing = false;
+  }
+
+  async function openRetroArch() {
+    try { await backend.playOpenRetroarch(); } catch (e) { coreError = (e as Error).message; }
   }
 
   async function chooseRom() {
@@ -144,7 +150,8 @@
                   <button class="plain muted tiny" onclick={chooseRetroArch}>I have it elsewhere…</button>
                 {:else if item.row === "core"}
                   {#if installing}<Spinner label="Installing" />
-                  {:else}<button class="accent-button" onclick={installCore}>{coreError ? "Try again" : "Install"}</button>{/if}
+                  {:else if coreError}<button class="accent-button" onclick={openRetroArch}>Open RetroArch</button>
+                  {:else}<button class="accent-button" onclick={installCore}>Install</button>{/if}
                 {:else if item.row === "rom"}
                   {#if checkingRom}<Spinner label="Checking" />
                   {:else}<button class="accent-button" onclick={chooseRom}>Choose file…</button>{/if}

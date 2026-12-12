@@ -40,6 +40,14 @@ describe("App routing", () => {
     expect(fake.calls.find((c) => c.method === "join")?.args).toEqual(["localhost:38281", "Bridge", null]);
   });
 
+  it("opens Play for a patch file dropped on the window", async () => {
+    const fake = start();
+    await screen.findByRole("heading", { name: "Ready to play?" });
+    fake.dropFiles({ kind: "drop", paths: ["/tmp/AP_1_P1_Bridge.apemerald"] });
+    expect(await screen.findByText("Your Pokemon Emerald ROM")).toBeTruthy();
+    expect(fake.calls.find((c) => c.method === "playOpen")?.args).toEqual(["/tmp/AP_1_P1_Bridge.apemerald"]);
+  });
+
   it("opens Play for a patch file opened from the file manager", async () => {
     const fake = start();
     await screen.findByRole("heading", { name: "Ready to play?" });
@@ -54,6 +62,12 @@ describe("Home", () => {
     start("notPatch");
     await fireEvent.click(await button(/Drop your patch file here/));
     expect((await screen.findByRole("alert")).textContent).toMatch(/notes.txt isn't a patch file/);
+  });
+  it("shows the room's host:port on Join after a link lookup", async () => {
+    start("", "join");
+    await fireEvent.input(await screen.findByLabelText("Room link"), { target: { value: "https://archipelago.gg/room/aBcD123" } });
+    await fireEvent.click(await button("Continue"));
+    expect(await screen.findByText("Room: archipelago.gg:38281")).toBeTruthy();
   });
   it("lists recent rooms with Resume", async () => {
     start("recent");
@@ -134,11 +148,18 @@ describe("Play", () => {
     await fireEvent.click(await button("Back to the checklist"));
     expect(await screen.findByText("Read from your patch file. Check these, then you're in:")).toBeTruthy();
   });
-  it("offers Try again after a failed core install", async () => {
-    start("coreError", "play");
+  it("offers Open RetroArch after a failed core install, and opens it through the back end", async () => {
+    const fake = start("coreError", "play");
     await fireEvent.click(await button("Install"));
     expect(await screen.findByText(/Couldn't install it automatically/)).toBeTruthy();
-    expect(await button("Try again")).toBeTruthy();
+    await fireEvent.click(await button("Open RetroArch"));
+    expect(fake.calls.some((c) => c.method === "playOpenRetroarch")).toBe(true);
+  });
+  it("asks the back end to refresh the checklist when the window regains focus", async () => {
+    const fake = start("", "play");
+    await screen.findByText("Your Pokemon Emerald ROM");
+    fake.focusWindow();
+    expect(fake.calls.some((c) => c.method === "playRefresh")).toBe(true);
   });
   it("opens the RetroArch page through the shell", async () => {
     const fake = start("", "play");
@@ -157,9 +178,35 @@ describe("Player file", () => {
     await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(false));
     await fireEvent.click(save);
     expect(await screen.findByText(/Saved to/)).toBeTruthy();
+    await fireEvent.click(await button("Show in folder"));
+    expect(fake.calls.find((c) => c.method === "showInFolder")?.args).toEqual(["/home/player/Documents/Bridge - Pokemon Emerald.yaml"]);
     const [game, name, values, path] = fake.calls.find((c) => c.method === "savePlayerFile")!.args as [string, string, Record<string, unknown>, string];
     expect([game, name, path]).toEqual(["Pokemon Emerald", "Bridge", "/home/player/Documents/Bridge - Pokemon Emerald.yaml"]);
     expect(Object.keys(values)).toHaveLength(11);
     expect(values.goal).toBe(0);
+  });
+  it("copies the YAML for the host and says so", async () => {
+    const fake = start("", "playerFile");
+    await fireEvent.click(await button("Pokemon Emerald"));
+    await screen.findByText("Randomize Badges");
+    await fireEvent.input(screen.getByLabelText("Player name"), { target: { value: "Bridge" } });
+    const copy = await button("Copy");
+    await waitFor(() => expect((copy as HTMLButtonElement).disabled).toBe(false));
+    await fireEvent.click(copy);
+    expect(await screen.findByText("Copied. Paste it to your host.")).toBeTruthy();
+    const yaml = "name: Bridge\ngame: Pokemon Emerald\nPokemon Emerald: {}\n";
+    expect(fake.calls.filter((c) => c.method === "playerFileYaml" || c.method === "copyText").map((c) => c.method))
+      .toEqual(["playerFileYaml", "copyText"]);
+    expect(fake.calls.find((c) => c.method === "copyText")?.args).toEqual([yaml]);
+  });
+});
+
+describe("Host and drops", () => {
+  it("adds the files of a drop on the window, by full path", async () => {
+    const fake = start("", "host");
+    await screen.findByText("Drop player files here");
+    fake.dropFiles({ kind: "drop", paths: ["/home/player/Downloads/Bridge.yaml"] });
+    expect(await screen.findByText("Bridge")).toBeTruthy();
+    expect(fake.calls.find((c) => c.method === "hostAdd")?.args).toEqual([["/home/player/Downloads/Bridge.yaml"]]);
   });
 });

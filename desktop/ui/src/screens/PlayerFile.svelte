@@ -20,6 +20,7 @@
   let busy = $state(false);
   let problem = $state("");
   let savedTo = $state<string | null>(null);
+  let copied = $state(false);   // the Copied line replaces the saved line until the next edit or save
 
   onMount(loadGames);
 
@@ -54,6 +55,7 @@
     if (draft) name = draft.name;
     changes = draft?.changes ?? {};
     savedTo = draft?.savedTo ?? null;
+    copied = false;
     try {
       const loaded = await backend.gameOptions(title);
       if (loaded.game === game) layout = loaded;
@@ -65,6 +67,7 @@
   const same = (a: JsonValue, b: JsonValue) => JSON.stringify(a) === JSON.stringify(b);
   const value = (o: GameOption) => (o.key in changes ? changes[o.key] : o.default);
   function set(o: GameOption, v: JsonValue) {
+    copied = false;
     const next = { ...changes };
     if (same(v, o.default)) delete next[o.key]; else next[o.key] = v;
     changes = next;
@@ -81,14 +84,36 @@
     input.value = String(v);   // the bound value may not change, so show the clamped number directly
   }
 
+  /** Every option's value, in the order the layout lists them. */
+  const valuesOf = (l: OptionsLayout) => {
+    const values: Record<string, JsonValue> = {};
+    for (const o of [...l.common, ...l.more.flatMap((g) => g.options)]) values[o.key] = value(o);
+    return values;
+  };
+
+  async function copy() {
+    if (!canMake || !layout || !game) return;
+    const forGame = game, forName = name;
+    const values = valuesOf(layout);
+    problem = "";
+    copied = false;
+    try {
+      const yaml = await backend.playerFileYaml(forGame, forName, values);
+      await shell.copyText(yaml);
+      if (game === forGame) copied = true;
+    } catch (e) {
+      if (game === forGame) problem = (e as Error).message;
+    }
+  }
+
   async function save() {
     if (!canMake || !layout || !game) return;
     // Taken before any await, so switching games during the dialog can't mix two games' values.
     const forGame = game, forName = name;
-    const values: Record<string, JsonValue> = {};
-    for (const o of [...layout.common, ...layout.more.flatMap((g) => g.options)]) values[o.key] = value(o);
+    const values = valuesOf(layout);
     busy = true;
     problem = "";
+    copied = false;
     try {
       const suggested = await backend.playerFileName(forGame, forName);
       const path = await shell.pickSavePath("Save your player file, then send it to your host.", suggested);
@@ -190,7 +215,8 @@
       <div class="form">
         <div class="card block">
           <label class="block-title" for="player-name">Player name</label>
-          <input id="player-name" class="field name" bind:value={name} placeholder="e.g. Bridge" autocomplete="off" />
+          <input id="player-name" class="field name" bind:value={name} placeholder="e.g. Bridge" autocomplete="off"
+          oninput={() => (copied = false)} />
           <p class="tiny muted">How you'll appear to the other players, and what you'll type to join. Up to 16 characters, and everyone in the game needs a different name.</p>
           {#if name && nameProblem}<p class="tiny hint">{nameProblem}</p>{/if}
         </div>
@@ -220,9 +246,12 @@
       <footer class="footer">
         <p class="status small">
           {#if problem}<span class="hint">{problem}</span>
+          {:else if copied}<span class="muted">Copied. Paste it to your host.</span>
           {:else if savedTo}<span class="muted">Saved to {tilde(savedTo)}. Send it to your host.</span>{/if}
         </p>
         {#if busy}<Spinner label="Saving" />{/if}
+        {#if savedTo}<button class="plain" onclick={() => savedTo && shell.showInFolder(savedTo)}>Show in folder</button>{/if}
+        <button class="plain" disabled={!canMake} onclick={copy}>Copy</button>
         <button class="accent-button" disabled={!canMake} onclick={save} aria-label="Save">Save…</button>
       </footer>
     {:else}
@@ -280,4 +309,5 @@
   .switch:checked::after { left: 15px; }
   .footer { flex: none; display: flex; align-items: center; gap: 10px; padding: 12px 22px; background: var(--title-bar); border-top: 1px solid var(--separator); }
   .status { flex: 1; min-width: 0; }
+  .footer > .plain:disabled { opacity: 0.45; cursor: default; }
 </style>

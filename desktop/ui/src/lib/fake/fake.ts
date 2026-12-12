@@ -1,7 +1,7 @@
 // A fake Rust side for wave 1: it implements `Backend` and `Shell` with scripted flows, so every
 // screen and state can be seen in a plain browser. `scenario` picks the script; see README.md.
 import type {
-  Backend, ChecklistItem, GameOption, HostPlayer, HostRoute, HostView, LaunchStepView,
+  Backend, ChecklistItem, FileDrop, GameOption, HostPlayer, HostRoute, HostView, JsonValue, LaunchStepView,
   OptionsLayout, PallagoEvent, PatchInfo, PlayerFileDraft, PlayView, RecentRoom, RoomLookup,
   SessionView, Shell, TrackerFilter,
 } from "../api";
@@ -29,6 +29,8 @@ export class Fake {
   readonly shell: Shell;
   private handlers = new Set<(e: PallagoEvent) => void>();
   private openHandlers = new Set<(paths: string[]) => void>();
+  private dropHandlers = new Set<(drop: FileDrop) => void>();
+  private focusHandlers = new Set<() => void>();
   private session = idleSession();
   private sessionFilter: TrackerFilter = "available";
   private hostView: HostView = { players: [], problems: [], phase: { kind: "collecting" }, busy: false };
@@ -148,9 +150,10 @@ export class Fake {
             { name: "Bridge", game: "Pokemon Emerald" },
             { name: "Mara", game: "A Link to the Past" },
           ];
-          return { target: `https://${room[1]}/room/${room[2]}`, players } satisfies RoomLookup;
+          const address = room[1].toLowerCase() === "archipelago.gg" ? "archipelago.gg:38281" : `${room[1]}:38281`;
+          return { target: `https://${room[1]}/room/${room[2]}`, address, players } satisfies RoomLookup;
         }
-        if (/^[^\s/:]+:\d+$/.test(text)) return { target: text, players: null };
+        if (/^[^\s/:]+:\d+$/.test(text)) return { target: text, address: text, players: null };
         throw new Error(NOT_A_LINK);
       },
       async join(target, name, password) {
@@ -195,6 +198,10 @@ export class Fake {
         return { name: "Bridge", changes: { goal: 1 }, savedTo: "~/Documents/Bridge - Pokemon Emerald.yaml" } satisfies PlayerFileDraft;
       },
       async playerFileName(game, name) { return `${name} - ${game}`.replace(/[/:\\?%*|"<>]/g, "") + ".yaml"; },
+      async playerFileYaml(game, name, values: { [key: string]: JsonValue }) {
+        fake.record("playerFileYaml", [game, name, values]);
+        return `name: ${name}\ngame: ${game}\n${game}: {}\n`;
+      },
       async savePlayerFile(game, name, values, path) {
         fake.record("savePlayerFile", [game, name, values, path]);
         await fake.wait(1, "save");
@@ -265,6 +272,13 @@ export class Fake {
         if (s === "openError") throw new Error("This file isn't a patch Pallago can read.");
         fake.playView = initialPlay(s, path);
         return structuredClone(fake.playView);
+      },
+      async playOpenRetroarch() {
+        fake.record("playOpenRetroarch", []);
+      },
+      async playRefresh() {
+        fake.record("playRefresh", []);
+        if (fake.playView) fake.emit({ kind: "play", value: fake.playView });
       },
       async playChooseRetroarch(path) {
         fake.record("playChooseRetroarch", [path]);
@@ -359,12 +373,42 @@ export class Fake {
         fake.openHandlers.add(handler);
         return () => fake.openHandlers.delete(handler);
       },
+      async copyText(text) {
+        fake.record("copyText", [text]);
+      },
+      async showInFolder(path) {
+        fake.record("showInFolder", [path]);
+      },
+      onFileDrop(handler) {
+        fake.dropHandlers.add(handler);
+        return () => fake.dropHandlers.delete(handler);
+      },
+      onWindowFocus(handler) {
+        // The browser's own focus event stands in for the window becoming active again.
+        const onFocus = () => handler();
+        fake.focusHandlers.add(handler);
+        globalThis.window?.addEventListener("focus", onFocus);
+        return () => {
+          fake.focusHandlers.delete(handler);
+          globalThis.window?.removeEventListener("focus", onFocus);
+        };
+      },
     };
   }
 
   /** Acts as if the file manager opened these files with Pallago. */
   openFiles(paths: string[]) {
     for (const h of this.openHandlers) h(paths);
+  }
+
+  /** Acts as if files were dragged over, dropped on, or taken away from the window. */
+  dropFiles(drop: FileDrop) {
+    for (const h of this.dropHandlers) h(drop);
+  }
+
+  /** Acts as if the window became the active one again. */
+  focusWindow() {
+    for (const h of this.focusHandlers) h();
   }
 }
 
