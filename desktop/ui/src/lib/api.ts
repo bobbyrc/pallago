@@ -282,4 +282,6 @@ export interface Shell {
   onFileDrop(handler: (drop: FileDrop) => void): () => void;
   /** The window became the active one again. Returns an unsubscribe function. */
   onWindowFocus(handler: () => void): () => void;
+  /** Sets the native window title: the room name in a room, else "Pallago". A no-op in a browser. */
+  setWindowTitle(title: string): Promise<void>;
 }

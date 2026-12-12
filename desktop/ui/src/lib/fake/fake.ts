@@ -378,6 +378,9 @@ export class Fake {
       async copyText(text) {
         fake.record("copyText", [text]);
       },
+      async setWindowTitle(title) {
+        fake.record("setWindowTitle", [title]);
+      },
       async showInFolder(path) {
         fake.record("showInFolder", [path]);
       },

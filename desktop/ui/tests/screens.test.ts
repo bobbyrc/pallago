@@ -30,6 +30,19 @@ describe("App routing", () => {
     expect(await screen.findByRole("heading", { name: "Ready to play?" })).toBeTruthy();
   });
 
+  it("names the native window after the room, and only when the title changes", async () => {
+    const fake = start();
+    const titles = () => fake.calls.filter((c) => c.method === "setWindowTitle").map((c) => c.args[0]);
+    await waitFor(() => expect(titles()).toEqual(["Pallago"]));
+    fake.connect();
+    await waitFor(() => expect(titles()).toEqual(["Pallago", "archipelago.gg:38281"]));
+    fake.connect("Pokemon Red", "Other");   // another session event, same room
+    await screen.findByText("Playing as Other");
+    expect(titles()).toEqual(["Pallago", "archipelago.gg:38281"]);
+    await fireEvent.click(await button("Disconnect"));
+    await waitFor(() => expect(titles()).toEqual(["Pallago", "archipelago.gg:38281", "Pallago"]));
+  });
+
   it("goes from Join to the tracker once connected", async () => {
     const fake = start("", "join");
     await fireEvent.input(await screen.findByLabelText("Room link"), { target: { value: "localhost:38281" } });
