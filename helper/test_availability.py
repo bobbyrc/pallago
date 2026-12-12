@@ -5,6 +5,7 @@ import random
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -21,6 +22,22 @@ GAME = "Pokemon Emerald"
 EXTRA = ("free_fly_location_id", "hm_requirements", "world_version")
 HELPER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "availability_helper.py")
 AP_DIR = os.getcwd()
+
+
+def read_stdout(proc, timeout=120):
+    """Return (first line, whole stdout, seconds until the first line). Never readline() then communicate():
+    readline() buffers ahead and communicate() reads the raw fd, silently dropping the buffered lines."""
+    t = time.perf_counter()
+    killer = threading.Timer(timeout, proc.kill)  # a hung helper fails the test instead of hanging the suite
+    killer.start()
+    try:
+        first = proc.stdout.readline()
+        first_reply = time.perf_counter() - t
+        out = first + proc.stdout.read()
+        proc.wait()
+    finally:
+        killer.cancel()
+    return first, out, first_reply
 
 
 def generate(options: dict, seed: int):
@@ -84,6 +101,21 @@ class EmeraldComparison(unittest.TestCase):
         print(f"\ncompared seeds {compared}; comparison runtime: {time.perf_counter() - t0:.1f}s", file=sys.stderr)
 
 
+class ReadStdoutTests(unittest.TestCase):
+    def test_keeps_every_line_when_the_child_prints_them_at_once(self):
+        for _ in range(20):
+            proc = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdout.write('a\\nb\\n')"],
+                                    stdout=subprocess.PIPE, text=True)
+            first, out, _ = read_stdout(proc)
+            self.assertEqual((first, out), ("a\n", "a\nb\n"))
+
+    def test_kills_a_hung_child_at_the_timeout(self):
+        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdout=subprocess.PIPE, text=True)
+        _, out, _ = read_stdout(proc, timeout=0.5)
+        self.assertEqual(out, "")
+        self.assertNotEqual(proc.returncode, 0)
+
+
 class HelperProcess(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -100,14 +132,12 @@ class HelperProcess(unittest.TestCase):
                                 stderr=err, text=True, cwd=cwd or AP_DIR, env=env)
         proc.stdin.write("".join(lines))
         proc.stdin.close()
-        first = proc.stdout.readline()
-        self.first_reply = time.perf_counter() - t
-        stdout, _ = proc.communicate(timeout=120)
+        _, stdout, self.first_reply = read_stdout(proc)
         err.seek(0)
         stderr = err.read()
         err.close()
         self.elapsed = time.perf_counter() - t
-        p = subprocess.CompletedProcess(proc.args, proc.returncode, first + stdout, stderr)
+        p = subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
         return p, [json.loads(l) for l in p.stdout.splitlines()]
 
     def start(self, game, slot_name="P"):
