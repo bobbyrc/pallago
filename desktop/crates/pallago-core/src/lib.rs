@@ -2,6 +2,7 @@
 //! `api` is the contract with the screens; `App` implements it for the whole app.
 
 pub mod ap_client;
+#[rustfmt::skip] // byte-identical to the coordinator's frozen copy; never reformat it
 pub mod api;
 pub mod app;
 pub mod availability;

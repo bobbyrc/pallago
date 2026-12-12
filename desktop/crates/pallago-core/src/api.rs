@@ -25,11 +25,7 @@ pub trait EventSink: Send + Sync + 'static {
 // ---------- Session and tracker ----------
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(
-    tag = "kind",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ConnectionStatus {
     Idle,
     Connecting,
@@ -39,16 +35,10 @@ pub enum ConnectionStatus {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(
-    tag = "kind",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum AvailabilityView {
     /// `note` is "" when there is nothing to say yet.
-    Off {
-        note: String,
-    },
+    Off { note: String },
     Working,
     Ready,
 }
@@ -216,11 +206,7 @@ pub struct HostPlayer {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(
-    tag = "kind",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum HostRoute {
     /// archipelago.gg runs the game.
     Website,
@@ -240,24 +226,13 @@ pub struct HostedGame {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(
-    tag = "kind",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum HostPhase {
     Collecting,
     Reading,
-    Creating {
-        message: String,
-    },
-    Hosted {
-        game: HostedGame,
-    },
-    Failed {
-        message: String,
-        player: Option<String>,
-    },
+    Creating { message: String },
+    Hosted { game: HostedGame },
+    Failed { message: String, player: Option<String> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -301,11 +276,7 @@ pub struct ChecklistItem {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(
-    tag = "kind",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum StepState {
     Waiting,
     Running,
