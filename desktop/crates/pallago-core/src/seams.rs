@@ -114,4 +114,12 @@ impl Os {
             Os::Linux
         }
     }
+
+    /// How plain sentences name the computer: "this Mac" on macOS, as the Swift app said.
+    pub fn this_machine(self) -> &'static str {
+        match self {
+            Os::MacOs => "this Mac",
+            _ => "this computer",
+        }
+    }
 }
