@@ -265,10 +265,17 @@ pub async fn install_core(
     let dest = cores_dir.join(core_file);
     let mut out = std::fs::File::create(&partial)
         .map_err(|e| format!("couldn't write {}: {e}", partial.display()))?;
-    std::io::copy(&mut entry, &mut out).map_err(|e| format!("couldn't write {core_file}: {e}"))?;
+    let result =
+        std::io::copy(&mut entry, &mut out).map_err(|e| format!("couldn't write {core_file}: {e}"));
     drop(out);
-    std::fs::rename(&partial, &dest)
-        .map_err(|e| format!("couldn't move {core_file} into place: {e}"))?;
+    if let Err(e) = result {
+        let _ = std::fs::remove_file(&partial);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::rename(&partial, &dest) {
+        let _ = std::fs::remove_file(&partial);
+        return Err(format!("couldn't move {core_file} into place: {e}"));
+    }
     Ok(dest)
 }
 

@@ -6,7 +6,7 @@ use crate::api::{PlayerFileDraft, RecentRoom};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -39,7 +39,10 @@ impl Settings {
         temp.push(".tmp");
         let temp = PathBuf::from(temp);
         let bytes = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
-        fs::write(&temp, bytes)?;
+        let mut file = fs::File::create(&temp)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
         fs::rename(&temp, path)
     }
 }

@@ -133,7 +133,7 @@ fn join_all(base: PathBuf, parts: &[&str]) -> PathBuf {
 fn without_python(inherited: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     inherited
         .iter()
-        .filter(|(key, _)| !key.starts_with("PYTHON"))
+        .filter(|(key, _)| !key.to_ascii_uppercase().starts_with("PYTHON"))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect()
 }
