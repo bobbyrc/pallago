@@ -11,15 +11,8 @@ permissions:
   contents: read
 
 jobs:
-  ui:
-    strategy:
-      fail-fast: false
-      matrix:
-        # The Mac is the one shared self-hosted runner; outside contributors' PRs need approval to run.
-        runner: [ubuntu-latest, "self-hosted-mac"]
-    runs-on: ${{ matrix.runner == 'self-hosted-mac' && fromJSON('["self-hosted","macOS","ARM64"]') || matrix.runner }}
-    # npm ci runs install scripts, so a fork's PR never reaches the self-hosted Mac.
-    if: matrix.runner != 'self-hosted-mac' || github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+  linux:
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
       run:
@@ -35,7 +28,32 @@ jobs:
       - name: Component tests
         run: npm test
       - name: Browser
-        run: npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
+        run: npx playwright install --with-deps chromium
+      - name: Screenshots, axe and keyboard paths
+        run: npx playwright test
+        env:
+          CI: "1"
+
+  mac:
+    # The one shared self-hosted runner. npm ci runs install scripts, so a fork's PR never reaches it.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: desktop/ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Type check
+        run: npm run check
+      - name: Component tests
+        run: npm test
+      - name: Browser
+        run: npx playwright install chromium
       - name: Screenshots, axe and keyboard paths
         run: npx playwright test
         env:
