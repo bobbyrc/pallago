@@ -134,6 +134,12 @@ describe("Play", () => {
     await fireEvent.click(await button("Back to the checklist"));
     expect(await screen.findByText("Read from your patch file. Check these, then you're in:")).toBeTruthy();
   });
+  it("offers Try again after a failed core install", async () => {
+    start("coreError", "play");
+    await fireEvent.click(await button("Install"));
+    expect(await screen.findByText(/Couldn't install it automatically/)).toBeTruthy();
+    expect(await button("Try again")).toBeTruthy();
+  });
   it("opens the RetroArch page through the shell", async () => {
     const fake = start("", "play");
     await fireEvent.click(await button("Get RetroArch"));

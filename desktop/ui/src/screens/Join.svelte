@@ -21,7 +21,9 @@
   const canJoin = $derived(!connecting && trimmedName !== "");
   const ready = $derived(step.kind === "link" && target.trim() !== "");
 
-  $effect(() => { if (status.kind === "refused") error = status.message; });
+  // Only a new refusal replaces the message, not every session snapshot.
+  const refusal = $derived(status.kind === "refused" ? status.message : "");
+  $effect(() => { if (refusal) error = refusal; });
 
   onMount(() => {
     if (!resume) return;
@@ -51,10 +53,11 @@
     else error = "Your saved name isn't in this room any more. Pick your name, then press Join.";
   }
 
-  function join() {
+  async function join() {
     if (!canJoin || step.kind !== "name") return;
     error = "";
-    backend.join(step.target, trimmedName, password === "" ? null : password);
+    try { await backend.join(step.target, trimmedName, password === "" ? null : password); }
+    catch (e) { error = (e as Error).message; }
   }
 
   function home() { backend.disconnect(); onDone(); }

@@ -19,11 +19,13 @@
   let joining = $state(false);
   let copied = $state(false);
   let dropTargeted = $state(false);
+  let seen = false;   // a snapshot event arrived, so the first host() reply is older
+  let error = $state("");
   const firewall = FIREWALL[currentOs()];
 
   onMount(() => {
-    const stop = backend.onEvent((e) => { if (e.kind === "host") host = e.value; });
-    backend.host().then((h) => (host = h));
+    const stop = backend.onEvent((e) => { if (e.kind === "host") { seen = true; host = e.value; } });
+    backend.host().then((h) => { if (!seen) host = h; });
     return stop;
   });
 
@@ -36,7 +38,7 @@
 
   async function choose() {
     const paths = await shell.pickFiles("Choose player files", ["yaml", "yml"], true);
-    if (paths?.length) await backend.hostAdd(paths);
+    if (paths?.length) await add(paths);
   }
 
   // shortcut: a browser drop gives only file names; wave 2 feeds Tauri's drag-drop paths here.
@@ -44,21 +46,29 @@
     e.preventDefault();
     dropTargeted = false;
     const names = [...(e.dataTransfer?.files ?? [])].map((f) => f.name);
-    if (names.length) backend.hostAdd(names);
+    if (names.length) add(names);
   }
 
-  function create() {
-    backend.hostCreate(onThisComputer ? { kind: "thisComputer", password } : { kind: "website" });
+  async function add(paths: string[]) {
+    error = "";
+    try { await backend.hostAdd(paths); } catch (e) { error = (e as Error).message; }
   }
 
-  function join(game: HostedGame) {
+  async function create() {
+    error = "";
+    try { await backend.hostCreate(onThisComputer ? { kind: "thisComputer", password } : { kind: "website" }); }
+    catch (e) { error = (e as Error).message; }
+  }
+
+  async function join(game: HostedGame) {
     joining = true;
-    backend.join(game.joinAddress, me, game.password);
+    error = "";
+    try { await backend.join(game.joinAddress, me, game.password); } catch (e) { joining = false; error = (e as Error).message; }
   }
 
+  // The web view's clipboard: local to the window, so it needs no Shell call.
   async function copy(link: string) {
-    await navigator.clipboard?.writeText(link).catch(() => {});
-    copied = true;
+    copied = await navigator.clipboard.writeText(link).then(() => true, () => false);
   }
 
   function another() { backend.hostReset(); copied = false; me = ""; }
@@ -104,6 +114,7 @@
           {#if joining}<Spinner label="Joining" />{/if}
         </div>
         {#if status.kind === "refused"}<p class="note hint" role="alert">{status.message}</p>{/if}
+        {#if error}<p class="note hint" role="alert">{error}</p>{/if}
       </div>
       <div class="row wide">
         {#if game.onThisComputer}<button class="plain hint" onclick={() => backend.hostStop()}>Stop game</button>{/if}
@@ -165,6 +176,7 @@
         </fieldset>
       {/if}
       {#if host.phase.kind === "failed"}<p class="note hint" role="alert">{host.phase.message}</p>{/if}
+      {#if error}<p class="note hint" role="alert">{error}</p>{/if}
       <div><button class="accent-button" disabled={host.players.length === 0 || host.busy} onclick={create}>Create game</button></div>
     {/if}
   </section>

@@ -30,7 +30,9 @@
 
   $effect(() => {
     const asked = name;
-    backend.playerNameProblem(asked).then((p) => { if (asked === name) nameProblem = p; });
+    backend.playerNameProblem(asked).then(
+      (p) => { if (asked === name) nameProblem = p; },
+      (e: Error) => { if (asked === name) nameProblem = e.message; });
   });
 
   const filtered = $derived.by(() => {
@@ -47,7 +49,7 @@
     optionsError = "";
     problem = "";
     showMore = false;
-    const draft = await backend.playerFileDraft(title);
+    const draft = await backend.playerFileDraft(title).catch(() => null);
     if (game !== title) return;
     if (draft) name = draft.name;
     changes = draft?.changes ?? {};
@@ -71,29 +73,33 @@
   /** The description's first paragraph, which is usually one plain sentence. */
   const summary = (d: string) => d.split("\n\n")[0].replaceAll("\n", " ");
 
-  function clamp(o: GameOption, raw: string) {
-    const n = Math.round(Number(raw));
-    if (raw.trim() === "" || Number.isNaN(n)) return;
-    set(o, Math.min(Math.max(n, o.min ?? 0), Math.max(o.max ?? o.min ?? 0, o.min ?? 0)));
+  function clamp(o: GameOption, input: HTMLInputElement) {
+    const n = Math.round(Number(input.value));
+    if (input.value.trim() === "" || Number.isNaN(n)) return;
+    const v = Math.min(Math.max(n, o.min ?? 0), Math.max(o.max ?? o.min ?? 0, o.min ?? 0));
+    set(o, v);
+    input.value = String(v);   // the bound value may not change, so show the clamped number directly
   }
 
   async function save() {
     if (!canMake || !layout || !game) return;
-    const forGame = game;
-    const suggested = await backend.playerFileName(forGame, name);
-    const path = await shell.pickSavePath("Save your player file, then send it to your host.", suggested);
-    if (!path) return;
-    busy = true;
-    problem = "";
+    // Taken before any await, so switching games during the dialog can't mix two games' values.
+    const forGame = game, forName = name;
     const values: Record<string, JsonValue> = {};
     for (const o of [...layout.common, ...layout.more.flatMap((g) => g.options)]) values[o.key] = value(o);
+    busy = true;
+    problem = "";
     try {
-      await backend.savePlayerFile(forGame, name, values, path);
+      const suggested = await backend.playerFileName(forGame, forName);
+      const path = await shell.pickSavePath("Save your player file, then send it to your host.", suggested);
+      if (!path) return;
+      await backend.savePlayerFile(forGame, forName, values, path);
       if (game === forGame) savedTo = path;
     } catch (e) {
       if (game === forGame) problem = (e as Error).message;
+    } finally {
+      busy = false;
     }
-    busy = false;
   }
 
   function keydown(e: KeyboardEvent) {
@@ -130,7 +136,7 @@
       {/if}
       <input class="field number" type="number" min={o.min} max={o.max} step="1" aria-label={o.name}
         aria-describedby="summary-{o.key}" value={typeof v === "number" ? v : ""}
-        placeholder={current >= 0 ? named[current].label : ""} onchange={(e) => clamp(o, e.currentTarget.value)} />
+        placeholder={current >= 0 ? named[current].label : ""} onchange={(e) => clamp(o, e.currentTarget)} />
       <span class="bounds">{o.min ?? 0}–{Math.max(o.max ?? o.min ?? 0, o.min ?? 0)}</span>
     </div>
   {:else}

@@ -20,7 +20,7 @@
 
   onMount(() => {
     const stop = backend.onEvent((e) => { if (e.kind === "play") view = e.value; });
-    backend.playOpen(path).then((v) => (view = v), (e: Error) => (loadError = e.message));
+    backend.playOpen(path).then((v) => { view ??= v; }, (e: Error) => (loadError = e.message));
     return stop;
   });
 
@@ -70,9 +70,12 @@
     checkingRom = false;
   }
 
-  function play() {
+  let startError = $state("");
+
+  async function play() {
     launching = true;
-    backend.playStart();
+    startError = "";
+    try { await backend.playStart(); } catch (e) { launching = false; startError = (e as Error).message; }
   }
 </script>
 
@@ -141,7 +144,7 @@
                   <button class="plain muted tiny" onclick={chooseRetroArch}>I have it elsewhere…</button>
                 {:else if item.row === "core"}
                   {#if installing}<Spinner label="Installing" />
-                  {:else if !coreError}<button class="accent-button" onclick={installCore}>Install</button>{/if}
+                  {:else}<button class="accent-button" onclick={installCore}>{coreError ? "Try again" : "Install"}</button>{/if}
                 {:else if item.row === "rom"}
                   {#if checkingRom}<Spinner label="Checking" />
                   {:else}<button class="accent-button" onclick={chooseRom}>Choose file…</button>{/if}
@@ -152,6 +155,7 @@
         {/each}
       </ol>
       <button class="accent-button wide" disabled={!view.canPlay} onclick={play}>Play</button>
+      {#if startError}<p class="small hint" role="alert">{startError}</p>{/if}
     {:else if loadError}
       {@render header("Can't open this file", loadError)}
     {:else}
