@@ -22,4 +22,4 @@ mod settings;
 #[cfg(test)]
 pub(crate) mod testing;
 
-// pub use app::{App, AppOptions}; // enabled by the App unit
+pub use app::{App, AppOptions};

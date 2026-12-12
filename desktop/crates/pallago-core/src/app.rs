@@ -1,1 +1,1634 @@
-//! TODO: filled in by its unit (see docs/superpowers/plans/2026-12-12-core.md).
+//! The app: one `App` that implements `api::Backend` for the screens. It owns the services (the
+//! session store, availability, client, catalog, hosting and play) and turns every change into an
+//! `api::Event` snapshot for the sink. Port of the actions in Swift `JoinView`, `PlayerFileView`,
+//! `HostView`, `PlayView` and `PallagoApp`.
+
+use crate::ap_client::{ApClient, WsConnector};
+use crate::api::{
+    self, Backend, ConnectionStatus, Event, EventSink, GameOptionGroup, HostRoute, HostView,
+    OptionsLayout, PlayView, PlayerFileDraft, RecentRoom, RoomLookup, SessionView, TrackerFilter,
+};
+use crate::availability::{AvailabilityService, HelperLaunch, REPLY_DEADLINE};
+use crate::catalog::{self, Catalog, CatalogError, CatalogRun, GameOptions};
+use crate::helper::Availability;
+use crate::host::{HostLaunch, HostService};
+use crate::platform::{self, RetroArchPaths};
+use crate::play_checklist::{
+    PatchInfo as OpenPatch, PlaySetup, RomCheck, can_play, play_address, play_checklist,
+    play_script_error, supported_game,
+};
+use crate::play_supervisor::{JoinFn, LINK_TIMEOUT, PlayPlan, PlaySupervisor};
+use crate::process::ProcessLauncher;
+use crate::room_link::{self, JoinTarget, RECENT_LIMIT, fetch_room, parse_join_target};
+use crate::seams::{BoxFuture, HelperConfig, Launcher, Notify, Os};
+use crate::session::{SessionState, Store, session_view};
+use crate::settings::{self, Settings};
+use serde_json::{Map, Value};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::time::Duration;
+use uuid::Uuid;
+
+const NO_HELPER_PATCH: &str = "Pallago's helper isn't installed, so it can't read patch files.";
+const GENERIC_PLAY_ERROR: &str = "Something went wrong inside Pallago.";
+const LOOK_UP_PROBLEM: &str = "That doesn't look like a room link. It should look like https://archipelago.gg/room/… or archipelago.gg:38281.";
+const ROOM_SILENT: &str =
+    "The room didn't answer. Check the address with your host, then try again.";
+const JOIN_POLL: Duration = Duration::from_millis(100);
+
+/// Where the app keeps its files and who hears about changes.
+pub struct AppOptions {
+    /// Pallago's per-user data folder (platform::app_data_dir / default_app_data_dir). Created if missing.
+    pub data_dir: PathBuf,
+    /// availability_helper.py with its Python (HelperConfig::bundled or ::development); None when not installed.
+    /// catalog.py, host.py, play.py and the bridge are found beside it with `running`.
+    pub helper: Option<HelperConfig>,
+    pub sink: Arc<dyn EventSink>,
+}
+
+/// Everything the app reaches outside itself. `Deps::real()` is the shipping set; tests fake each.
+pub struct Deps {
+    pub os: Os,
+    pub connector: Arc<dyn crate::seams::Connector>,
+    pub fetch: Arc<dyn crate::seams::Fetch>,
+    pub launcher: Arc<dyn Launcher>,
+    /// None: catalog.py beside `helper`, via catalog::live_runner.
+    pub catalog_run: Option<CatalogRun>,
+    pub retroarch: RetroArchPaths,
+    pub quit_retroarch: crate::play_supervisor::QuitRetroArch,
+    pub reply_deadline: Duration,
+    pub host_start_deadline: Duration,
+    pub link_timeout: Duration,
+    pub join_timeout: Duration,
+}
+
+impl Deps {
+    pub fn real() -> Deps {
+        Deps {
+            os: Os::current(),
+            connector: Arc::new(WsConnector),
+            fetch: Arc::new(room_link::HttpFetch::new()),
+            launcher: Arc::new(ProcessLauncher),
+            catalog_run: None,
+            retroarch: RetroArchPaths::system(),
+            quit_retroarch: Arc::new(platform::quit_retroarch),
+            reply_deadline: REPLY_DEADLINE,
+            host_start_deadline: Duration::from_secs(120),
+            link_timeout: LINK_TIMEOUT,
+            join_timeout: Duration::from_secs(30),
+        }
+    }
+}
+
+/// The patch file the player has open on the Play screen.
+struct PlayOpen {
+    path: PathBuf,
+    info: OpenPatch,
+    setup: PlaySetup,
+}
+
+struct Inner {
+    os: Os,
+    data_dir: PathBuf,
+    settings_path: PathBuf,
+    helper: Option<HelperConfig>,
+    sink: Arc<dyn EventSink>,
+    fetch: Arc<dyn crate::seams::Fetch>,
+    retroarch: RetroArchPaths,
+    join_timeout: Duration,
+    store: Store,
+    settings: Mutex<Settings>,
+    /// None until the player picks a filter.
+    filter: Mutex<Option<TrackerFilter>>,
+    /// The room and name of the join that has not reached Connected yet.
+    pending: Mutex<Option<(String, String)>>,
+    /// Option groups already fetched, per game, for saving a player file.
+    options: Mutex<HashMap<String, Vec<GameOptionGroup>>>,
+    open_patch: Mutex<Option<PlayOpen>>,
+    catalog: Option<Catalog>,
+    client: Arc<ApClient>,
+    host: Arc<HostService>,
+    supervisor: Arc<PlaySupervisor>,
+}
+
+/// The app as the screens see it. Cheap to clone: every clone shares the same state.
+#[derive(Clone)]
+pub struct App {
+    inner: Arc<Inner>,
+}
+
+impl App {
+    /// Must be called inside a tokio runtime.
+    pub fn new(options: AppOptions) -> App {
+        App::with_deps(options, Deps::real())
+    }
+
+    pub fn with_deps(options: AppOptions, deps: Deps) -> App {
+        let AppOptions {
+            data_dir,
+            helper,
+            sink,
+        } = options;
+        let _ = fs::create_dir_all(&data_dir);
+        let settings_path = data_dir.join("settings.json");
+        let mut loaded = settings::load(&settings_path);
+        if loaded.client_uuid.is_none() {
+            loaded.client_uuid = Some(Uuid::new_v4().to_string());
+            let _ = loaded.save(&settings_path);
+        }
+        let client_uuid = loaded.client_uuid.clone().unwrap_or_default();
+
+        let catalog = helper.as_ref().and_then(|h| {
+            let run = match deps.catalog_run.clone() {
+                Some(run) => run,
+                None if script_exists(h, "catalog.py") => {
+                    catalog::live_runner(h.running("catalog.py"))
+                }
+                None => return None,
+            };
+            let cache = catalog::archipelago_version(h).map(|version| {
+                data_dir
+                    .join("cache")
+                    .join("catalog")
+                    .join(version)
+                    .join("games.json")
+            });
+            Some(Catalog::new(cache, run))
+        });
+
+        let Deps {
+            os,
+            connector,
+            fetch,
+            launcher,
+            retroarch,
+            quit_retroarch,
+            reply_deadline,
+            host_start_deadline,
+            link_timeout,
+            join_timeout,
+            ..
+        } = deps;
+
+        let availability_helper = helper.clone();
+        let availability_launcher = launcher.clone();
+        let availability_dir = data_dir.clone();
+        let availability_launch: HelperLaunch = Arc::new(move || {
+            let Some(config) = availability_helper.as_ref() else {
+                return Ok(None);
+            };
+            fs::create_dir_all(availability_dir.join("Archipelago"))?;
+            availability_launcher.launch(config).map(Some)
+        });
+
+        let host_helper = helper.clone();
+        let host_launcher = launcher.clone();
+        let host_launch: HostLaunch = Arc::new(move |arguments: Vec<String>| {
+            let Some(helper) = host_helper.as_ref().filter(|h| script_exists(h, "host.py")) else {
+                return Ok(None);
+            };
+            let mut config = helper.running("host.py");
+            config.arguments.extend(arguments);
+            host_launcher.launch(&config).map(Some)
+        });
+
+        let workspace = data_dir.join("Hosted");
+
+        let inner = Arc::new_cyclic(|weak: &Weak<Inner>| {
+            let session_notify = notify_into(weak, Inner::on_session_changed);
+            let host_notify = notify_into(weak, Inner::emit_host);
+            let play_notify = notify_into(weak, Inner::emit_play);
+            let store: Store = Arc::new(Mutex::new(SessionState::default()));
+            let availability = AvailabilityService::new(
+                store.clone(),
+                session_notify.clone(),
+                availability_launch,
+                reply_deadline,
+            );
+            let client = ApClient::new(
+                store.clone(),
+                session_notify,
+                connector,
+                Some(availability),
+                client_uuid,
+            );
+            let host =
+                HostService::new(host_launch, workspace, host_start_deadline, os, host_notify);
+            let supervisor =
+                PlaySupervisor::new(launcher.clone(), link_timeout, quit_retroarch, play_notify);
+            Inner {
+                os,
+                data_dir,
+                settings_path,
+                helper,
+                sink,
+                fetch,
+                retroarch,
+                join_timeout,
+                store,
+                settings: Mutex::new(loaded),
+                filter: Mutex::new(None),
+                pending: Mutex::new(None),
+                options: Mutex::new(HashMap::new()),
+                open_patch: Mutex::new(None),
+                catalog,
+                client,
+                host,
+                supervisor,
+            }
+        });
+        App { inner }
+    }
+
+    /// Stops the session, the hosted game and any game being played: call on quit.
+    pub fn shutdown(&self) {
+        self.inner.client.disconnect();
+        self.inner.host.stop();
+        self.inner.supervisor.stop();
+    }
+}
+
+/// A service's notify closure: holds the app weakly, so a service never keeps it alive.
+fn notify_into(weak: &Weak<Inner>, f: fn(&Inner)) -> Notify {
+    let weak = weak.clone();
+    Arc::new(move || {
+        if let Some(inner) = weak.upgrade() {
+            f(&inner);
+        }
+    })
+}
+
+fn script_exists(helper: &HelperConfig, script: &str) -> bool {
+    helper
+        .running(script)
+        .arguments
+        .first()
+        .is_some_and(|path| Path::new(path).exists())
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The key a remembered ROM is saved under: the base checksum, else the game.
+fn rom_key(info: &OpenPatch) -> String {
+    let base = if info.base_checksum.is_empty() {
+        &info.game
+    } else {
+        &info.base_checksum
+    };
+    format!("rom.{base}")
+}
+
+impl Inner {
+    // ---------- Notifications: each builds a fresh snapshot, never while a lock is held ----------
+
+    fn on_session_changed(&self) {
+        self.save_pending_room();
+        self.emit_session();
+    }
+
+    /// Remembers the room once the first join of it reaches Connected.
+    fn save_pending_room(&self) {
+        let game = {
+            let state = lock(&self.store);
+            matches!(state.status, ConnectionStatus::Connected).then(|| state.game.clone())
+        };
+        let Some(game) = game else { return };
+        let Some((target, name)) = lock(&self.pending).take() else {
+            return;
+        };
+        self.update_settings(|settings| {
+            settings.recent_rooms = room_link::remember(
+                RecentRoom { target, name, game },
+                &settings.recent_rooms,
+                RECENT_LIMIT,
+            );
+        });
+    }
+
+    fn emit_session(&self) {
+        let filter = self.effective_filter();
+        let view = session_view(&lock(&self.store), filter);
+        self.sink.emit(Event::Session(view));
+    }
+
+    fn emit_host(&self) {
+        self.sink.emit(Event::Host(self.host.view()));
+    }
+
+    fn emit_play(&self) {
+        if let Some(view) = self.play_view() {
+            self.sink.emit(Event::Play(view));
+        }
+    }
+
+    /// The filter the screens show: the player's pick, else Available once the helper is ready.
+    fn effective_filter(&self) -> TrackerFilter {
+        let chosen = *lock(&self.filter);
+        if let Some(filter) = chosen {
+            return filter;
+        }
+        let ready = matches!(lock(&self.store).availability, Availability::Ready(_));
+        if ready {
+            TrackerFilter::Available
+        } else {
+            TrackerFilter::Left
+        }
+    }
+
+    fn update_settings(&self, change: impl FnOnce(&mut Settings)) {
+        let mut settings = lock(&self.settings);
+        change(&mut settings);
+        // A failed save only costs the next launch its memory; there is no screen to tell yet.
+        let _ = settings.save(&self.settings_path);
+    }
+
+    // ---------- Join ----------
+
+    fn refuse(&self, room: &str, message: String) {
+        self.client.disconnect();
+        {
+            let mut state = lock(&self.store);
+            *state = SessionState::default();
+            state.room = room.trim().to_string();
+            state.status = ConnectionStatus::Refused { message };
+        }
+        self.emit_session();
+    }
+
+    /// Resolves the target, then connects. Runs until the session ends.
+    async fn join(&self, target: String, name: String, password: Option<String>) {
+        let name = name.trim().to_string();
+        let resolved = match parse_join_target(&target) {
+            Some(JoinTarget::Link(link)) => match fetch_room(&link, &*self.fetch).await {
+                Ok((address, _players)) => Ok((address, link.canonical())),
+                Err(error) => Err(error.message().to_string()),
+            },
+            Some(JoinTarget::Address(address)) => {
+                let address = address.trim().to_string();
+                Ok((address.clone(), address))
+            }
+            None => Err(LOOK_UP_PROBLEM.to_string()),
+        };
+        let (address, room) = match resolved {
+            Ok(pair) => pair,
+            Err(message) => return self.refuse(&target, message),
+        };
+        *lock(&self.pending) = Some((room, name.clone()));
+        let password = password.filter(|p| !p.is_empty());
+        self.client
+            .connect(&address, &name, password.as_deref())
+            .await;
+    }
+
+    async fn look_up_room(&self, input: String) -> Result<RoomLookup, String> {
+        match parse_join_target(&input) {
+            None => Err(LOOK_UP_PROBLEM.to_string()),
+            Some(JoinTarget::Address(_)) => Ok(RoomLookup {
+                target: input.trim().to_string(),
+                players: None,
+            }),
+            Some(JoinTarget::Link(link)) => match fetch_room(&link, &*self.fetch).await {
+                Ok((_address, players)) => Ok(RoomLookup {
+                    target: link.canonical(),
+                    players: Some(players),
+                }),
+                Err(error) => Err(error.message().to_string()),
+            },
+        }
+    }
+
+    // ---------- Player file ----------
+
+    fn catalog(&self) -> Result<&Catalog, String> {
+        self.catalog
+            .as_ref()
+            .ok_or_else(|| CatalogError::MissingHelper.message())
+    }
+
+    /// Asks catalog.py for a game's options and keeps the groups for saving.
+    async fn fetch_options(&self, game: &str) -> Result<GameOptions, String> {
+        let reply = self
+            .catalog()?
+            .options(game)
+            .await
+            .map_err(|e| e.message())?;
+        lock(&self.options).insert(game.to_string(), reply.groups.clone());
+        Ok(reply)
+    }
+
+    async fn option_groups(&self, game: &str) -> Result<Vec<GameOptionGroup>, String> {
+        let cached = lock(&self.options).get(game).cloned();
+        match cached {
+            Some(groups) => Ok(groups),
+            None => Ok(self.fetch_options(game).await?.groups),
+        }
+    }
+
+    async fn game_options(&self, game: String) -> Result<OptionsLayout, String> {
+        let reply = self.fetch_options(&game).await?;
+        let (common, more) = catalog::split_options(&reply.groups);
+        Ok(OptionsLayout {
+            game: reply.game,
+            common,
+            more,
+        })
+    }
+
+    async fn save_player_file(
+        &self,
+        game: String,
+        name: String,
+        values: Map<String, Value>,
+        path: String,
+    ) -> Result<(), String> {
+        let catalog = self.catalog()?;
+        let groups = self.option_groups(&game).await?;
+        let changes = catalog::changed_options(&values, &groups);
+        let yaml = catalog
+            .player_file(&game, &name, &changes)
+            .await
+            .map_err(|e| e.message())?;
+        fs::write(&path, yaml).map_err(|error| format!("Couldn't save the file: {error}"))?;
+        let draft = PlayerFileDraft {
+            name,
+            changes,
+            saved_to: Some(path),
+        };
+        self.update_settings(|settings| {
+            settings.player_files.insert(game, draft);
+        });
+        Ok(())
+    }
+
+    // ---------- Host ----------
+
+    fn host_create(self: &Arc<Self>, route: HostRoute) {
+        let inner = self.clone();
+        tokio::spawn(async move { inner.host.create(route).await });
+    }
+
+    // ---------- Play ----------
+
+    fn play_view(&self) -> Option<PlayView> {
+        let (path, info, setup) = {
+            let open = lock(&self.open_patch);
+            let open = open.as_ref()?;
+            (open.path.clone(), open.info.clone(), open.setup.clone())
+        };
+        let checklist = play_checklist(&info, &setup, self.os);
+        let can = can_play(&checklist);
+        Some(PlayView {
+            patch: api::PatchInfo {
+                path: path.to_string_lossy().into_owned(),
+                game: info.game,
+                player_name: info.player_name,
+                server: info.server,
+            },
+            checklist,
+            can_play: can,
+            steps: self.supervisor.step_views(),
+            running: self.supervisor.is_running(),
+        })
+    }
+
+    /// Changes the open patch's setup, then tells the screens.
+    fn edit_play(&self, change: impl FnOnce(&mut PlayOpen)) {
+        {
+            let mut open = lock(&self.open_patch);
+            if let Some(open) = open.as_mut() {
+                change(open);
+            }
+        }
+        self.emit_play();
+    }
+
+    /// Finds RetroArch and its core again, from the chosen install and the disk.
+    fn refresh_setup(&self) {
+        let game = lock(&self.open_patch)
+            .as_ref()
+            .map(|open| open.info.game.clone());
+        let chosen = lock(&self.settings).retroarch_path.clone();
+        let retroarch = self.retroarch.retroarch(chosen.as_deref().map(Path::new));
+        let core = game
+            .and_then(|game| supported_game(&game, self.os))
+            .and_then(|game| self.retroarch.core(&game, retroarch.as_deref()));
+        self.edit_play(|open| {
+            open.setup.retroarch = retroarch;
+            open.setup.core = core;
+        });
+    }
+
+    async fn play_open(&self, path: String) -> Result<PlayView, String> {
+        let Some(helper) = self.helper.as_ref() else {
+            return Err(NO_HELPER_PATCH.to_string());
+        };
+        let mut config = helper.running("play.py");
+        config.arguments.extend(["info".to_string(), path.clone()]);
+        let lines = self.supervisor.run_script(config).await;
+        let info = lines
+            .last()
+            .and_then(|line| serde_json::from_str::<OpenPatch>(line).ok());
+        let Some(info) = info else {
+            return Err(play_script_error(&lines).unwrap_or_else(|| GENERIC_PLAY_ERROR.to_string()));
+        };
+        let remembered = lock(&self.settings).roms.get(&rom_key(&info)).cloned();
+        *lock(&self.open_patch) = Some(PlayOpen {
+            path: PathBuf::from(&path),
+            info,
+            setup: PlaySetup::default(),
+        });
+        self.refresh_setup();
+        if let Some(rom) = remembered.filter(|rom| Path::new(rom).exists()) {
+            self.check_rom(PathBuf::from(rom)).await;
+        }
+        self.play_view()
+            .ok_or_else(|| GENERIC_PLAY_ERROR.to_string())
+    }
+
+    async fn play_choose_retroarch(&self, path: String) {
+        self.update_settings(|settings| settings.retroarch_path = Some(path));
+        self.refresh_setup();
+    }
+
+    async fn play_install_core(&self) -> Result<(), String> {
+        let (game, retroarch) = {
+            let open = lock(&self.open_patch);
+            let Some(open) = open.as_ref() else {
+                return Ok(());
+            };
+            (
+                supported_game(&open.info.game, self.os),
+                open.setup.retroarch.clone(),
+            )
+        };
+        let Some(game) = game else { return Ok(()) };
+        let url = platform::core_download_url(self.os, &game.core_file);
+        let installed = match self.retroarch.cores_dir(retroarch.as_deref()) {
+            Some(dir) => platform::install_core(&*self.fetch, &url, &dir, &game.core_file)
+                .await
+                .is_ok(),
+            None => false,
+        };
+        self.refresh_setup();
+        if installed {
+            Ok(())
+        } else {
+            Err(format!(
+                "Couldn't install it automatically. Open RetroArch, choose Load Core, then Download a Core, and pick “Nintendo - Game Boy Advance ({})”.",
+                game.core_name
+            ))
+        }
+    }
+
+    /// Checks a ROM against the open patch, and remembers it when it is the right one.
+    async fn check_rom(&self, rom: PathBuf) {
+        let Some(helper) = self.helper.as_ref() else {
+            return;
+        };
+        let (patch, key) = {
+            let open = lock(&self.open_patch);
+            let Some(open) = open.as_ref() else { return };
+            (open.path.clone(), rom_key(&open.info))
+        };
+        self.edit_play(|open| open.setup.rom = RomCheck::Checking);
+        let mut config = helper.running("play.py");
+        config.arguments.extend([
+            "rom".to_string(),
+            patch.to_string_lossy().into_owned(),
+            rom.to_string_lossy().into_owned(),
+        ]);
+        let lines = self.supervisor.run_script(config).await;
+        match play_script_error(&lines) {
+            Some(message) => self.edit_play(|open| open.setup.rom = RomCheck::Wrong(message)),
+            None => {
+                let remembered = rom.to_string_lossy().into_owned();
+                self.update_settings(|settings| {
+                    settings.roms.insert(key, remembered);
+                });
+                self.edit_play(|open| open.setup.rom = RomCheck::Ok(rom));
+            }
+        }
+    }
+
+    async fn play_choose_rom(&self, path: String) {
+        self.check_rom(PathBuf::from(path)).await;
+    }
+
+    async fn play_start(self: &Arc<Self>) {
+        let inner = self.clone();
+        tokio::spawn(async move { inner.start_play().await });
+    }
+
+    async fn start_play(&self) {
+        let Some(helper) = self.helper.as_ref() else {
+            return;
+        };
+        let plan = {
+            let open = lock(&self.open_patch);
+            let Some(open) = open.as_ref() else { return };
+            let (RomCheck::Ok(rom), Some(retroarch), Some(core)) =
+                (&open.setup.rom, &open.setup.retroarch, &open.setup.core)
+            else {
+                return;
+            };
+            let stem = open
+                .path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            PlayPlan {
+                patch: open.path.clone(),
+                rom: rom.clone(),
+                output: self
+                    .data_dir
+                    .join("Games")
+                    .join(format!("{stem}{}", open.info.result_file_ending)),
+                retroarch: retroarch.clone(),
+                core: core.clone(),
+                network_config: self.data_dir.join("retroarch-network.cfg"),
+                address: play_address(&open.info, &open.setup),
+                player_name: open.info.player_name.clone(),
+                play: helper.running("play.py"),
+                bridge: helper.running("../bridge/ra_bizhawk_bridge.py"),
+                os: self.os,
+            }
+        };
+        self.supervisor.play(plan, self.join_fn()).await;
+    }
+
+    /// The tracker's join for a Play press: connect, then poll the session until it answers.
+    fn join_fn(&self) -> JoinFn {
+        let client = self.client.clone();
+        let store = self.store.clone();
+        let timeout = self.join_timeout;
+        Box::new(
+            move |address: String, player: String| -> BoxFuture<'static, Option<String>> {
+                Box::pin(async move {
+                    let connecting = client.clone();
+                    tokio::spawn(async move { connecting.connect(&address, &player, None).await });
+                    let mut waited = Duration::ZERO;
+                    while waited < timeout {
+                        tokio::time::sleep(JOIN_POLL).await;
+                        waited += JOIN_POLL;
+                        let status = lock(&store).status.clone();
+                        match status {
+                            ConnectionStatus::Connected => return None,
+                            ConnectionStatus::Refused { message } => return Some(message),
+                            _ => {}
+                        }
+                    }
+                    client.disconnect();
+                    Some(ROOM_SILENT.to_string())
+                })
+            },
+        )
+    }
+
+    fn set_room_address(&self, address: String) {
+        self.edit_play(|open| open.setup.room_address = address);
+    }
+}
+
+impl Backend for App {
+    async fn session(&self) -> SessionView {
+        let filter = self.inner.effective_filter();
+        session_view(&lock(&self.inner.store), filter)
+    }
+
+    async fn set_tracker_filter(&self, filter: TrackerFilter) {
+        *lock(&self.inner.filter) = Some(filter);
+        self.inner.emit_session();
+    }
+
+    async fn look_up_room(&self, input: String) -> Result<RoomLookup, String> {
+        self.inner.look_up_room(input).await
+    }
+
+    async fn join(&self, target: String, name: String, password: Option<String>) {
+        // A new join starts the tracker's filter over, as Swift's TrackerView does.
+        *lock(&self.inner.filter) = None;
+        let inner = self.inner.clone();
+        tokio::spawn(async move { inner.join(target, name, password).await });
+    }
+
+    async fn disconnect(&self) {
+        *lock(&self.inner.pending) = None;
+        self.inner.client.disconnect();
+    }
+
+    async fn recent_rooms(&self) -> Vec<RecentRoom> {
+        lock(&self.inner.settings).recent_rooms.clone()
+    }
+
+    async fn catalog_games(&self) -> Result<Vec<String>, String> {
+        self.inner.catalog()?.games().await.map_err(|e| e.message())
+    }
+
+    async fn game_options(&self, game: String) -> Result<OptionsLayout, String> {
+        self.inner.game_options(game).await
+    }
+
+    async fn player_name_problem(&self, name: String) -> Option<String> {
+        catalog::player_name_problem(&name)
+    }
+
+    async fn player_file_draft(&self, game: String) -> Option<PlayerFileDraft> {
+        lock(&self.inner.settings).player_files.get(&game).cloned()
+    }
+
+    async fn player_file_name(&self, game: String, name: String) -> String {
+        catalog::player_file_name(&name, &game)
+    }
+
+    async fn save_player_file(
+        &self,
+        game: String,
+        name: String,
+        values: Map<String, Value>,
+        path: String,
+    ) -> Result<(), String> {
+        self.inner.save_player_file(game, name, values, path).await
+    }
+
+    async fn host(&self) -> HostView {
+        self.inner.host.view()
+    }
+
+    async fn host_add(&self, paths: Vec<String>) {
+        let files = paths.into_iter().map(PathBuf::from).collect();
+        self.inner.host.add(files).await;
+    }
+
+    async fn host_remove(&self, id: String) {
+        self.inner.host.remove(&id);
+    }
+
+    async fn host_create(&self, route: HostRoute) {
+        self.inner.host_create(route);
+    }
+
+    async fn host_stop(&self) {
+        self.inner.host.stop();
+    }
+
+    async fn host_reset(&self) {
+        self.inner.host.reset();
+    }
+
+    async fn is_patch_file(&self, path: String) -> bool {
+        room_link::is_patch_file(Path::new(&path))
+    }
+
+    async fn play_open(&self, path: String) -> Result<PlayView, String> {
+        self.inner.play_open(path).await
+    }
+
+    async fn play_choose_retroarch(&self, path: String) {
+        self.inner.play_choose_retroarch(path).await;
+    }
+
+    async fn play_install_core(&self) -> Result<(), String> {
+        self.inner.play_install_core().await
+    }
+
+    async fn play_choose_rom(&self, path: String) {
+        self.inner.play_choose_rom(path).await;
+    }
+
+    async fn play_set_room_address(&self, address: String) {
+        self.inner.set_room_address(address);
+    }
+
+    async fn play_start(&self) {
+        self.inner.play_start().await;
+    }
+
+    async fn play_stop(&self) {
+        self.inner.supervisor.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::{
+        ChecklistItem, ChecklistRow, ConnectionStatus as Status, HostPhase, HostRoute, PlayView,
+        RoomPlayer, SessionView, StepState,
+    };
+    use crate::catalog::CatalogError;
+    use crate::play_supervisor::LaunchStep;
+    use crate::seams::BoxFuture;
+    use crate::testing::{FakeConnector, FakeFetch, FakeLauncher, FakeTransport, temp_dir};
+    use serde_json::json;
+    use std::collections::BTreeMap;
+    use std::io::{Cursor, Write};
+
+    const ROOM_INFO: &str =
+        r#"[{"cmd":"RoomInfo","seed_name":"S","password":false,"games":["Pokemon Emerald"]}]"#;
+    const DATA_PACKAGE: &str = r#"[{"cmd":"DataPackage","data":{"games":{"Pokemon Emerald":{"item_name_to_id":{"Rare Candy":5},"location_name_to_id":{"A":10,"B":11,"C":12}}}}}]"#;
+    const CONNECTED: &str = r#"[{"cmd":"Connected","team":0,"slot":1,"players":[{"team":0,"slot":1,"alias":"Bridge","name":"Bridge"}],"missing_locations":[11,12],"checked_locations":[10],"slot_info":{"1":{"game":"Pokemon Emerald"}}}]"#;
+    const REFUSED: &str = r#"[{"cmd":"ConnectionRefused","errors":["InvalidSlot"]}]"#;
+    const HANDSHAKE: [&str; 3] = [ROOM_INFO, DATA_PACKAGE, CONNECTED];
+    const ROOM_PAGE: &str = "https://archipelago.gg/room/abc";
+    const ROOM_STATUS: &str = "https://archipelago.gg/api/room_status/abc";
+    const ROOM_STATUS_BODY: &str =
+        r#"{"players":[["Bridge","Pokemon Emerald"]],"last_port":38281}"#;
+    const ADDRESS: &str = "archipelago.gg:38281";
+    const LOOK_UP_MESSAGE: &str = "That doesn't look like a room link. It should look like https://archipelago.gg/room/… or archipelago.gg:38281.";
+    const NO_HELPER_CATALOG: &str =
+        "Pallago's copy of Archipelago isn't installed, so it can't make player files.";
+    const NO_HELPER_PATCH: &str = "Pallago's helper isn't installed, so it can't read patch files.";
+    const CORE_INSTALL_FAILED: &str = "Couldn't install it automatically. Open RetroArch, choose Load Core, then Download a Core, and pick “Nintendo - Game Boy Advance (mGBA)”.";
+    const RETROARCH: &str = "/fake/retroarch";
+
+    /// Keeps every event the app emits, in order.
+    #[derive(Default)]
+    struct Recorder(Mutex<Vec<Event>>);
+
+    impl EventSink for Recorder {
+        fn emit(&self, event: Event) {
+            lock(&self.0).push(event);
+        }
+    }
+
+    impl Recorder {
+        fn new() -> Arc<Recorder> {
+            Arc::new(Recorder::default())
+        }
+
+        fn sessions(&self) -> Vec<SessionView> {
+            lock(&self.0)
+                .iter()
+                .filter_map(|e| match e {
+                    Event::Session(v) => Some(v.clone()),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn last_play(&self) -> Option<PlayView> {
+            lock(&self.0).iter().rev().find_map(|e| match e {
+                Event::Play(v) => Some(v.clone()),
+                _ => None,
+            })
+        }
+
+        fn hosts(&self) -> Vec<HostView> {
+            lock(&self.0)
+                .iter()
+                .filter_map(|e| match e {
+                    Event::Host(v) => Some(v.clone()),
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+
+    /// The fakes one test wires into `Deps`.
+    struct Parts {
+        fetch: Arc<FakeFetch>,
+        connector: Arc<FakeConnector>,
+        launcher: Arc<FakeLauncher>,
+        catalog: Option<CatalogRun>,
+        present: Vec<PathBuf>,
+        home: PathBuf,
+        quits: Arc<Mutex<usize>>,
+    }
+
+    impl Parts {
+        fn new(home: &Path) -> Parts {
+            Parts {
+                fetch: FakeFetch::new(),
+                connector: FakeConnector::new(Vec::new(), &[]),
+                launcher: scripted_launcher(),
+                catalog: None,
+                present: Vec::new(),
+                home: home.to_path_buf(),
+                quits: Arc::new(Mutex::new(0)),
+            }
+        }
+
+        fn deps(&self) -> Deps {
+            let present = self.present.clone();
+            let quits = self.quits.clone();
+            Deps {
+                os: Os::Linux,
+                connector: self.connector.clone(),
+                fetch: self.fetch.clone(),
+                launcher: self.launcher.clone(),
+                catalog_run: self.catalog.clone(),
+                retroarch: RetroArchPaths {
+                    os: Os::Linux,
+                    home: self.home.clone(),
+                    env: BTreeMap::new(),
+                    file_exists: Arc::new(move |path: &Path| present.iter().any(|p| p == path)),
+                },
+                quit_retroarch: Arc::new(move || *lock_count(&quits) += 1),
+                reply_deadline: Duration::from_secs(30),
+                host_start_deadline: Duration::from_secs(120),
+                link_timeout: Duration::from_secs(5),
+                join_timeout: Duration::from_secs(2),
+            }
+        }
+    }
+
+    fn lock_count(m: &Mutex<usize>) -> MutexGuard<'_, usize> {
+        lock(m)
+    }
+
+    fn new_app(
+        dir: &Path,
+        helper: Option<HelperConfig>,
+        sink: &Arc<Recorder>,
+        parts: &Parts,
+    ) -> App {
+        App::with_deps(
+            AppOptions {
+                data_dir: dir.to_path_buf(),
+                helper,
+                sink: sink.clone(),
+            },
+            parts.deps(),
+        )
+    }
+
+    /// A helper folder with empty scripts, and the config that points at it.
+    fn make_helper(dir: &Path) -> HelperConfig {
+        let folder = dir.join("helper");
+        fs::create_dir_all(&folder).unwrap();
+        for script in ["availability_helper.py", "host.py", "play.py", "catalog.py"] {
+            fs::write(folder.join(script), "").unwrap();
+        }
+        HelperConfig {
+            executable: PathBuf::from("/py"),
+            arguments: vec![
+                folder
+                    .join("availability_helper.py")
+                    .to_string_lossy()
+                    .into(),
+            ],
+            working_directory: dir.join("Archipelago"),
+            environment: BTreeMap::new(),
+        }
+    }
+
+    /// Answers play.py, host.py and the bridge the way the real scripts would. Anything else
+    /// (RetroArch, the availability helper) starts and stays open.
+    fn scripted_launcher() -> Arc<FakeLauncher> {
+        let launcher = FakeLauncher::new();
+        launcher.script(|config| {
+            let script = Path::new(config.arguments.first()?)
+                .file_name()?
+                .to_string_lossy()
+                .into_owned();
+            let arg = |i: usize| config.arguments.get(i).map(String::as_str).unwrap_or("");
+            match script.as_str() {
+                "play.py" => match arg(1) {
+                    "info" => {
+                        let path = arg(2);
+                        if path.contains("broken") {
+                            return Some(vec![json!({"ok": false, "error": "That file isn't a patch."}).to_string()]);
+                        }
+                        let server = if path.contains("linked") { ADDRESS } else { "" };
+                        Some(vec![json!({
+                            "game": "Pokemon Emerald", "player_name": "Bridge", "server": server,
+                            "base_checksum": "", "result_file_ending": ".gba",
+                        })
+                        .to_string()])
+                    }
+                    "patch" => Some(vec![json!({"ok": true}).to_string()]),
+                    "rom" if arg(3).ends_with("good.gba") => Some(vec![json!({"ok": true}).to_string()]),
+                    "rom" => Some(vec![json!({"ok": false, "error": "That isn't the right ROM for this patch."}).to_string()]),
+                    // The game client prints the line that means it linked to the room.
+                    "client" => Some(vec!["Running handler for Pokemon Emerald".to_string()]),
+                    _ => None,
+                },
+                "host.py" => match arg(1) {
+                    "inspect" => {
+                        let players: Vec<Value> = config.arguments[2..]
+                            .iter()
+                            .map(|file| json!({"file": file, "name": "Bridge", "game": "Pokemon Emerald"}))
+                            .collect();
+                        Some(vec![json!({"event": "players", "players": players, "problems": []}).to_string()])
+                    }
+                    "generate" => Some(vec![json!({
+                        "event": "generated",
+                        "path": Path::new(arg(3)).join("game.archipelago").to_string_lossy(),
+                    })
+                    .to_string()]),
+                    "upload" => Some(vec![json!({
+                        "event": "room", "url": "https://archipelago.gg/room/xyz", "address": ADDRESS,
+                    })
+                    .to_string()]),
+                    _ => None,
+                },
+                _ => None,
+            }
+        });
+        launcher
+    }
+
+    fn catalog_run() -> CatalogRun {
+        Arc::new(
+            |arguments: Vec<String>,
+             _input: Option<Vec<u8>>|
+             -> BoxFuture<'static, Result<Vec<u8>, CatalogError>> {
+                let reply = match arguments.first().map(String::as_str) {
+                    Some("games") => {
+                        json!({"version": "0.6.3", "games": ["Pokemon Emerald", "Other"]})
+                    }
+                    Some("options") => json!({
+                        "game": "Pokemon Emerald",
+                        "groups": [
+                            {"name": "Game Options", "collapsed": false, "options": [
+                                {"key": "goal", "name": "Goal", "description": "", "type": "choice", "default": 0,
+                                 "choices": [{"value": 0, "label": "Win"}, {"value": 1, "label": "Beat the Elite"}]},
+                                {"key": "progression_balancing", "name": "Balancing", "description": "", "type": "range",
+                                 "default": 50, "min": 0, "max": 99}
+                            ]},
+                            {"name": "Advanced", "collapsed": true, "options": [
+                                {"key": "accessibility", "name": "Accessibility", "description": "", "type": "toggle", "default": false}
+                            ]}
+                        ]
+                    }),
+                    Some("write") => json!({"yaml": "name: Bridge\ngame: Pokemon Emerald\n"}),
+                    _ => json!({"error": "unknown command"}),
+                };
+                Box::pin(async move { Ok(reply.to_string().into_bytes()) })
+            },
+        )
+    }
+
+    /// A zip holding one file, as RetroArch's buildbot serves a core.
+    fn zip_with(name: &str, bytes: &[u8]) -> Vec<u8> {
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        writer
+            .start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(bytes).unwrap();
+        writer.finish().unwrap().into_inner()
+    }
+
+    /// Polls the session (on tokio's paused clock, so each poll lets the tasks run).
+    async fn wait_for_session(app: &App, done: impl Fn(&SessionView) -> bool) {
+        for _ in 0..2000 {
+            if done(&app.session().await) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the session never reached the expected state");
+    }
+
+    async fn wait_for_host(app: &App, done: impl Fn(&HostView) -> bool) {
+        for _ in 0..2000 {
+            if done(&app.host().await) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the host never reached the expected state");
+    }
+
+    async fn wait_for_play(sink: &Recorder, done: impl Fn(&PlayView) -> bool) {
+        for _ in 0..2000 {
+            if sink.last_play().is_some_and(|v| done(&v)) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the play screen never reached the expected state");
+    }
+
+    fn row(view: &PlayView, row: ChecklistRow) -> ChecklistItem {
+        view.checklist
+            .iter()
+            .find(|item| item.row == row)
+            .cloned()
+            .expect("row is listed")
+    }
+
+    // ---------- Join and session ----------
+
+    #[tokio::test(start_paused = true)]
+    async fn join_through_a_link_connects_and_remembers_the_room() {
+        let dir = temp_dir("join-link");
+        let mut parts = Parts::new(&dir);
+        parts.fetch.answer(ROOM_PAGE, 200, "");
+        parts.fetch.answer(ROOM_STATUS, 200, ROOM_STATUS_BODY);
+        let transport = FakeTransport::new(&HANDSHAKE, false);
+        let connector = FakeConnector::new(vec![transport], &[]);
+        parts.connector = connector.clone();
+        let sink = Recorder::new();
+        let helper = make_helper(&dir);
+        let app = new_app(&dir, Some(helper.clone()), &sink, &parts);
+
+        app.join(ROOM_PAGE.into(), " Bridge ".into(), None).await;
+        wait_for_session(&app, |s| s.status == Status::Connected).await;
+
+        let session = app.session().await;
+        assert_eq!(session.game, "Pokemon Emerald");
+        assert_eq!(session.slot_name, "Bridge");
+        assert_eq!(session.room, ADDRESS);
+        assert!(
+            sink.sessions()
+                .iter()
+                .any(|s| s.status == Status::Connecting)
+        );
+        assert_eq!(connector.urls(), vec!["wss://archipelago.gg:38281"]);
+        let remembered = vec![RecentRoom {
+            target: ROOM_PAGE.into(),
+            name: "Bridge".into(),
+            game: "Pokemon Emerald".into(),
+        }];
+        assert_eq!(app.recent_rooms().await, remembered);
+
+        // Settings survive a restart: a new App on the same folder remembers the room.
+        let again = App::with_deps(
+            AppOptions {
+                data_dir: dir.clone(),
+                helper: Some(helper),
+                sink: Recorder::new(),
+            },
+            parts.deps(),
+        );
+        assert_eq!(again.recent_rooms().await, remembered);
+        app.shutdown();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn refused_join_shows_the_refusal_and_is_not_remembered() {
+        let dir = temp_dir("join-refused");
+        let mut parts = Parts::new(&dir);
+        parts.connector = FakeConnector::new(
+            vec![FakeTransport::new(
+                &[ROOM_INFO, DATA_PACKAGE, REFUSED],
+                false,
+            )],
+            &[],
+        );
+        let sink = Recorder::new();
+        let app = new_app(&dir, Some(make_helper(&dir)), &sink, &parts);
+
+        app.join(ADDRESS.into(), "Nobody".into(), None).await;
+        wait_for_session(&app, |s| matches!(s.status, Status::Refused { .. })).await;
+
+        assert_eq!(
+            app.session().await.status,
+            Status::Refused {
+                message: "No player with that name is in this room.".into()
+            }
+        );
+        assert!(app.recent_rooms().await.is_empty());
+        app.shutdown();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn link_to_a_missing_room_is_refused_before_connecting() {
+        let dir = temp_dir("join-missing");
+        let parts = Parts::new(&dir);
+        let sink = Recorder::new();
+        let app = new_app(&dir, Some(make_helper(&dir)), &sink, &parts);
+
+        app.join(ROOM_PAGE.into(), "Bridge".into(), None).await;
+        wait_for_session(&app, |s| matches!(s.status, Status::Refused { .. })).await;
+
+        assert_eq!(
+            app.session().await.status,
+            Status::Refused {
+                message: room_link::JoinError::NotFound.message().into()
+            }
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn look_up_room_reads_links_addresses_and_rejects_nonsense() {
+        let dir = temp_dir("look-up");
+        let parts = Parts::new(&dir);
+        parts.fetch.answer(ROOM_PAGE, 200, "");
+        parts.fetch.answer(ROOM_STATUS, 200, ROOM_STATUS_BODY);
+        let sink = Recorder::new();
+        let app = new_app(&dir, Some(make_helper(&dir)), &sink, &parts);
+
+        let link = app.look_up_room(ROOM_PAGE.into()).await.unwrap();
+        assert_eq!(link.target, ROOM_PAGE);
+        assert_eq!(
+            link.players,
+            Some(vec![RoomPlayer {
+                name: "Bridge".into(),
+                game: "Pokemon Emerald".into()
+            }])
+        );
+
+        let address = app.look_up_room(format!("  {ADDRESS} ")).await.unwrap();
+        assert_eq!(
+            address,
+            RoomLookup {
+                target: ADDRESS.into(),
+                players: None,
+            }
+        );
+
+        assert_eq!(
+            app.look_up_room("   ".into()).await,
+            Err(LOOK_UP_MESSAGE.to_string())
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn tracker_filter_changes_the_regions_on_screen() {
+        let dir = temp_dir("filter");
+        let mut parts = Parts::new(&dir);
+        parts.connector = FakeConnector::new(vec![FakeTransport::new(&HANDSHAKE, false)], &[]);
+        let sink = Recorder::new();
+        let app = new_app(&dir, Some(make_helper(&dir)), &sink, &parts);
+        app.join(ADDRESS.into(), "Bridge".into(), None).await;
+        wait_for_session(&app, |s| s.status == Status::Connected).await;
+
+        let ids = |s: &SessionView| -> Vec<i64> {
+            let mut ids: Vec<i64> = s
+                .regions
+                .iter()
+                .flat_map(|r| r.checks.iter().map(|c| c.id))
+                .collect();
+            ids.sort();
+            ids
+        };
+        // The helper hasn't said anything, so the default is "left".
+        let session = app.session().await;
+        assert_eq!(session.filter, TrackerFilter::Left);
+        assert_eq!(ids(&session), vec![11, 12]);
+
+        app.set_tracker_filter(TrackerFilter::Done).await;
+        assert_eq!(ids(&app.session().await), vec![10]);
+        app.set_tracker_filter(TrackerFilter::All).await;
+        assert_eq!(ids(&app.session().await), vec![10, 11, 12]);
+        app.set_tracker_filter(TrackerFilter::Available).await;
+        assert!(ids(&app.session().await).is_empty());
+
+        let last = sink.sessions().pop().unwrap();
+        assert_eq!(last.filter, TrackerFilter::Available);
+        app.shutdown();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn disconnect_and_shutdown_end_the_session() {
+        let dir = temp_dir("disconnect");
+        let mut parts = Parts::new(&dir);
+        parts.connector = FakeConnector::new(
+            vec![
+                FakeTransport::new(&HANDSHAKE, false),
+                FakeTransport::new(&HANDSHAKE, false),
+            ],
+            &[],
+        );
+        let sink = Recorder::new();
+        let app = new_app(&dir, Some(make_helper(&dir)), &sink, &parts);
+
+        app.join(ADDRESS.into(), "Bridge".into(), None).await;
+        wait_for_session(&app, |s| s.status == Status::Connected).await;
+        app.disconnect().await;
+        assert_eq!(app.session().await.status, Status::Idle);
+
+        app.join(ADDRESS.into(), "Bridge".into(), None).await;
+        wait_for_session(&app, |s| s.status == Status::Connected).await;
+        app.shutdown();
+        assert_eq!(app.session().await.status, Status::Idle);
+    }
+
+    // ---------- Player file ----------
+
+    #[tokio::test(start_paused = true)]
+    async fn player_names_and_file_names_follow_the_archipelago_rules() {
+        let dir = temp_dir("names");
+        let parts = Parts::new(&dir);
+        let sink = Recorder::new();
+        let app = new_app(&dir, None, &sink, &parts);
+
+        assert_eq!(
+            app.player_name_problem(String::new()).await.as_deref(),
+            Some("Choose a player name.")
+        );
+        assert_eq!(app.player_name_problem("Bridge".into()).await, None);
+        assert_eq!(
+            app.player_file_name("Pokemon Emerald".into(), "Bridge".into())
+                .await,
+            "Bridge - Pokemon Emerald.yaml"
+        );
+        assert_eq!(app.player_file_draft("Pokemon Emerald".into()).await, None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn catalog_lists_games_and_splits_the_options() {
+        let dir = temp_dir("catalog");
+        let mut parts = Parts::new(&dir);
+        parts.catalog = Some(catalog_run());
+        let sink = Recorder::new();
+        let app = new_app(&dir, Some(make_helper(&dir)), &sink, &parts);
+
+        assert_eq!(
+            app.catalog_games().await,
+            Ok(vec!["Pokemon Emerald".to_string(), "Other".to_string()])
+        );
+        let layout = app.game_options("Pokemon Emerald".into()).await.unwrap();
+        assert_eq!(layout.game, "Pokemon Emerald");
+        let common: Vec<&str> = layout.common.iter().map(|o| o.key.as_str()).collect();
+        assert_eq!(common, vec!["goal"]);
+        let more: Vec<&str> = layout.more.iter().map(|g| g.name.as_str()).collect();
+        assert_eq!(more, vec!["Game Options", "Advanced"]);
+        assert_eq!(layout.more[0].options[0].key, "progression_balancing");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn save_player_file_writes_the_yaml_and_remembers_the_draft() {
+        let dir = temp_dir("save");
+        let mut parts = Parts::new(&dir);
+        parts.catalog = Some(catalog_run());
+        let sink = Recorder::new();
+        let app_one = new_app(&dir, Some(make_helper(&dir)), &sink, &parts);
+
+        let out = dir.join("Bridge - Pokemon Emerald.yaml");
+        let values = json!({"goal": 1, "progression_balancing": 50, "accessibility": false});
+        app_one
+            .save_player_file(
+                "Pokemon Emerald".into(),
+                "Bridge".into(),
+                values.as_object().unwrap().clone(),
+                out.to_string_lossy().into_owned(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(&out).unwrap(),
+            "name: Bridge\ngame: Pokemon Emerald\n"
+        );
+
+        let draft = PlayerFileDraft {
+            name: "Bridge".into(),
+            changes: json!({"goal": 1}).as_object().unwrap().clone(),
+            saved_to: Some(out.to_string_lossy().into_owned()),
+        };
+        assert_eq!(
+            app_one.player_file_draft("Pokemon Emerald".into()).await,
+            Some(draft.clone())
+        );
+
+        // Swift's draftsAreRememberedPerGame: a new run of the app still has it.
+        let app_two = new_app(&dir, Some(make_helper(&dir)), &Recorder::new(), &parts);
+        assert_eq!(
+            app_two.player_file_draft("Pokemon Emerald".into()).await,
+            Some(draft)
+        );
+        assert_eq!(app_two.player_file_draft("Other".into()).await, None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn without_the_helper_the_catalog_and_patch_files_say_so() {
+        let dir = temp_dir("no-helper");
+        let parts = Parts::new(&dir);
+        let sink = Recorder::new();
+        let app = new_app(&dir, None, &sink, &parts);
+
+        assert_eq!(
+            app.catalog_games().await,
+            Err(NO_HELPER_CATALOG.to_string())
+        );
+        assert_eq!(
+            app.game_options("Pokemon Emerald".into()).await,
+            Err(NO_HELPER_CATALOG.to_string())
+        );
+        assert_eq!(
+            app.save_player_file(
+                "Pokemon Emerald".into(),
+                "Bridge".into(),
+                Map::new(),
+                "/x.yaml".into()
+            )
+            .await,
+            Err(NO_HELPER_CATALOG.to_string())
+        );
+        assert_eq!(
+            app.play_open("/patches/open.apemerald".into()).await,
+            Err(NO_HELPER_PATCH.to_string())
+        );
+    }
+
+    // ---------- Host ----------
+
+    #[tokio::test(start_paused = true)]
+    async fn host_collects_players_creates_a_website_game_and_resets() {
+        let dir = temp_dir("host");
+        let parts = Parts::new(&dir);
+        let sink = Recorder::new();
+        let app = new_app(&dir, Some(make_helper(&dir)), &sink, &parts);
+
+        assert_eq!(app.host().await.phase, HostPhase::Collecting);
+        app.host_add(vec!["/players/a.apemerald".into()]).await;
+        let view = app.host().await;
+        assert_eq!(view.players.len(), 1);
+        assert_eq!(view.players[0].name, "Bridge");
+        assert_eq!(view.players[0].id, "/players/a.apemerald\nBridge");
+
+        app.host_remove(view.players[0].id.clone()).await;
+        assert!(app.host().await.players.is_empty());
+
+        app.host_add(vec!["/players/a.apemerald".into()]).await;
+        app.host_create(HostRoute::Website).await;
+        wait_for_host(&app, |v| matches!(v.phase, HostPhase::Hosted { .. })).await;
+        match app.host().await.phase {
+            HostPhase::Hosted { game } => {
+                assert_eq!(game.link, "https://archipelago.gg/room/xyz");
+                assert_eq!(game.join_address, ADDRESS);
+                assert!(!game.on_this_computer);
+                assert_eq!(game.password, None);
+            }
+            other => panic!("expected Hosted, got {other:?}"),
+        }
+
+        app.host_stop().await;
+        assert_eq!(app.host().await.phase, HostPhase::Collecting);
+        app.host_reset().await;
+        let reset = app.host().await;
+        assert!(reset.players.is_empty());
+        assert_eq!(reset.phase, HostPhase::Collecting);
+        assert!(sink.hosts().len() >= 4, "every host change is emitted");
+    }
+
+    // ---------- Play ----------
+
+    #[tokio::test(start_paused = true)]
+    async fn patch_files_are_recognised_by_their_extension() {
+        let dir = temp_dir("patch-ext");
+        let parts = Parts::new(&dir);
+        let app = new_app(&dir, Some(make_helper(&dir)), &Recorder::new(), &parts);
+        assert!(app.is_patch_file("/p/a.apemerald".into()).await);
+        assert!(!app.is_patch_file("/p/a.apworld".into()).await);
+        assert!(!app.is_patch_file("/p/a.app".into()).await);
+        assert!(!app.is_patch_file("/p/notes.txt".into()).await);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn play_opens_a_patch_and_fills_in_the_checklist() {
+        let dir = temp_dir("play-open");
+        let mut parts = Parts::new(&dir);
+        parts.present = vec![PathBuf::from(RETROARCH)];
+        let sink = Recorder::new();
+        let app = new_app(&dir, Some(make_helper(&dir)), &sink, &parts);
+
+        let view = app
+            .play_open("/patches/open.apemerald".into())
+            .await
+            .unwrap();
+        assert_eq!(view.patch.game, "Pokemon Emerald");
+        assert_eq!(view.patch.server, "");
+        assert!(!view.can_play);
+        assert!(!row(&view, ChecklistRow::RoomAddress).done);
+        assert!(!row(&view, ChecklistRow::RetroArch).done);
+        assert!(!row(&view, ChecklistRow::Core).done);
+
+        app.play_set_room_address(ADDRESS.into()).await;
+        assert!(row(&sink.last_play().unwrap(), ChecklistRow::RoomAddress).done);
+
+        app.play_choose_retroarch(RETROARCH.into()).await;
+        let view = sink.last_play().unwrap();
+        assert!(row(&view, ChecklistRow::RetroArch).done);
+        assert!(
+            !row(&view, ChecklistRow::Core).done,
+            "the core isn't on disk"
+        );
+        assert_eq!(
+            app.play_open("/patches/broken.apemerald".into()).await,
+            Err("That file isn't a patch.".to_string())
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn choosing_a_rom_checks_it_and_remembers_the_right_one() {
+        let dir = temp_dir("rom");
+        let parts = Parts::new(&dir);
+        let good = dir.join("emerald.good.gba");
+        let wrong = dir.join("wrong.gba");
+        fs::write(&good, "rom").unwrap();
+        fs::write(&wrong, "rom").unwrap();
+        let sink = Recorder::new();
+        let app_one = new_app(&dir, Some(make_helper(&dir)), &sink, &parts);
+
+        app_one
+            .play_open("/patches/linked.apemerald".into())
+            .await
+            .unwrap();
+        app_one
+            .play_choose_rom(wrong.to_string_lossy().into_owned())
+            .await;
+        let view = sink.last_play().unwrap();
+        let rom = row(&view, ChecklistRow::Rom);
+        assert!(!rom.done);
+        assert_eq!(rom.detail, "That isn't the right ROM for this patch.");
+
+        app_one
+            .play_choose_rom(good.to_string_lossy().into_owned())
+            .await;
+        let rom = row(&sink.last_play().unwrap(), ChecklistRow::Rom);
+        assert!(rom.done);
+        assert_eq!(rom.detail, "emerald.good.gba");
+
+        // The next launch finds the remembered ROM and checks it again.
+        let relaunched = new_app(&dir, Some(make_helper(&dir)), &Recorder::new(), &parts);
+        assert!(
+            row(
+                &relaunched
+                    .play_open("/patches/linked.apemerald".into())
+                    .await
+                    .unwrap(),
+                ChecklistRow::Rom
+            )
+            .done
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn install_core_downloads_it_from_the_zip_and_reports_failure() {
+        let dir = temp_dir("core");
+        let home = dir.join("home");
+        let mut parts = Parts::new(&home);
+        parts.present = vec![PathBuf::from(RETROARCH)];
+        let url = platform::core_download_url(Os::Linux, "mgba_libretro.so");
+        parts.fetch.answer(
+            &url,
+            200,
+            zip_with("nightly/mgba_libretro.so", b"core bytes"),
+        );
+        let sink = Recorder::new();
+        let app = new_app(&dir, Some(make_helper(&dir)), &sink, &parts);
+
+        app.play_open("/patches/linked.apemerald".into())
+            .await
+            .unwrap();
+        app.play_choose_retroarch(RETROARCH.into()).await;
+        app.play_install_core().await.unwrap();
+        let core = home.join(".config/retroarch/cores/mgba_libretro.so");
+        assert_eq!(fs::read(&core).unwrap(), b"core bytes");
+
+        // A download the server refuses gives the sentence the player is shown.
+        let mut refused = Parts::new(&home);
+        refused.present = vec![PathBuf::from(RETROARCH)];
+        refused.fetch.answer(&url, 404, Vec::new());
+        let app_refused = new_app(&dir, Some(make_helper(&dir)), &Recorder::new(), &refused);
+        app_refused
+            .play_open("/patches/linked.apemerald".into())
+            .await
+            .unwrap();
+        app_refused.play_choose_retroarch(RETROARCH.into()).await;
+        assert_eq!(
+            app_refused.play_install_core().await,
+            Err(CORE_INSTALL_FAILED.to_string())
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn play_start_runs_the_steps_through_the_join_and_play_stop_ends_them() {
+        let dir = temp_dir("play-start");
+        let home = dir.join("home");
+        let core = home.join(".config/retroarch/cores/mgba_libretro.so");
+        let good = dir.join("emerald.good.gba");
+        fs::write(&good, "rom").unwrap();
+        let mut parts = Parts::new(&home);
+        parts.present = vec![PathBuf::from(RETROARCH), core.clone()];
+        parts.connector = FakeConnector::new(vec![FakeTransport::new(&HANDSHAKE, false)], &[]);
+        let connector = parts.connector.clone();
+        let sink = Recorder::new();
+        let app = new_app(&dir, Some(make_helper(&dir)), &sink, &parts);
+
+        app.play_open("/patches/linked.apemerald".into())
+            .await
+            .unwrap();
+        app.play_choose_retroarch(RETROARCH.into()).await;
+        app.play_choose_rom(good.to_string_lossy().into_owned())
+            .await;
+        app.play_start().await;
+
+        wait_for_play(&sink, |v| {
+            v.steps.iter().all(|s| s.state == StepState::Done)
+        })
+        .await;
+        let view = sink.last_play().unwrap();
+        let titles: Vec<&str> = view.steps.iter().map(|s| s.title.as_str()).collect();
+        assert_eq!(titles, LaunchStep::ALL.map(LaunchStep::title));
+        assert!(
+            view.running,
+            "RetroArch, the bridge and the game client are still up"
+        );
+        assert_eq!(connector.urls(), vec!["wss://archipelago.gg:38281"]);
+        assert_eq!(app.session().await.status, Status::Connected);
+
+        app.play_stop().await;
+        let stopped = sink.last_play().unwrap();
+        assert!(!stopped.running);
+        assert_eq!(*lock(&parts.quits), 1, "RetroArch was asked to quit");
+        app.shutdown();
+    }
+}

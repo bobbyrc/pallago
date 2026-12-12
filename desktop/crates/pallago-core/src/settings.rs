@@ -1,1 +1,92 @@
-//! TODO: filled in by its unit (see docs/superpowers/plans/2026-12-12-core.md).
+//! Pallago's remembered choices (Swift `UserDefaults` and the per-view stores), kept in one JSON
+//! file in the data folder. A save writes a temp file and renames it over the old one, so a
+//! crash mid-write leaves the previous file intact.
+
+use crate::api::{PlayerFileDraft, RecentRoom};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct Settings {
+    pub client_uuid: Option<String>,
+    pub retroarch_path: Option<String>,
+    /// Remembered ROM paths, keyed by the patch's base checksum (or its game).
+    pub roms: BTreeMap<String, String>,
+    pub recent_rooms: Vec<RecentRoom>,
+    /// The last player-file draft per game.
+    pub player_files: BTreeMap<String, PlayerFileDraft>,
+}
+
+/// Missing, unreadable or corrupt settings all start from the defaults: a damaged file must not
+/// stop the app from opening.
+pub(crate) fn load(path: &Path) -> Settings {
+    fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+impl Settings {
+    pub(crate) fn save(&self, path: &Path) -> io::Result<()> {
+        if let Some(folder) = path.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        let mut temp = path.as_os_str().to_owned();
+        temp.push(".tmp");
+        let temp = PathBuf::from(temp);
+        let bytes = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
+        fs::write(&temp, bytes)?;
+        fs::rename(&temp, path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::temp_dir;
+    use serde_json::{Map, Value};
+
+    #[test]
+    fn round_trips_every_field() {
+        let dir = temp_dir("settings-round-trip");
+        let path = dir.join("nested").join("settings.json");
+        let mut changes = Map::new();
+        changes.insert("goal".into(), Value::from(1));
+        let settings = Settings {
+            client_uuid: Some("uuid-1".into()),
+            retroarch_path: Some("/Apps/RetroArch.app".into()),
+            roms: BTreeMap::from([("rom.abc".to_string(), "/roms/emerald.gba".to_string())]),
+            recent_rooms: vec![RecentRoom {
+                target: "archipelago.gg:38281".into(),
+                name: "Bridge".into(),
+                game: "Pokemon Emerald".into(),
+            }],
+            player_files: BTreeMap::from([(
+                "Pokemon Emerald".to_string(),
+                PlayerFileDraft {
+                    name: "Bridge".into(),
+                    changes,
+                    saved_to: Some("/out/Bridge.yaml".into()),
+                },
+            )]),
+        };
+        settings.save(&path).expect("save");
+        assert!(!dir.join("nested").join("settings.json.tmp").exists());
+        assert_eq!(load(&path), settings);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn corrupt_file_loads_as_defaults() {
+        let dir = temp_dir("settings-corrupt");
+        let path = dir.join("settings.json");
+        fs::write(&path, "{ not json").unwrap();
+        assert_eq!(load(&path), Settings::default());
+        assert_eq!(load(&dir.join("missing.json")), Settings::default());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

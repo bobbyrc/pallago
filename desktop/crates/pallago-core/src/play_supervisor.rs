@@ -327,7 +327,9 @@ impl PlaySupervisor {
                 .parent()
                 .map(Path::to_path_buf)
                 .unwrap_or_default(),
-            environment: std::env::vars().collect(),
+            environment: std::env::vars_os()
+                .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+                .collect(),
         };
         self.start(&config, RETROARCH_CLOSED, mine, false)?;
         lock(&self.state).retroarch_launched = true;
