@@ -110,6 +110,7 @@ function tauriShell(): Shell {
       return () => void stop.then((unlisten) => unlisten());
     },
     copyText: (text) => writeText(text),
+    setWindowTitle: (title) => getCurrentWindow().setTitle(title),
     showInFolder: (path) => revealItemInDir(path),
     onWindowFocus(handler) {
       const stop = getCurrentWindow().onFocusChanged(({ payload }) => { if (payload) handler(); });

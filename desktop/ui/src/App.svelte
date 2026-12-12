@@ -47,6 +47,9 @@
   });
 
   const status = $derived(session?.status ?? { kind: "idle" as const });
+  // The room name in a room, else "Pallago": the strip shows it, and so does the native window title.
+  const title = $derived(inRoom(status) && session?.room ? session.room : "Pallago");
+  $effect(() => { void shell.setWindowTitle(title); });
   const which = $derived(screenFor(destination, status));
   const back = () => { destination = null; };
   // In the macOS app the title bar is an overlay under the traffic lights, so the strip leaves room for them.
@@ -58,7 +61,7 @@
 <div class="window">
   {#if showTitleBar}
     <header class="title-bar" class:mac-inset={macInset} data-tauri-drag-region>
-      <span data-tauri-drag-region>{inRoom(status) && session?.room ? session.room : "Pallago"}</span>
+      <span data-tauri-drag-region>{title}</span>
     </header>
   {/if}
   <main class="content">

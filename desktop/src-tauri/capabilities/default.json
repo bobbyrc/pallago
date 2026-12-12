@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window: the screens, file pickers, opening web links, revealing files and copying text.",
+  "description": "The main window: the screens, file pickers, opening web links, revealing files, copying text and naming the window after the room.",
   "windows": ["main"],
   "permissions": [
     "core:default",
@@ -13,6 +13,7 @@
     },
     "opener:allow-reveal-item-in-dir",
     "core:window:allow-start-dragging",
+    "core:window:allow-set-title",
     "clipboard-manager:allow-write-text"
   ]
 }
