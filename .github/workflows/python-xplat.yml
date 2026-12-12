@@ -1,0 +1,52 @@
+# macOS is covered by ci.yml on the self-hosted runner (apple).
+# This file runs the same Python suites on GitHub-hosted Windows and Linux.
+
+name: Python (Windows, Linux)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: python-xplat-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash # Git Bash on Windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: helper/pins.env
+      - name: Cache Archipelago clone and venv
+        uses: actions/cache@v4
+        with:
+          path: helper/.dev
+          key: helper-dev-${{ runner.os }}-${{ hashFiles('helper/pins.env') }}
+      - name: Helper environment
+        id: setup
+        run: uv run --no-project --python 3.13 helper/dev.py setup
+      - name: Helper tests
+        if: (success() || failure()) && steps.setup.outcome == 'success'
+        run: uv run --no-project --python 3.13 helper/dev.py test -v
+      - name: Bridge tests
+        if: (success() || failure()) && steps.setup.outcome == 'success'
+        run: uv run --no-project --python 3.13 helper/dev.py bridge-test -v
+      - name: Packaging tests
+        if: (success() || failure()) && steps.setup.outcome == 'success'
+        working-directory: packaging
+        run: uv run --no-project --python 3.13 python -m unittest -v test_fuse

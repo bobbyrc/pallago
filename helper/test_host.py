@@ -211,6 +211,19 @@ class UploadTests(unittest.TestCase):
         self.assertIn("internet", caught.exception.message)
 
 
+class InspectWireTests(unittest.TestCase):
+    def test_inspect_replies_in_utf8_without_crlf(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "zoe.yaml")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("name: Zoë\ngame: Pokemon Emerald\n")
+            env = {**os.environ, "PALLAGO_AP_USER_DIR": os.path.join(d, "user")}
+            run = subprocess.run([sys.executable, os.path.join(HERE, "host.py"), "inspect", path],
+                                 capture_output=True, env=env, timeout=120)
+            self.assertNotIn(b"\r\n", run.stdout)
+            self.assertEqual(json.loads(run.stdout.decode("utf-8"))["players"][0]["name"], "Zoë")
+
+
 class ServeTests(unittest.TestCase):
     def test_serves_on_localhost_and_stops_when_stdin_closes(self):
         with tempfile.TemporaryDirectory() as d:

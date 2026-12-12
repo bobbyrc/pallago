@@ -124,4 +124,6 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    # Windows would write \r\n and use the ANSI code page; the wire is UTF-8 with \n.
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     sys.exit(main(sys.argv[1:]))

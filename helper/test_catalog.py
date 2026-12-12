@@ -99,6 +99,18 @@ class Write(unittest.TestCase):
             self.assertEqual(gen.returncode, 0, gen.stderr[-2000:])
             self.assertTrue(any(n.endswith(".zip") for n in os.listdir(f"{d}/out")), os.listdir(f"{d}/out"))
 
+    def test_cli_replies_in_utf8_without_crlf(self):
+        request = {"game": "Pokemon Emerald", "name": "Zoë", "options": {}}
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+        env.update(SKIP_REQUIREMENTS_UPDATE="1", PYTHONPATH=os.getcwd())
+        run = subprocess.run([sys.executable, os.path.join(HELPER, "catalog.py"), "write"],
+                             input=json.dumps(request, ensure_ascii=False).encode("utf-8"),
+                             capture_output=True, env=env, timeout=120)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertTrue(run.stdout.endswith(b"\n"))
+        self.assertNotIn(b"\r\n", run.stdout)
+        self.assertIn("Zoë", json.loads(run.stdout)["yaml"])
+
     def test_cli_usage_error(self):
         with self.assertRaises(SystemExit):
             catalog.run(["bogus"], io.StringIO())

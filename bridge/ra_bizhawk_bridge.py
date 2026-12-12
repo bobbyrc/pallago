@@ -60,6 +60,8 @@ class RetroArch:
                 self.sock.recv(65536)
             except BlockingIOError:
                 break
+            except ConnectionError:
+                continue  # Windows reports an earlier ICMP port-unreachable here
         for cmd in cmds:
             self.sock.sendto(cmd.encode() + b"\n", self.addr)
         replies = []
@@ -68,7 +70,7 @@ class RetroArch:
                 continue
             try:
                 data = await asyncio.wait_for(loop.sock_recv(self.sock, 65536), timeout)
-            except (asyncio.TimeoutError, ConnectionRefusedError) as exc:
+            except (asyncio.TimeoutError, ConnectionError) as exc:  # Windows raises ConnectionResetError here
                 raise RetroArchError(f"no reply to {cmd.split()[0]}") from exc
             reply = data.decode().strip()
             if reply.split(" ", 1)[0] != cmd.split(" ", 1)[0]:

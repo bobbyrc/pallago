@@ -3,6 +3,8 @@ import hashlib
 import io
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -44,6 +46,15 @@ class PlayTest(unittest.TestCase):
     def test_info_keeps_the_room_address(self):
         _, info = self.run_main("info", self.patch_file({**MANIFEST, "server": "archipelago.gg:38281"}))
         self.assertEqual(info["server"], "archipelago.gg:38281")
+
+    def test_info_over_the_wire_is_utf8_with_lf(self):
+        path = self.patch_file({**MANIFEST, "player_name": "Zoë"})
+        run = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(play.__file__)), "play.py"),
+                              "info", path], capture_output=True, timeout=120)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertTrue(run.stdout.endswith(b"\n"))
+        self.assertNotIn(b"\r\n", run.stdout)
+        self.assertEqual(json.loads(run.stdout.decode("utf-8"))["player_name"], "Zoë")
 
     def test_not_a_patch_file(self):
         path = os.path.join(self.tmp.name, "notes.apemerald")

@@ -250,7 +250,7 @@ def serve(zip_path: str, host: str, port: int, password: str | None, emit: Emit,
 
     def stop_when_closed():
         watch.read()
-        os.kill(os.getpid(), signal.SIGTERM)  # the server's own handler saves and exits
+        signal.raise_signal(signal.SIGTERM)  # runs the server's own handler, which saves and exits; os.kill would hard-kill on Windows
 
     threading.Thread(target=announce, daemon=True).start()
     threading.Thread(target=stop_when_closed, daemon=True).start()
@@ -303,7 +303,9 @@ def main(argv: list[str], out: TextIO, watch: TextIO) -> int:
 
 if __name__ == "__main__":
     # Keep fd 1 for the protocol only: C extensions and child processes write to fd 1 directly.
-    real_out = os.fdopen(os.dup(1), "w")
+    # Windows would write \r\n and use the ANSI code page; the wire is UTF-8 with \n.
+    real_out = os.fdopen(os.dup(1), "w", encoding="utf-8", newline="\n")
+    sys.stdin.reconfigure(encoding="utf-8")
     os.dup2(2, 1)
     sys.stdout = sys.stderr
     logging.basicConfig(stream=sys.stderr, level=logging.INFO)
