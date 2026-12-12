@@ -84,9 +84,10 @@ usage = 'arg "[player]" default="Bridge"'
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
+set -m   # the background app gets its own process group, so the trap can stop tauri dev, vite and the app together
 mise run app </dev/null &
 APP=$!
-trap 'kill $APP 2>/dev/null || true' EXIT
+trap 'kill -- -"$APP" 2>/dev/null || true' EXIT
 mise run room "{{usage.player}}"
 '''
 

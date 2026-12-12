@@ -200,7 +200,6 @@ impl RetroArchPaths {
         }
     }
 
-    /// The game's core, if it is installed.
     /// The game's core, if it is installed with its info file (RetroArch needs both).
     pub fn core(&self, game: &PlayGame, retroarch: Option<&Path>) -> Option<PathBuf> {
         let dir = self.cores_dir(retroarch)?;

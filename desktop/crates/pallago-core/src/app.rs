@@ -602,14 +602,26 @@ impl Inner {
             self.retroarch.info_dir(retroarch.as_deref()),
         ) {
             (Some(cores), Some(info)) => {
-                platform::install_core(&*self.fetch, &url, &cores, &game.core_file)
-                    .await
-                    .is_ok()
-                    && platform::install_core_info(&*self.fetch, &info, &game.core_file)
-                        .await
-                        .is_ok()
+                let result =
+                    match platform::install_core(&*self.fetch, &url, &cores, &game.core_file).await
+                    {
+                        Ok(_) => {
+                            platform::install_core_info(&*self.fetch, &info, &game.core_file).await
+                        }
+                        Err(reason) => Err(reason),
+                    };
+                match result {
+                    Ok(_) => true,
+                    Err(reason) => {
+                        eprintln!("pallago: couldn't install the core: {reason}");
+                        false
+                    }
+                }
             }
-            _ => false,
+            _ => {
+                eprintln!("pallago: couldn't install the core: no RetroArch folder");
+                false
+            }
         };
         self.refresh_setup();
         if installed {
