@@ -1,0 +1,103 @@
+// The one place screens get their `Backend` and `Shell`: the fake in a plain browser, Tauri inside the app.
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type { Backend, PallagoEvent, Shell } from "./api";
+import { Fake } from "./fake/fake";
+
+export interface Connection {
+  backend: Backend;
+  shell: Shell;
+  /** Set only when running against the fake. */
+  fake?: Fake;
+}
+
+export const inTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+/** URL parameters for the fake: `?screen=…&scenario=…&appearance=light|dark&delay=ms&hold=step&os=…`. */
+export function params(search = typeof location === "undefined" ? "" : location.search) {
+  const q = new URLSearchParams(search);
+  return {
+    screen: q.get("screen") ?? "home",
+    scenario: q.get("scenario") ?? "",
+    appearance: q.get("appearance"),
+    delayMs: q.has("delay") ? Number(q.get("delay")) : undefined,
+    hold: q.get("hold") ?? undefined,
+  };
+}
+
+export function connect(): Connection {
+  if (inTauri()) return { backend: tauriBackend(), shell: tauriShell() };
+  const p = params();
+  const fake = new Fake({ scenario: p.scenario, delayMs: p.delayMs, hold: p.hold });
+  return { backend: fake.backend, shell: fake.shell, fake };
+}
+
+// ---------- Tauri (wave 2: written to the frozen wiring, not yet run against a real Tauri app) ----------
+
+const snake = (name: string) => name.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase());
+
+/** Each `Backend` method is a Tauri command of the same name in snake_case, with camelCase arguments. */
+function tauriBackend(): Backend {
+  const call = (name: string, args?: Record<string, unknown>) => invoke(snake(name), args).catch((e) => {
+    throw new Error(typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
+  });
+  const c = call as <T>(name: string, args?: Record<string, unknown>) => Promise<T>;
+  return {
+    session: () => c("session"),
+    setTrackerFilter: (filter) => c("setTrackerFilter", { filter }),
+    lookUpRoom: (input) => c("lookUpRoom", { input }),
+    join: (target, name, password) => c("join", { target, name, password }),
+    disconnect: () => c("disconnect"),
+    recentRooms: () => c("recentRooms"),
+    catalogGames: () => c("catalogGames"),
+    gameOptions: (game) => c("gameOptions", { game }),
+    playerNameProblem: (name) => c("playerNameProblem", { name }),
+    playerFileDraft: (game) => c("playerFileDraft", { game }),
+    playerFileName: (game, name) => c("playerFileName", { game, name }),
+    savePlayerFile: (game, name, values, path) => c("savePlayerFile", { game, name, values, path }),
+    host: () => c("host"),
+    hostAdd: (paths) => c("hostAdd", { paths }),
+    hostRemove: (id) => c("hostRemove", { id }),
+    hostCreate: (route) => c("hostCreate", { route }),
+    hostStop: () => c("hostStop"),
+    hostReset: () => c("hostReset"),
+    isPatchFile: (path) => c("isPatchFile", { path }),
+    playOpen: (path) => c("playOpen", { path }),
+    playChooseRetroarch: (path) => c("playChooseRetroarch", { path }),
+    playInstallCore: () => c("playInstallCore"),
+    playChooseRom: (path) => c("playChooseRom", { path }),
+    playSetRoomAddress: (address) => c("playSetRoomAddress", { address }),
+    playStart: () => c("playStart"),
+    playStop: () => c("playStop"),
+    onEvent(handler) {
+      // Every event arrives on one Tauri event, `pallago`, with the serialized `{kind, value}` as payload.
+      const stop = listen<PallagoEvent>("pallago", (e) => handler(e.payload));
+      return () => void stop.then((unlisten) => unlisten());
+    },
+  };
+}
+
+/** Tauri's dialog and opener plugins, called through `invoke` so no plugin packages are needed. */
+function tauriShell(): Shell {
+  const paths = (picked: unknown): string[] | null =>
+    picked == null ? null : (Array.isArray(picked) ? picked : [picked]).map(String);
+  return {
+    async pickFiles(title, extensions, multiple) {
+      const filters = extensions.length ? [{ name: title, extensions }] : [];
+      return paths(await invoke("plugin:dialog|open", { options: { title, filters, multiple, directory: false } }));
+    },
+    async pickSavePath(title, suggestedName) {
+      const picked = await invoke<string | null>("plugin:dialog|save", { options: { title, defaultPath: suggestedName } });
+      return picked ?? null;
+    },
+    async openLink(url) {
+      if (!/^https?:\/\//i.test(url)) throw new Error("Only web links can be opened.");
+      await invoke("plugin:opener|open_url", { url });
+    },
+    onOpenFiles(handler) {
+      // Wave 2 decides the event name; the Rust side emits the paths of files opened with Pallago.
+      const stop = listen<string[]>("open-files", (e) => handler(e.payload));
+      return () => void stop.then((unlisten) => unlisten());
+    },
+  };
+}

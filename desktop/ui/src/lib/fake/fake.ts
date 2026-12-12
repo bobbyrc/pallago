@@ -1,0 +1,462 @@
+// A fake Rust side for wave 1: it implements `Backend` and `Shell` with scripted flows, so every
+// screen and state can be seen in a plain browser. `scenario` picks the script; see README.md.
+import type {
+  Backend, ChecklistItem, GameOption, HostPlayer, HostRoute, HostView, LaunchStepView,
+  OptionsLayout, PallagoEvent, PatchInfo, PlayerFileDraft, PlayView, RecentRoom, RoomLookup,
+  SessionView, Shell, TrackerFilter,
+} from "../api";
+import { emeraldActivity, emeraldRegions, filterRegions } from "./sample";
+
+export interface FakeConfig {
+  scenario?: string;
+  /** How long each scripted step takes, in ms. A huge value freezes a flow mid-way for screenshots. */
+  delayMs?: number;
+  /** A step that never finishes, to screenshot it: lookUp, join, reading, creating, uploading, starting, link, catalog, options, save. */
+  hold?: string;
+  now?: () => number;
+}
+
+const idleSession = (): SessionView => ({
+  status: { kind: "idle" }, room: "", game: "", slotName: "", doneCount: 0, totalCount: 0, finished: false,
+  availability: { kind: "off", note: "" }, filter: "left", regions: [], activity: [],
+});
+
+const NOT_A_LINK =
+  "That doesn't look like a room link. It should look like https://archipelago.gg/room/… or archipelago.gg:38281.";
+
+export class Fake {
+  readonly backend: Backend;
+  readonly shell: Shell;
+  private handlers = new Set<(e: PallagoEvent) => void>();
+  private openHandlers = new Set<(paths: string[]) => void>();
+  private session = idleSession();
+  private sessionFilter: TrackerFilter = "available";
+  private hostView: HostView = { players: [], problems: [], phase: { kind: "collecting" }, busy: false };
+  private playView: PlayView | null = null;
+  private roomAddress = "";
+  private timers = new Set<ReturnType<typeof setTimeout>>();
+  readonly scenario: string;
+  private delayMs: number;
+  private hold: string;
+  private now: () => number;
+  /** Everything the screens asked for, for tests. */
+  readonly calls: { method: string; args: unknown[] }[] = [];
+  readonly opened: string[] = [];
+
+  constructor(config: FakeConfig = {}) {
+    this.scenario = config.scenario ?? "";
+    this.delayMs = config.delayMs ?? 400;
+    this.hold = config.hold ?? "";
+    this.now = config.now ?? Date.now;
+    this.backend = this.makeBackend();
+    this.shell = this.makeShell();
+  }
+
+  /** Puts the session in a room, as the tracker scenarios start. */
+  connect(game = "Pokemon Emerald", slotName = "Bridge", room = "archipelago.gg:38281") {
+    const s = this.scenario;
+    const regions = emeraldRegions({ finished: s === "finished" });
+    const availability: SessionView["availability"] =
+      s === "working" ? { kind: "working" }
+        : s === "off" ? { kind: "off", note: "Pallago can't tell what's available in this game yet." }
+          : s === "finished" ? { kind: "off", note: "" }
+            : { kind: "ready" };
+    this.sessionFilter = availability.kind === "ready" ? "available" : "left";
+    const doneCount = regions.reduce((n, r) => n + r.done, 0);
+    const totalCount = regions.reduce((n, r) => n + r.total, 0);
+    this.session = {
+      status: s === "reconnecting" ? { kind: "reconnecting" } : { kind: "connected" },
+      room, game, slotName, doneCount, totalCount, finished: doneCount === totalCount,
+      availability, filter: this.sessionFilter,
+      regions: [], activity: s === "quiet" ? [] : emeraldActivity(this.now()),
+    };
+    // Checks are available only once availability is ready, as the core sends them.
+    this.allRegions = availability.kind === "ready" ? regions
+      : regions.map((r) => ({ ...r, available: 0, checks: r.checks.map((c) => ({ ...c, available: false })) }));
+    this.refilter();
+  }
+
+  private allRegions = emeraldRegions();
+
+  private refilter() {
+    this.session = { ...this.session, filter: this.sessionFilter, regions: filterRegions(this.allRegions, this.sessionFilter) };
+    this.emit({ kind: "session", value: this.session });
+  }
+
+  /** Stops every pending scripted step. */
+  dispose() {
+    for (const t of this.timers) clearTimeout(t);
+    this.timers.clear();
+  }
+
+  private emit(event: PallagoEvent) {
+    for (const h of this.handlers) h(structuredClone(event));
+  }
+
+  private later(steps: number, then: () => void) {
+    const t = setTimeout(() => { this.timers.delete(t); then(); }, this.delayMs * steps);
+    this.timers.add(t);
+  }
+
+  private wait(steps: number, step: string) {
+    return new Promise<void>((resolve) => { if (step !== this.hold) this.later(steps, resolve); });
+  }
+
+  private setStatus(status: SessionView["status"]) {
+    this.session = { ...this.session, status };
+    this.emit({ kind: "session", value: this.session });
+  }
+
+  private setHost(patch: Partial<HostView>) {
+    this.hostView = { ...this.hostView, ...patch };
+    this.emit({ kind: "host", value: this.hostView });
+  }
+
+  private setPlay(patch: Partial<PlayView>) {
+    if (!this.playView) return;
+    this.playView = { ...this.playView, ...patch };
+    this.playView.canPlay = this.playView.checklist.every((i) => i.done);
+    this.emit({ kind: "play", value: this.playView });
+  }
+
+  private record(method: string, args: unknown[]) {
+    this.calls.push({ method, args });
+  }
+
+  private makeBackend(): Backend {
+    const fake = this;
+    const s = this.scenario;
+    return {
+      async session() { return structuredClone(fake.session); },
+      async setTrackerFilter(filter) {
+        fake.record("setTrackerFilter", [filter]);
+        fake.sessionFilter = filter;
+        fake.refilter();
+      },
+
+      async lookUpRoom(input) {
+        fake.record("lookUpRoom", [input]);
+        let text = input.trim();
+        if (text.toLowerCase().startsWith("/connect ")) text = text.slice(9).trim();
+        await fake.wait(1, "lookUp");
+        const room = /^(?:https?:\/\/)?([^/\s]+)\/room\/([^/\s]+)\/?$/i.exec(text);
+        if (room) {
+          if (room[2].toLowerCase().includes("missing")) {
+            throw new Error("That room doesn't exist. Check the link with your host; old rooms are deleted after a while.");
+          }
+          const players = s === "single" ? [{ name: "Bridge", game: "Pokemon Emerald" }] : [
+            { name: "Bridge", game: "Pokemon Emerald" },
+            { name: "Mara", game: "A Link to the Past" },
+          ];
+          return { target: `https://${room[1]}/room/${room[2]}`, players } satisfies RoomLookup;
+        }
+        if (/^[^\s/:]+:\d+$/.test(text)) return { target: text, players: null };
+        throw new Error(NOT_A_LINK);
+      },
+      async join(target, name, password) {
+        fake.record("join", [target, name, password]);
+        fake.setStatus({ kind: "connecting" });
+        fake.wait(1, "join").then(() => {
+          if (fake.session.status.kind !== "connecting") return;
+          if (s === "password" && !password) return fake.setStatus({ kind: "refused", message: "That password isn't right." });
+          if (name !== "Bridge" && name !== "Mara") {
+            return fake.setStatus({ kind: "refused", message: "No player with that name is in this room." });
+          }
+          fake.connect(name === "Mara" ? "A Link to the Past" : "Pokemon Emerald", name, target);
+        });
+      },
+      async disconnect() {
+        fake.record("disconnect", []);
+        fake.dispose();
+        fake.session = idleSession();
+        fake.emit({ kind: "session", value: fake.session });
+      },
+      async recentRooms() {
+        if (s !== "recent") return [];
+        return [
+          { target: "https://archipelago.gg/room/aBcD123", name: "Bridge", game: "Pokemon Emerald" },
+          { target: "127.0.0.1:38281", name: "Mara", game: "A Link to the Past" },
+        ] satisfies RecentRoom[];
+      },
+
+      async catalogGames() {
+        await fake.wait(1, "catalog");
+        if (s === "catalogError") throw new Error("Pallago's copy of Archipelago isn't installed, so it can't make player files.");
+        return GAMES;
+      },
+      async gameOptions(game) {
+        await fake.wait(1, "options");
+        if (s === "optionsError") throw new Error("Something went wrong while talking to Archipelago. Try again.");
+        return game === "Pokemon Emerald" ? EMERALD : genericLayout(game);
+      },
+      async playerNameProblem(name) { return playerNameProblem(name); },
+      async playerFileDraft(game) {
+        if (s !== "draft" || game !== "Pokemon Emerald") return null;
+        return { name: "Bridge", changes: { goal: 1 }, savedTo: "~/Documents/Bridge - Pokemon Emerald.yaml" } satisfies PlayerFileDraft;
+      },
+      async playerFileName(game, name) { return `${name} - ${game}`.replace(/[/:\\?%*|"<>]/g, "") + ".yaml"; },
+      async savePlayerFile(game, name, values, path) {
+        fake.record("savePlayerFile", [game, name, values, path]);
+        await fake.wait(1, "save");
+        if (s === "saveError") throw new Error("Bridge's options don't fit Pokemon Emerald: goal must be one of Champion, Steven, Norman.");
+      },
+
+      async host() { return structuredClone(fake.hostView); },
+      async hostAdd(paths) {
+        fake.record("hostAdd", [paths]);
+        fake.setHost({ phase: { kind: "reading" }, busy: true });
+        await fake.wait(1, "reading");
+        const players = [...fake.hostView.players];
+        const problems: string[] = [];
+        for (const path of paths) {
+          const file = path.split(/[\\/]/).pop() ?? path;
+          const name = file.replace(/\.ya?ml$/i, "");
+          if (!/\.ya?ml$/i.test(file) || name.toLowerCase().includes("broken")) {
+            problems.push(`${file} isn't a player file Archipelago can read.`);
+          } else if (!players.some((p) => p.name === name)) {
+            players.push({ id: `${path}\n${name}`, file: path, name, game: GAME_FOR[name] ?? "Pokemon Emerald" } satisfies HostPlayer);
+          }
+        }
+        fake.setHost({ players, problems, phase: { kind: "collecting" }, busy: false });
+      },
+      async hostRemove(id) {
+        fake.setHost({ players: fake.hostView.players.filter((p) => p.id !== id), problems: [] });
+      },
+      async hostCreate(route: HostRoute) {
+        fake.record("hostCreate", [route]);
+        fake.setHost({ phase: { kind: "creating", message: "Creating the game…" }, busy: true, problems: [] });
+        await fake.wait(2, "creating");
+        if (s === "hostFails") {
+          const player = fake.hostView.players.at(-1)?.name ?? null;
+          return fake.setHost({
+            busy: false,
+            phase: { kind: "failed", player, message: `${player}'s player file has an option Archipelago doesn't accept: goal "Ganon" isn't one of its choices.` },
+          });
+        }
+        if (route.kind === "website") {
+          fake.setHost({ phase: { kind: "creating", message: "Uploading to archipelago.gg…" } });
+          await fake.wait(2, "uploading");
+          return fake.setHost({
+            busy: false,
+            phase: { kind: "hosted", game: { link: "https://archipelago.gg/room/aBcD123", address: "archipelago.gg:38281", joinAddress: "archipelago.gg:38281", password: null, onThisComputer: false } },
+          });
+        }
+        fake.setHost({ phase: { kind: "creating", message: "Starting the game on this computer…" } });
+        await fake.wait(2, "starting");
+        fake.setHost({
+          busy: false,
+          phase: { kind: "hosted", game: { link: "192.168.1.20:38281", address: "192.168.1.20:38281", joinAddress: "127.0.0.1:38281", password: route.password || null, onThisComputer: true } },
+        });
+      },
+      async hostStop() {
+        fake.record("hostStop", []);
+        fake.dispose();
+        fake.setHost({ phase: { kind: "collecting" }, busy: false });
+      },
+      async hostReset() {
+        fake.record("hostReset", []);
+        fake.setHost({ players: [], problems: [], phase: { kind: "collecting" }, busy: false });
+      },
+
+      async isPatchFile(path) { return isPatchFile(path); },
+      async playOpen(path) {
+        fake.record("playOpen", [path]);
+        await fake.wait(1, "open");
+        if (s === "openError") throw new Error("This file isn't a patch Pallago can read.");
+        fake.playView = initialPlay(s, path);
+        return structuredClone(fake.playView);
+      },
+      async playChooseRetroarch(path) {
+        fake.record("playChooseRetroarch", [path]);
+        fake.updateRow("retroArch", true, "Found");
+      },
+      async playInstallCore() {
+        fake.record("playInstallCore", []);
+        await fake.wait(2, "core");
+        if (s === "coreError") {
+          throw new Error("Couldn't install it automatically. Open RetroArch, choose Load Core, then Download a Core, and pick “Nintendo - Game Boy Advance (mGBA)”.");
+        }
+        fake.updateRow("core", true, "Installed");
+      },
+      async playChooseRom(path) {
+        fake.record("playChooseRom", [path]);
+        fake.updateRow("rom", false, "Checking…");
+        await fake.wait(1, "rom");
+        if (s === "wrongRom") {
+          fake.updateRow("rom", false, "Your own copy of the game. Pallago asks once and remembers it.");
+          throw new Error("That isn't the Pokemon Emerald ROM this patch needs. Choose the USA/Europe version.");
+        }
+        fake.updateRow("rom", true, path.split(/[\\/]/).pop() ?? path);
+      },
+      async playSetRoomAddress(address) {
+        fake.roomAddress = address.trim();
+        fake.updateRow("roomAddress", fake.roomAddress !== "");
+      },
+      async playStart() {
+        fake.record("playStart", []);
+        const titles = ["Game patched", "RetroArch opened", "Game linked", "Joining the room"];
+        const steps: LaunchStepView[] = titles.map((title) => ({ title, state: { kind: "waiting" } }));
+        const show = () => fake.setPlay({ steps: structuredClone(steps) });
+        fake.setPlay({ running: true });
+        for (let i = 0; i < steps.length; i++) {
+          steps[i].state = { kind: "running" };
+          show();
+          await fake.wait(2, ["patch", "retroArch", "link", "join"][i]);
+          if (s === "launchFails" && i === 2) {
+            steps[i].state = { kind: "failed", message: "RetroArch didn't answer. Check the game is running in RetroArch, then try again." };
+            fake.setPlay({ steps: structuredClone(steps), running: false });
+            return;
+          }
+          steps[i].state = { kind: "done" };
+        }
+        fake.setPlay({ steps: structuredClone(steps), running: true });
+        const patch = fake.playView!.patch;
+        fake.connect(patch.game, patch.playerName, patch.server || fake.roomAddress);
+      },
+      async playStop() {
+        fake.record("playStop", []);
+        fake.dispose();
+        fake.setPlay({ running: false, steps: [] });
+      },
+
+      onEvent(handler) {
+        fake.handlers.add(handler);
+        return () => fake.handlers.delete(handler);
+      },
+    };
+  }
+
+  private updateRow(row: ChecklistItem["row"], done: boolean, detail?: string) {
+    if (!this.playView) return;
+    this.setPlay({
+      checklist: this.playView.checklist.map((i) => (i.row === row ? { ...i, done, detail: detail ?? i.detail } : i)),
+    });
+  }
+
+  private makeShell(): Shell {
+    const fake = this;
+    const s = this.scenario;
+    return {
+      async pickFiles(title, extensions, multiple) {
+        fake.record("pickFiles", [title, extensions, multiple]);
+        if (s === "cancel") return null;
+        if (extensions.includes("yaml")) {
+          if (s === "broken") return ["/home/player/Downloads/Bridge.yaml", "/home/player/Downloads/broken.yaml"];
+          return ["/home/player/Downloads/Bridge.yaml", "/home/player/Downloads/Mara.yaml"].slice(0, multiple ? 2 : 1);
+        }
+        if (title.toLowerCase().includes("retroarch")) return ["/opt/RetroArch/retroarch"];
+        if (title.toLowerCase().includes("rom")) return ["/home/player/ROMs/Pokemon - Emerald Version (USA, Europe).gba"];
+        return [s === "notPatch" ? "/home/player/Downloads/notes.txt" : "/home/player/Downloads/AP_12345_P1_Bridge.apemerald"];
+      },
+      async pickSavePath(title, suggestedName) {
+        fake.record("pickSavePath", [title, suggestedName]);
+        return s === "cancel" ? null : `/home/player/Documents/${suggestedName}`;
+      },
+      async openLink(url) {
+        fake.opened.push(url);
+      },
+      onOpenFiles(handler) {
+        fake.openHandlers.add(handler);
+        return () => fake.openHandlers.delete(handler);
+      },
+    };
+  }
+
+  /** Acts as if the file manager opened these files with Pallago. */
+  openFiles(paths: string[]) {
+    for (const h of this.openHandlers) h(paths);
+  }
+}
+
+export function isPatchFile(path: string): boolean {
+  const ext = /\.([^./\\]+)$/.exec(path)?.[1].toLowerCase() ?? "";
+  return ext.startsWith("ap") && ext.length >= 4 && ext !== "apworld";
+}
+
+/** Port of `playerNameProblem` in Catalog.swift. */
+export function playerNameProblem(name: string): string | null {
+  const trimmed = name.trim();
+  if (trimmed === "") return "Choose a player name.";
+  if (name !== trimmed) return "A player name can't start or end with a space.";
+  if ([...name].length > 16) return "A player name can be at most 16 characters.";
+  if (name === "Archipelago") return "“Archipelago” is reserved. Choose another player name.";
+  if (/[{}%]/.test(name)) return "A player name can't contain { } or %.";
+  return null;
+}
+
+const GAME_FOR: Record<string, string> = { Mara: "A Link to the Past", Sam: "Super Metroid" };
+
+function initialPlay(scenario: string, path: string): PlayView {
+  const unsupported = scenario === "unsupported";
+  const patch: PatchInfo = {
+    path,
+    game: unsupported ? "A Link to the Past" : "Pokemon Emerald",
+    playerName: "Bridge",
+    server: scenario === "noServer" ? "" : "archipelago.gg:38281",
+  };
+  const ready = scenario === "ready" || scenario === "launchFails" || scenario === "launch";
+  const checklist: ChecklistItem[] = unsupported
+    ? [{ row: "unsupported", done: false, title: `Pallago can't start ${patch.game} yet`, detail: "You can still join the room to follow your checks." }]
+    : [
+      ...(patch.server === "" ? [{ row: "roomAddress" as const, done: false, title: "Room address", detail: "Your host can tell you this, for example archipelago.gg:38281." }] : []),
+      { row: "retroArch", done: ready, title: "RetroArch", detail: ready ? "Found" : "The emulator that runs the game. It's free." },
+      { row: "core", done: ready, title: "mGBA for RetroArch", detail: ready ? "Installed" : "The part of RetroArch that plays Game Boy Advance games." },
+      { row: "rom", done: ready, title: `Your ${patch.game} ROM`, detail: ready ? "Pokemon - Emerald Version (USA, Europe).gba" : "Your own copy of the game. Pallago asks once and remembers it." },
+    ];
+  return { patch, checklist, canPlay: checklist.every((i) => i.done), steps: [], running: false };
+}
+
+const GAMES = [
+  "A Hat in Time", "A Link to the Past", "A Short Hike", "Adventure", "APQuest", "Aquaria", "Blasphemous",
+  "Bomb Rush Cyberfunk", "Bumper Stickers", "Castlevania - Circle of the Moon", "Castlevania 64",
+  "Celeste (Open World)", "Celeste 64", "ChecksFinder", "Choo-Choo Charles", "Civilization VI", "Dark Souls III",
+  "DLCQuest", "Donkey Kong Country 3", "DOOM 1993", "Factorio", "Hollow Knight", "Kingdom Hearts 2", "Minecraft",
+  "Ocarina of Time", "Pokemon Emerald", "Pokemon Red and Blue", "Risk of Rain 2", "Stardew Valley", "Super Metroid",
+  "Terraria", "The Messenger", "The Witness", "Timespinner", "Undertale",
+];
+
+const option = (o: Partial<GameOption> & Pick<GameOption, "key" | "name" | "type" | "default">): GameOption => ({
+  description: "", choices: null, min: null, max: null, named: null, ...o,
+});
+
+const randomness = [
+  { value: "vanilla", label: "Vanilla" }, { value: "shuffle", label: "Shuffle" },
+  { value: "completely_random", label: "Completely Random" },
+];
+
+const EMERALD: OptionsLayout = {
+  game: "Pokemon Emerald",
+  common: [
+    option({ key: "goal", name: "Goal", type: "choice", default: 0, description: "Determines what your goal is to consider the game beaten.\n\nChampion: Become the champion.",
+      choices: [{ value: 0, label: "Champion" }, { value: 1, label: "Steven" }, { value: 2, label: "Norman" }, { value: 3, label: "Legendary Hunt" }] }),
+    option({ key: "badges", name: "Randomize Badges", type: "choice", default: "completely_random", description: "Adds Badges to the pool.", choices: randomness }),
+    option({ key: "hms", name: "Randomize HMs", type: "choice", default: "completely_random", description: "Adds HMs to the pool.", choices: randomness }),
+    option({ key: "key_items", name: "Randomize Key Items", type: "toggle", default: false, description: "Adds most key items to the pool." }),
+    option({ key: "bikes", name: "Randomize Bikes", type: "toggle", default: false, description: "Adds the mach bike and acro bike to the pool." }),
+    option({ key: "level_scaling", name: "Exp Modifier", type: "range", default: 100, min: 0, max: 400, description: "Multiplies gained experience by a percentage." ,
+      named: [{ value: 100, label: "normal" }, { value: 200, label: "double" }] }),
+    option({ key: "trainer_name", name: "Trainer Name", type: "text", default: "", description: "Your name in the game. Leave blank to use your player name.",
+      choices: [{ value: "BRENDAN", label: "BRENDAN" }, { value: "MAY", label: "MAY" }] }),
+  ],
+  more: [
+    { name: "Item & Location Options", collapsed: false, options: [
+      option({ key: "rods", name: "Randomize Fishing Rods", type: "toggle", default: false, description: "Adds fishing rods to the pool." }),
+      option({ key: "overworld_items", name: "Overworld Items", type: "toggle", default: true, description: "Adds items you find on the ground to the pool." }),
+    ] },
+    { name: "Game Options", collapsed: true, options: [
+      option({ key: "progression_balancing", name: "Progression Balancing", type: "range", default: 50, min: 0, max: 99,
+        description: "A system that can move progression earlier, to try and prevent the player from getting stuck.",
+        named: [{ value: 0, label: "disabled" }, { value: 50, label: "normal" }, { value: 99, label: "extreme" }] }),
+      option({ key: "accessibility", name: "Accessibility", type: "choice", default: "full", description: "Set rules for reachability of your items/locations.",
+        choices: [{ value: "full", label: "Full" }, { value: "minimal", label: "Minimal" }] }),
+    ] },
+  ],
+};
+
+function genericLayout(game: string): OptionsLayout {
+  return {
+    game,
+    common: [option({ key: "goal", name: "Goal", type: "choice", default: 0, description: "What you need to do to finish.", choices: [{ value: 0, label: "Default" }] })],
+    more: [],
+  };
+}

@@ -1,0 +1,165 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import App from "../src/App.svelte";
+import { Fake } from "../src/lib/fake/fake";
+
+const fakes: Fake[] = [];
+function start(scenario = "", appScreen = "home") {
+  const fake = new Fake({ scenario, delayMs: 0, now: () => 0 });
+  fakes.push(fake);
+  render(App, { connection: { backend: fake.backend, shell: fake.shell, fake }, screen: appScreen });
+  return fake;
+}
+afterEach(() => { cleanup(); fakes.splice(0).forEach((f) => f.dispose()); });
+
+const button = (name: string | RegExp) => screen.findByRole("button", { name });
+
+describe("App routing", () => {
+  it("starts at Home", async () => {
+    start();
+    expect(await screen.findByRole("heading", { name: "Ready to play?" })).toBeTruthy();
+  });
+
+  it("shows the tracker while connected and Home after disconnecting", async () => {
+    const fake = start();
+    await screen.findByRole("heading", { name: "Ready to play?" });
+    fake.connect();
+    expect(await screen.findByRole("heading", { name: "61 of 194 checks" })).toBeTruthy();
+    expect(screen.getByText("archipelago.gg:38281")).toBeTruthy();   // the title bar shows the room
+    await fireEvent.click(await button("Disconnect"));
+    expect(await screen.findByRole("heading", { name: "Ready to play?" })).toBeTruthy();
+  });
+
+  it("goes from Join to the tracker once connected", async () => {
+    const fake = start("", "join");
+    await fireEvent.input(await screen.findByLabelText("Room link"), { target: { value: "localhost:38281" } });
+    await fireEvent.click(await button("Continue"));
+    await fireEvent.input(await screen.findByLabelText("Your player name"), { target: { value: "Bridge" } });
+    await fireEvent.click(await button("Join"));
+    expect(await screen.findByRole("heading", { name: /of 194 checks/ })).toBeTruthy();
+    expect(fake.calls.find((c) => c.method === "join")?.args).toEqual(["localhost:38281", "Bridge", null]);
+  });
+
+  it("opens Play for a patch file opened from the file manager", async () => {
+    const fake = start();
+    await screen.findByRole("heading", { name: "Ready to play?" });
+    fake.openFiles(["/tmp/notes.txt", "/tmp/AP_1_P1_Bridge.apemerald"]);
+    expect(await screen.findByText("Your Pokemon Emerald ROM")).toBeTruthy();
+    expect(fake.calls.find((c) => c.method === "playOpen")?.args).toEqual(["/tmp/AP_1_P1_Bridge.apemerald"]);
+  });
+});
+
+describe("Home", () => {
+  it("says when a chosen file isn't a patch file", async () => {
+    start("notPatch");
+    await fireEvent.click(await button(/Drop your patch file here/));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/notes.txt isn't a patch file/);
+  });
+  it("lists recent rooms with Resume", async () => {
+    start("recent");
+    expect(await button("Resume Pokemon Emerald as Bridge")).toBeTruthy();
+    expect(screen.getByText("Bridge · archipelago.gg room")).toBeTruthy();
+  });
+});
+
+describe("Join", () => {
+  it("shows the back end's sentence for a link it can't read", async () => {
+    start("", "join");
+    await fireEvent.input(await screen.findByLabelText("Room link"), { target: { value: "nope" } });
+    await fireEvent.click(await button("Continue"));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/doesn't look like a room link/);
+  });
+  it("shows a refusal and stays on the name step", async () => {
+    start("", "join");
+    await fireEvent.input(await screen.findByLabelText("Room link"), { target: { value: "localhost:38281" } });
+    await fireEvent.click(await button("Continue"));
+    await fireEvent.input(await screen.findByLabelText("Your player name"), { target: { value: "Nobody" } });
+    await fireEvent.click(await button("Join"));
+    expect((await screen.findByRole("alert")).textContent).toBe("No player with that name is in this room.");
+  });
+});
+
+describe("Tracker", () => {
+  it("offers Available while availability is ready, and Left otherwise", async () => {
+    const fake = start("", "home");
+    fake.connect();
+    expect(await screen.findByRole("radio", { name: "Available" })).toBeTruthy();
+    cleanup();
+    const off = start("off");
+    off.connect();
+    expect(await screen.findByRole("radio", { name: "Left" })).toBeTruthy();
+    expect(screen.getByText("Pallago can't tell what's available in this game yet.")).toBeTruthy();
+  });
+  it("asks the back end to filter, and toggles a region open", async () => {
+    const fake = start();
+    fake.connect();
+    await fireEvent.click(await screen.findByRole("radio", { name: "All" }));
+    expect(fake.calls.at(-1)).toEqual({ method: "setTrackerFilter", args: ["all"] });
+    const region = await button(/^Dewford Town/);
+    expect(region.getAttribute("aria-expanded")).toBe("false");
+    await fireEvent.click(region);
+    expect(region.getAttribute("aria-expanded")).toBe("true");
+  });
+  it("celebrates a finished game", async () => {
+    const fake = start("finished");
+    fake.connect();
+    expect(await screen.findByRole("heading", { name: "All 194 checks done!" })).toBeTruthy();
+  });
+});
+
+describe("Host", () => {
+  it("creates a game on this computer with the password", async () => {
+    const fake = start("", "host");
+    await fireEvent.click(await button("Choose files…"));
+    await fireEvent.click(await screen.findByRole("radio", { name: /On this computer/ }));
+    await fireEvent.input(screen.getByLabelText("Password for friends, optional"), { target: { value: "pw" } });
+    await fireEvent.click(await button("Create game"));
+    expect(await screen.findByText("Your game is ready")).toBeTruthy();
+    expect(fake.calls.find((c) => c.method === "hostCreate")?.args).toEqual([{ kind: "thisComputer", password: "pw" }]);
+    expect(screen.getByText("Password: pw")).toBeTruthy();
+  });
+  it("marks the player whose file needs a fix", async () => {
+    start("hostFails", "host");
+    await fireEvent.click(await button("Choose files…"));
+    await fireEvent.click(await button("Create game"));
+    expect(await screen.findByText("Needs a fix")).toBeTruthy();
+  });
+});
+
+describe("Play", () => {
+  it("shows a failed step with Try again and Back to the checklist", async () => {
+    start("launchFails", "play");
+    await fireEvent.click(await button("Play"));
+    expect(await screen.findByText(/RetroArch didn't answer/)).toBeTruthy();
+    await fireEvent.click(await button("Back to the checklist"));
+    expect(await screen.findByText("Read from your patch file. Check these, then you're in:")).toBeTruthy();
+  });
+  it("offers Try again after a failed core install", async () => {
+    start("coreError", "play");
+    await fireEvent.click(await button("Install"));
+    expect(await screen.findByText(/Couldn't install it automatically/)).toBeTruthy();
+    expect(await button("Try again")).toBeTruthy();
+  });
+  it("opens the RetroArch page through the shell", async () => {
+    const fake = start("", "play");
+    await fireEvent.click(await button("Get RetroArch"));
+    expect(fake.opened).toEqual(["https://www.retroarch.com/?page=platforms"]);
+  });
+});
+
+describe("Player file", () => {
+  it("saves every option's value to the chosen path", async () => {
+    const fake = start("", "playerFile");
+    await fireEvent.click(await button("Pokemon Emerald"));
+    await screen.findByText("Randomize Badges");
+    await fireEvent.input(screen.getByLabelText("Player name"), { target: { value: "Bridge" } });
+    const save = await button("Save");
+    await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(false));
+    await fireEvent.click(save);
+    expect(await screen.findByText(/Saved to/)).toBeTruthy();
+    const [game, name, values, path] = fake.calls.find((c) => c.method === "savePlayerFile")!.args as [string, string, Record<string, unknown>, string];
+    expect([game, name, path]).toEqual(["Pokemon Emerald", "Bridge", "/home/player/Documents/Bridge - Pokemon Emerald.yaml"]);
+    expect(Object.keys(values)).toHaveLength(11);
+    expect(values.goal).toBe(0);
+  });
+});

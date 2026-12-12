@@ -1,0 +1,129 @@
+// A full keyboard-only path through each flow, checking that every stop shows a visible focus ring.
+import { expect, test, type Locator, type Page } from "@playwright/test";
+
+/** Presses Tab until `target` has focus, and checks the focused control shows a ring. */
+async function tabTo(page: Page, target: Locator, limit = 40) {
+  for (let i = 0; i < limit; i++) {
+    await page.keyboard.press("Tab");
+    if (await target.evaluate((el) => el === document.activeElement)) {
+      expect(await focusRing(page), "focus ring").toBe(true);
+      return;
+    }
+  }
+  throw new Error(`Tab never reached ${target}`);
+}
+
+/** The focused control, or the label or box drawn around it, has an outline. */
+const focusRing = (page: Page) => page.evaluate(() => {
+  const el = document.activeElement as HTMLElement;
+  return [el, el.closest("label"), el.parentElement].some((n) => n && getComputedStyle(n).outlineStyle !== "none");
+});
+
+test.beforeEach(async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+});
+
+test("join a room, use the tracker, disconnect", async ({ page }) => {
+  await page.goto("/?delay=20");
+  await tabTo(page, page.getByRole("button", { name: "Join a game" }));
+  await page.keyboard.press("Enter");
+  await expect(page.getByLabel("Room link")).toBeFocused();
+  await page.keyboard.type("https://archipelago.gg/room/aBcD123");
+  await page.keyboard.press("Enter");
+  await tabTo(page, page.getByRole("radio", { name: /Bridge/ }));
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("radio", { name: /Mara/ })).toBeChecked();
+  await page.keyboard.press("ArrowUp");
+  await tabTo(page, page.getByRole("button", { name: "Join" }));
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: /of 194 checks/ })).toBeVisible();
+
+  await tabTo(page, page.getByRole("radio", { name: "Available" }));
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("radio", { name: "All" })).toBeChecked();
+  const region = page.getByRole("button", { name: /^Rustboro City/ });
+  await tabTo(page, region);
+  await page.keyboard.press("Enter");
+  await expect(region).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Shift+Tab");
+  await tabTo(page, page.getByRole("button", { name: "Disconnect" }), 200);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Ready to play?" })).toBeVisible();
+});
+
+test("make a player file", async ({ page }) => {
+  await page.goto("/?delay=20");
+  await tabTo(page, page.getByRole("button", { name: "Make my player file" }));
+  await page.keyboard.press("Enter");
+  await tabTo(page, page.getByRole("searchbox", { name: "Search games" }));
+  await page.keyboard.type("emer");
+  await tabTo(page, page.getByRole("button", { name: "Pokemon Emerald" }));
+  await page.keyboard.press("Enter");
+  await tabTo(page, page.getByLabel("Player name"));
+  await page.keyboard.type("Bridge");
+  const goal = page.getByRole("combobox", { name: "Goal" });
+  await tabTo(page, goal);
+  await page.keyboard.type("St");   // type-ahead picks "Steven" without opening the menu, on every OS
+  await expect(goal).toHaveValue("1");
+  const keyItems = page.getByRole("switch", { name: "Randomize Key Items" });
+  await tabTo(page, keyItems);
+  await page.keyboard.press("Space");
+  await expect(keyItems).toBeChecked();
+  await tabTo(page, page.getByText(/More options/));
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("ITEM & LOCATION OPTIONS")).toBeVisible();
+  await tabTo(page, page.getByRole("button", { name: "Save" }));
+  await page.keyboard.press("Enter");
+  await expect(page.getByText(/Saved to/)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("heading", { name: "Ready to play?" })).toBeVisible();
+});
+
+test("host on this computer and join it", async ({ page }) => {
+  await page.goto("/?delay=20");
+  await tabTo(page, page.getByRole("button", { name: "Host a game" }));
+  await page.keyboard.press("Enter");
+  await tabTo(page, page.getByRole("button", { name: "Choose files…" }));
+  await page.keyboard.press("Enter");
+  await tabTo(page, page.getByRole("button", { name: "Remove Mara" }));
+  await tabTo(page, page.getByRole("radio", { name: /On archipelago.gg/ }));
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("radio", { name: /On this computer/ })).toBeChecked();
+  await tabTo(page, page.getByLabel("Password for friends, optional"));
+  await page.keyboard.type("hunter2");
+  await tabTo(page, page.getByRole("button", { name: "Create game" }));
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Your game is ready")).toBeVisible();
+  await tabTo(page, page.getByRole("button", { name: "Copy" }));
+  await tabTo(page, page.getByRole("button", { name: "Join as Bridge" }));
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: /of 194 checks/ })).toBeVisible();
+});
+
+test("play a patch file", async ({ page }) => {
+  await page.goto("/?delay=20&scenario=noServer");
+  await tabTo(page, page.getByRole("button", { name: /Drop your patch file here/ }));
+  await page.keyboard.press("Enter");
+  await tabTo(page, page.getByLabel("Room address"));
+  await page.keyboard.type("localhost:38281");
+  await tabTo(page, page.getByRole("button", { name: "I have it elsewhere…" }));
+  await page.keyboard.press("Enter");
+  await tabTo(page, page.getByRole("button", { name: "Install" }));
+  await page.keyboard.press("Enter");
+  await tabTo(page, page.getByRole("button", { name: "Choose file…" }));
+  await page.keyboard.press("Enter");
+  const play = page.getByRole("button", { name: "Play" });
+  await expect(play).toBeEnabled();
+  await tabTo(page, play);
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Starting your game")).toBeVisible();
+  await expect(page.getByRole("heading", { name: /of 194 checks/ })).toBeVisible();
+});
+
+test("resume a recent room", async ({ page }) => {
+  await page.goto("/?delay=20&scenario=recent");
+  await tabTo(page, page.getByRole("button", { name: "Resume Pokemon Emerald as Bridge" }));
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: /of 194 checks/ })).toBeVisible();
+});
