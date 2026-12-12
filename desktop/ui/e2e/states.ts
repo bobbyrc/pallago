@@ -102,6 +102,13 @@ export const states: State[] = [
       await p.getByRole("button", { name: "Save" }).click();
       await expect(p.getByText(/Saved to/)).toBeVisible();
     } },
+  { name: "player-file-copied", query: "screen=playerFile",
+    reach: async (p) => {
+      await emerald(p);
+      await p.getByLabel("Player name").fill("Bridge");
+      await p.getByRole("button", { name: "Copy" }).click();
+      await expect(p.getByText("Copied. Paste it to your host.")).toBeVisible();
+    } },
   { name: "player-file-save-error", query: "screen=playerFile&scenario=saveError",
     reach: async (p) => {
       await emerald(p);
@@ -148,6 +155,8 @@ export const states: State[] = [
     reach: async (p) => { await p.getByRole("button", { name: "Choose file…" }).click(); await expect(p.getByText(/isn't the Pokemon Emerald ROM/)).toBeVisible(); } },
   { name: "play-core-error", query: "screen=play&scenario=coreError",
     reach: async (p) => { await p.getByRole("button", { name: "Install" }).click(); await expect(p.getByText(/Couldn't install/)).toBeVisible(); } },
+  { name: "play-core-failed", query: "screen=play&scenario=coreError",
+    reach: async (p) => { await p.getByRole("button", { name: "Install" }).click(); await expect(p.getByRole("button", { name: "Open RetroArch" })).toBeVisible(); } },
   { name: "play-launch", query: "screen=play&scenario=launch&hold=link",
     reach: async (p) => { await p.getByRole("button", { name: "Play" }).click(); await expect(p.getByText("Pokemon Emerald is running")).toBeVisible(); } },
   { name: "play-launch-failed", query: "screen=play&scenario=launchFails",

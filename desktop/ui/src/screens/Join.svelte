@@ -9,7 +9,7 @@
     backend: Backend; status: ConnectionStatus; resume: RecentRoom | null; onDone: () => void;
   } = $props();
 
-  type Step = { kind: "link" } | { kind: "looking" } | { kind: "name"; target: string; players: RoomPlayer[] };
+  type Step = { kind: "link" } | { kind: "looking" } | { kind: "name"; target: string; address: string; players: RoomPlayer[] };
   let step = $state<Step>({ kind: "link" });
   let target = $state("");
   let name = $state("");
@@ -40,7 +40,7 @@
     try {
       const room = await backend.lookUpRoom(target);
       const players = room.players ?? [];
-      step = { kind: "name", target: room.target, players };
+      step = { kind: "name", target: room.target, address: room.address, players };
       // A name that isn't in this room (left over from another game) would only be refused.
       if (players.length && !players.some((p) => p.name === trimmedName)) name = players.length === 1 ? players[0].name : "";
     } catch (e) {
@@ -111,7 +111,7 @@
             <button type="button" class="plain muted" onclick={() => { step = { kind: "link" }; error = ""; }}>Back</button>
           {/if}
         </div>
-        <p class="small muted">Room: {step.target}</p>
+        <p class="small muted">Room: {step.address}</p>
       </form>
     {/if}
     {#if error}<p class="hint error" role="alert">{error}</p>{/if}

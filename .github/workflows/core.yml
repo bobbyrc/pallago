@@ -79,9 +79,9 @@ jobs:
       - name: Clippy
         working-directory: desktop
         shell: bash
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy -p pallago-core --all-targets -- -D warnings
 
       - name: Tests
         working-directory: desktop
         shell: bash
-        run: cargo test
+        run: cargo test -p pallago-core

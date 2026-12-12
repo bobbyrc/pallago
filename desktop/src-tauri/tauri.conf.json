@@ -1,0 +1,55 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Pallago",
+  "version": "0.1.0",
+  "identifier": "io.github.bobbyrc.pallago",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://127.0.0.1:5173",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../ui/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Pallago",
+        "width": 900,
+        "height": 620,
+        "minWidth": 860,
+        "minHeight": 560
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost",
+      "devCsp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost ws://127.0.0.1:5173"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "macOS": {
+      "signingIdentity": null
+    },
+    "fileAssociations": [
+      {
+        "ext": ["apemerald"],
+        "name": "Archipelago Patch",
+        "description": "Pokémon Emerald Archipelago Patch",
+        "role": "Viewer",
+        "rank": "Owner",
+        "exportedType": {
+          "identifier": "io.github.bobbyrc.pallago.apemerald",
+          "conformsTo": ["public.data"]
+        }
+      }
+    ]
+  }
+}

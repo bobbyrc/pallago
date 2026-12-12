@@ -301,6 +301,17 @@ pub fn retroarch_command(os: Os, retroarch: &Path, args: Vec<String>) -> (PathBu
     }
 }
 
+/// The command that opens RetroArch with no game: through LaunchServices (`open -a`) on macOS, like the Swift app's NSWorkspace call; elsewhere as `retroarch_command` with no arguments (which covers Flatpak).
+pub fn open_retroarch_command(os: Os, retroarch: &Path) -> (PathBuf, Vec<String>) {
+    match os {
+        Os::MacOs => (
+            PathBuf::from("open"),
+            vec!["-a".into(), retroarch.to_string_lossy().into_owned()],
+        ),
+        _ => retroarch_command(os, retroarch, vec![]),
+    }
+}
+
 /// Asks RetroArch to quit through its network command port. Errors are ignored: if it is not
 /// listening, there is nothing to stop.
 pub fn quit_retroarch() {
@@ -532,6 +543,21 @@ mod tests {
                 "core.so"
             ],
         );
+    }
+
+    #[test]
+    fn open_retroarch_command_opens_the_app_with_launch_services_on_macos() {
+        let (program, args) =
+            open_retroarch_command(Os::MacOs, Path::new("/Applications/RetroArch.app"));
+        assert_eq!(program, PathBuf::from("open"));
+        assert_eq!(args, ["-a", "/Applications/RetroArch.app"]);
+    }
+
+    #[test]
+    fn open_retroarch_command_linux_runs_the_binary_without_arguments() {
+        let (program, args) = open_retroarch_command(Os::Linux, Path::new("/usr/bin/retroarch"));
+        assert_eq!(program, PathBuf::from("/usr/bin/retroarch"));
+        assert!(args.is_empty());
     }
 
     #[test]

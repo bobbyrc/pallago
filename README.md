@@ -107,6 +107,17 @@ The scripts under `packaging/` do the work:
 | `check-bundle.sh` | Runs the bundled helper on both architectures and re-verifies the signature |
 | `notarize.sh` | Submits, staples, and requires Gatekeeper to report `Notarized Developer ID` |
 
+## Rust app (preview)
+
+A Rust and Tauri rewrite lives in `desktop/`. `desktop/crates/pallago-core` holds the logic,
+`desktop/ui` holds the Svelte screens and `desktop/src-tauri` is the window shell. It will replace
+the Swift app once it reaches parity on macOS, Windows and Linux. Until then, the Swift app above
+is the one to use. CI builds it on all three systems (`.github/workflows/app.yml`).
+
+`mise run desktop` runs it in dev with the dev helper (run `mise run setup` first).
+`mise run desktop-dmg` builds a Developer ID signed, notarized `Pallago.dmg` (needs the same
+keychain setup as `release`). `mise run test` now also runs the Rust tests and the screens' checks.
+
 ## Repository layout
 
 | Path | Contents |

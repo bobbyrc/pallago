@@ -1,7 +1,11 @@
 // The one place screens get their `Backend` and `Shell`: the fake in a plain browser, Tauri inside the app.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { Backend, PallagoEvent, Shell } from "./api";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import type { Backend, FileDrop, PallagoEvent, Shell } from "./api";
 import { Fake } from "./fake/fake";
 
 export interface Connection {
@@ -54,6 +58,7 @@ function tauriBackend(): Backend {
     playerNameProblem: (name) => c("playerNameProblem", { name }),
     playerFileDraft: (game) => c("playerFileDraft", { game }),
     playerFileName: (game, name) => c("playerFileName", { game, name }),
+    playerFileYaml: (game, name, values) => c("playerFileYaml", { game, name, values }),
     savePlayerFile: (game, name, values, path) => c("savePlayerFile", { game, name, values, path }),
     host: () => c("host"),
     hostAdd: (paths) => c("hostAdd", { paths }),
@@ -65,6 +70,8 @@ function tauriBackend(): Backend {
     playOpen: (path) => c("playOpen", { path }),
     playChooseRetroarch: (path) => c("playChooseRetroarch", { path }),
     playInstallCore: () => c("playInstallCore"),
+    playOpenRetroarch: () => c("playOpenRetroarch"),
+    playRefresh: () => c("playRefresh"),
     playChooseRom: (path) => c("playChooseRom", { path }),
     playSetRoomAddress: (address) => c("playSetRoomAddress", { address }),
     playStart: () => c("playStart"),
@@ -95,8 +102,29 @@ function tauriShell(): Shell {
       await invoke("plugin:opener|open_url", { url });
     },
     onOpenFiles(handler) {
-      // Wave 2 decides the event name; the Rust side emits the paths of files opened with Pallago.
+      // Listen first, then take the files queued before the screens were ready, so none is missed.
       const stop = listen<string[]>("open-files", (e) => handler(e.payload));
+      void stop.then(() => invoke<string[]>("open_files_ready")).then((paths) => {
+        if (paths.length) handler(paths);
+      });
+      return () => void stop.then((unlisten) => unlisten());
+    },
+    copyText: (text) => writeText(text),
+    showInFolder: (path) => revealItemInDir(path),
+    onWindowFocus(handler) {
+      const stop = getCurrentWindow().onFocusChanged(({ payload }) => { if (payload) handler(); });
+      return () => void stop.then((unlisten) => unlisten());
+    },
+    onFileDrop(handler) {
+      const stop = getCurrentWebview().onDragDropEvent(({ payload }) => {
+        // "over" carries no paths; "leave" means the drag went away without a drop.
+        const drop: FileDrop =
+          payload.type === "drop" ? { kind: "drop", paths: payload.paths }
+            : payload.type === "enter" ? { kind: "hover", paths: payload.paths }
+              : payload.type === "over" ? { kind: "hover", paths: [] }
+                : { kind: "cancel" };
+        handler(drop);
+      });
       return () => void stop.then((unlisten) => unlisten());
     },
   };

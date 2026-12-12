@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Builds build/Pallago.dmg: a universal Tauri Pallago.app with build/runtime/ as its resources.
+# Signed and notarized only when PALLAGO_SIGN_IDENTITY is set; otherwise ad-hoc signed.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+[ "$(uname)" = Darwin ] || { echo "build-tauri-macos: this builds a macOS app; run it on a Mac" >&2; exit 1; }
+
+# Same staleness rule as build-app.sh: build-runtime.sh always rebuilds, so call it only when an input is newer.
+C=build/runtime/.complete
+rebuild=0
+[ -f "$C" ] || rebuild=1
+for f in helper/pins.env helper/setup-dev.sh helper/*.py bridge/ra_bizhawk_bridge.py packaging/build-runtime.sh packaging/build_runtime.py packaging/fuse.py; do
+  case "${f##*/}" in test_*) continue ;; esac
+  [ "$f" -nt "$C" ] && rebuild=1
+done
+[ "$rebuild" = 1 ] && packaging/build-runtime.sh
+[ -f "$C" ] || { echo "build-tauri-macos: $C is missing after build-runtime.sh" >&2; exit 1; }
+
+(cd desktop && rustup target add aarch64-apple-darwin x86_64-apple-darwin)
+[ -d desktop/ui/node_modules ] || (cd desktop/ui && npm ci)
+
+# Tauri must not sign: packaging/sign-macos.sh signs the app, and notarize.sh the dmg.
+(cd desktop && env -u APPLE_SIGNING_IDENTITY -u APPLE_CERTIFICATE -u APPLE_ID -u APPLE_PASSWORD \
+  -u APPLE_TEAM_ID -u APPLE_API_KEY -u APPLE_API_ISSUER \
+  ui/node_modules/.bin/tauri build --target universal-apple-darwin --bundles app \
+  --config src-tauri/tauri.bundle.conf.json)
+
+BUILT=desktop/target/universal-apple-darwin/release/bundle/macos/Pallago.app
+[ -d "$BUILT" ] || { echo "build-tauri-macos: no built app at $BUILT" >&2; exit 1; }
+rm -rf build/tauri
+mkdir -p build/tauri
+ditto "$BUILT" build/tauri/Pallago.app
+rm -f build/tauri/Pallago.app/Contents/Resources/.complete   # a build marker, not app content (build-app.sh does the same)
+
+packaging/sign-macos.sh build/tauri/Pallago.app
+
+mkdir build/tauri/dmg
+ditto build/tauri/Pallago.app build/tauri/dmg/Pallago.app
+ln -s /Applications build/tauri/dmg/Applications
+hdiutil create -volname Pallago -srcfolder build/tauri/dmg -ov -format UDZO build/Pallago.dmg
+
+if [ -n "${PALLAGO_SIGN_IDENTITY:-}" ]; then
+  codesign --force --sign "$PALLAGO_SIGN_IDENTITY" --timestamp build/Pallago.dmg
+  packaging/notarize.sh build/Pallago.dmg
+else
+  echo "build-tauri-macos: PALLAGO_SIGN_IDENTITY unset: the app is ad-hoc signed and the dmg is not notarized"
+fi
+echo "$ROOT/build/Pallago.dmg"
