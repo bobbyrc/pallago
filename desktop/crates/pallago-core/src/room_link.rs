@@ -1,5 +1,5 @@
 //! Room links and plain addresses from the Join screen, and the lookup of a room on its web page.
-//! Port of Swift `RoomLink.swift` and `normalizeAddress` in `APClient.swift`.
+//! Ported from the former Swift `RoomLink` and `normalizeAddress` in `APClient`.
 
 use std::path::Path;
 use std::time::Duration;
@@ -276,7 +276,7 @@ pub fn is_patch_file(path: &Path) -> bool {
     ext.starts_with("ap") && ext.chars().count() >= 4 && ext != "apworld"
 }
 
-/// The key that makes two recent entries the same room (Swift `RecentRoom.id`).
+/// The key that makes two recent entries the same room (the former Swift `RecentRoom.id`).
 fn room_id(room: &RecentRoom) -> String {
     format!("{}\n{}", room.target, room.name)
 }

@@ -22,11 +22,12 @@ done
 step "signature still valid after smoke runs"
 codesign --verify --deep --strict "$COPY"
 step "binary is universal"
-archs="$(lipo -archs "$COPY/Contents/MacOS/Pallago")"
+archs="$(lipo -archs "$COPY/Contents/MacOS/pallago")"
 echo "$archs"
 [[ "$archs" == *arm64* && "$archs" == *x86_64* ]]
-step "demo launch stays up for 5 s"
-"$COPY/Contents/MacOS/Pallago" --demo >/dev/null 2>&1 &
+step "launch stays up for 5 s"
+mkdir -p "$TMP/home"
+HOME="$TMP/home" "$COPY/Contents/MacOS/pallago" >/dev/null 2>&1 &
 PID=$!
 sleep 5
 kill -0 "$PID"

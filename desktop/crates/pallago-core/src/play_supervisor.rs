@@ -1,6 +1,6 @@
 //! Starts and owns the game's processes (RetroArch, the bridge, the game client) and stops them by
-//! their own handles: on quit, or when the player starts a new game. One game at a time (Swift
-//! `PlaySupervisor.swift`).
+//! their own handles: on quit, or when the player starts a new game. One game at a time (the former Swift
+//! `PlaySupervisor`).
 
 use crate::api::{LaunchStepView, StepState};
 use crate::platform;

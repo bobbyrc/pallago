@@ -1,4 +1,4 @@
-/* The Cartridge look: tokens from app/Sources/Pallago/Theme.swift, light by default. */
+/* The Cartridge look: tokens from the former Swift app's theme, light by default. */
 :root {
   --window: #fbf7ef;
   --title-bar: #f3ecdf;
@@ -10,7 +10,7 @@
   --muted: #6f6859;
   --accent: #18a077;
   --accent-text: #0f7a5a;
-  --hint: #ad4b27;  /* darkened from Theme.swift's #c0562f for 4.5:1 contrast on the window */
+  --hint: #ad4b27;  /* darkened from the former Swift theme's #c0562f for 4.5:1 contrast on the window */
   --track: #e9dfcd;
   /* Text on tinted pills and on the segmented track, darkened for 4.5:1 contrast at 11–12 px. */
   --pill-accent: #0d7254;

@@ -177,11 +177,40 @@ impl RetroArchPaths {
         }
     }
 
-    /// The game's core, if it is installed.
+    /// The folder RetroArch reads core info files from. Checked against RetroArch's source (1.22.2
+    /// defaults for `libretro_info_path`); only macOS has been run:
+    /// - macOS, `frontend/drivers/platform_darwin.m`: `<Application Support>/RetroArch/info`.
+    /// - Windows, `frontend/drivers/platform_win32.c`: `info` beside RetroArch.exe (or the cores
+    ///   folder when `libretro_directory` is set).
+    /// - Linux, `frontend/drivers/platform_unix.c`: `$XDG_CONFIG_HOME/retroarch/cores` (base path
+    ///   plus `cores`), unless the build defines `CORE_INFO_DIR` (distro packages, which ship
+    ///   their own info files).
+    pub fn info_dir(&self, retroarch: Option<&Path>) -> Option<PathBuf> {
+        let home = self.home.to_string_lossy();
+        match self.os {
+            Os::MacOs => Some(join(
+                self.os,
+                &home,
+                &["Library", "Application Support", "RetroArch", "info"],
+            )),
+            Os::Windows => {
+                folder_of(self.os, retroarch?).map(|folder| join(self.os, &folder, &["info"]))
+            }
+            Os::Linux => self.cores_dir(retroarch),
+        }
+    }
+
+    /// The game's core, if it is installed with its info file (RetroArch needs both).
     pub fn core(&self, game: &PlayGame, retroarch: Option<&Path>) -> Option<PathBuf> {
         let dir = self.cores_dir(retroarch)?;
         let file = join(self.os, &dir.to_string_lossy(), &[game.core_file.as_str()]);
-        (self.file_exists)(&file).then_some(file)
+        let info_dir = self.info_dir(retroarch)?;
+        let info = join(
+            self.os,
+            &info_dir.to_string_lossy(),
+            &[core_info_file(&game.core_file).as_str()],
+        );
+        ((self.file_exists)(&file) && (self.file_exists)(&info)).then_some(file)
     }
 }
 
@@ -231,6 +260,17 @@ pub fn core_download_url(os: Os, core_file: &str) -> String {
     }
 }
 
+/// The buildbot zip of RetroArch's core info files: one `<core>.info` per core, at the zip's root.
+pub const CORE_INFO_URL: &str = "https://buildbot.libretro.com/assets/frontend/info.zip";
+
+/// The core's info file name: the core file without its extension, plus `.info`.
+pub fn core_info_file(core_file: &str) -> String {
+    let stem = core_file
+        .rsplit_once('.')
+        .map_or(core_file, |(stem, _)| stem);
+    format!("{stem}.info")
+}
+
 /// Downloads the core zip and copies the core out of it into `cores_dir`, returning its path.
 /// The error text is for logs only.
 pub async fn install_core(
@@ -239,34 +279,45 @@ pub async fn install_core(
     cores_dir: &Path,
     core_file: &str,
 ) -> Result<PathBuf, String> {
+    let body = download_zip(fetch, url, core_file).await?;
+    extract_entry(body, core_file, cores_dir)
+}
+
+/// GETs a zip, failing on a transport error or any status but 200. `what` names the file in errors.
+async fn download_zip(fetch: &dyn Fetch, url: &str, what: &str) -> Result<Vec<u8>, String> {
     let (status, body) = fetch
         .get(url.to_string())
         .await
-        .map_err(|e| format!("download of {core_file} failed: {e:?}"))?;
+        .map_err(|e| format!("download of {what} failed: {e:?}"))?;
     if status != 200 {
-        return Err(format!("download of {core_file} failed with HTTP {status}"));
+        return Err(format!("download of {what} failed with HTTP {status}"));
     }
+    Ok(body)
+}
+
+/// Writes the zip entry named `name` (matched on its last path part) into `dir`, through a
+/// `.partial` file so a half-written file never sits under the real name.
+fn extract_entry(body: Vec<u8>, name: &str, dir: &Path) -> Result<PathBuf, String> {
     let mut archive = zip::ZipArchive::new(Cursor::new(body))
-        .map_err(|e| format!("{core_file} download is not a zip: {e}"))?;
+        .map_err(|e| format!("{name} download is not a zip: {e}"))?;
     let index = (0..archive.len())
         .find(|&i| {
             archive
                 .by_index(i)
-                .is_ok_and(|f| !f.is_dir() && f.name().rsplit('/').next() == Some(core_file))
+                .is_ok_and(|f| !f.is_dir() && f.name().rsplit('/').next() == Some(name))
         })
-        .ok_or_else(|| format!("{core_file} is not in the download"))?;
+        .ok_or_else(|| format!("{name} is not in the download"))?;
     let mut entry = archive
         .by_index(index)
-        .map_err(|e| format!("couldn't read {core_file} from the download: {e}"))?;
+        .map_err(|e| format!("couldn't read {name} from the download: {e}"))?;
 
-    std::fs::create_dir_all(cores_dir)
-        .map_err(|e| format!("couldn't create {}: {e}", cores_dir.display()))?;
-    let partial = cores_dir.join(format!("{core_file}.partial"));
-    let dest = cores_dir.join(core_file);
+    std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
+    let partial = dir.join(format!("{name}.partial"));
+    let dest = dir.join(name);
     let mut out = std::fs::File::create(&partial)
         .map_err(|e| format!("couldn't write {}: {e}", partial.display()))?;
     let result =
-        std::io::copy(&mut entry, &mut out).map_err(|e| format!("couldn't write {core_file}: {e}"));
+        std::io::copy(&mut entry, &mut out).map_err(|e| format!("couldn't write {name}: {e}"));
     drop(out);
     if let Err(e) = result {
         let _ = std::fs::remove_file(&partial);
@@ -274,9 +325,32 @@ pub async fn install_core(
     }
     if let Err(e) = std::fs::rename(&partial, &dest) {
         let _ = std::fs::remove_file(&partial);
-        return Err(format!("couldn't move {core_file} into place: {e}"));
+        return Err(format!("couldn't move {name} into place: {e}"));
     }
     Ok(dest)
+}
+
+/// Downloads the core info zip and copies `<core>.info` into `info_dir`, then deletes RetroArch's
+/// `core_info.cache`, which would keep a broken entry for the core. Returns the info file's path.
+pub async fn install_core_info(
+    fetch: &dyn Fetch,
+    info_dir: &Path,
+    core_file: &str,
+) -> Result<PathBuf, String> {
+    let info_file = core_info_file(core_file);
+    let body = download_zip(fetch, CORE_INFO_URL, &info_file).await?;
+    let installed = extract_entry(body, &info_file, info_dir)?;
+    // RetroArch caches the core list and never rechecks it, so a cache from before this file
+    // existed would keep the broken entry. Deleting it makes RetroArch rebuild it.
+    match std::fs::remove_file(info_dir.join("core_info.cache")) {
+        Ok(()) => eprintln!(
+            "pallago: installed {info_file} and removed RetroArch's stale core_info.cache in {}",
+            info_dir.display()
+        ),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("couldn't remove core_info.cache: {e}")),
+    }
+    Ok(installed)
 }
 
 /// RetroArch's network command port, which the bridge also uses.
@@ -312,11 +386,18 @@ pub fn open_retroarch_command(os: Os, retroarch: &Path) -> (PathBuf, Vec<String>
     }
 }
 
-/// Asks RetroArch to quit through its network command port. Errors are ignored: if it is not
-/// listening, there is nothing to stop.
+/// Sends QUIT twice: RetroArch's default `quit_press_twice` ignores a single QUIT.
+/// Errors are ignored: if it is not listening, there is nothing to stop.
 pub fn quit_retroarch() {
+    quit_retroarch_at(RETROARCH_COMMAND_PORT);
+}
+
+/// Sends QUIT to `port` on 127.0.0.1 twice, 300 ms apart, as `quit_retroarch` does.
+fn quit_retroarch_at(port: u16) {
     if let Ok(socket) = UdpSocket::bind("127.0.0.1:0") {
-        let _ = socket.send_to(b"QUIT", ("127.0.0.1", RETROARCH_COMMAND_PORT));
+        let _ = socket.send_to(b"QUIT", ("127.0.0.1", port));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let _ = socket.send_to(b"QUIT", ("127.0.0.1", port));
     }
 }
 
@@ -603,5 +684,117 @@ mod tests {
         assert!(result.is_err());
         assert!(!dir.join("mgba_libretro.so").exists());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn core_info_file_drops_the_core_extension() {
+        assert_eq!(core_info_file("mgba_libretro.dylib"), "mgba_libretro.info");
+        assert_eq!(core_info_file("mgba_libretro.dll"), "mgba_libretro.info");
+        assert_eq!(core_info_file("mgba_libretro.so"), "mgba_libretro.info");
+    }
+
+    #[test]
+    fn info_dir_macos() {
+        let dir = paths(Os::MacOs, "/Users/p", env(&[]), &[]).info_dir(None);
+        assert_eq!(
+            dir.as_deref().and_then(Path::to_str),
+            Some("/Users/p/Library/Application Support/RetroArch/info")
+        );
+    }
+
+    #[test]
+    fn info_dir_windows_sits_beside_retroarch() {
+        let p = paths(Os::Windows, r"C:\Users\p", env(&[]), &[]);
+        let exe = Path::new(r"C:\RetroArch-Win64\retroarch.exe");
+        assert_eq!(
+            p.info_dir(Some(exe)).as_deref().and_then(Path::to_str),
+            Some(r"C:\RetroArch-Win64\info")
+        );
+        assert_eq!(p.info_dir(None), None);
+    }
+
+    #[test]
+    fn info_dir_linux_is_the_cores_folder() {
+        let p = paths(Os::Linux, "/home/p", env(&[]), &[]);
+        assert_eq!(
+            p.info_dir(None),
+            Some(PathBuf::from("/home/p/.config/retroarch/cores"))
+        );
+        let flatpak = Path::new("/var/lib/flatpak/exports/bin/org.libretro.RetroArch");
+        assert_eq!(
+            p.info_dir(Some(flatpak)),
+            Some(PathBuf::from(
+                "/home/p/.var/app/org.libretro.RetroArch/config/retroarch/cores"
+            )),
+        );
+    }
+
+    #[test]
+    fn core_needs_its_info_file_too() {
+        let game = PlayGame {
+            core_file: "mgba_libretro.so".into(),
+            core_name: "mGBA".into(),
+        };
+        let core = "/home/p/.config/retroarch/cores/mgba_libretro.so";
+        let info = "/home/p/.config/retroarch/cores/mgba_libretro.info";
+        let only_core = paths(Os::Linux, "/home/p", env(&[]), &[core]);
+        assert_eq!(only_core.core(&game, None), None);
+        let both = paths(Os::Linux, "/home/p", env(&[]), &[core, info]);
+        assert_eq!(both.core(&game, None), Some(PathBuf::from(core)));
+    }
+
+    #[tokio::test]
+    async fn install_core_info_extracts_the_info_and_drops_a_stale_cache() {
+        let fetch = FakeFetch::new();
+        fetch.answer(
+            CORE_INFO_URL,
+            200,
+            zip_with(&[
+                ("README.txt", b"notes"),
+                ("mgba_libretro.info", b"info text"),
+                ("snes9x_libretro.info", b"other core"),
+            ]),
+        );
+        let dir = temp_dir("install-core-info");
+        let info_dir = dir.join("info");
+        std::fs::create_dir_all(&info_dir).unwrap();
+        std::fs::write(info_dir.join("core_info.cache"), b"broken entry").unwrap();
+
+        let installed = install_core_info(&*fetch, &info_dir, "mgba_libretro.dylib")
+            .await
+            .unwrap();
+
+        assert_eq!(installed, info_dir.join("mgba_libretro.info"));
+        assert_eq!(std::fs::read(&installed).unwrap(), b"info text");
+        assert!(!info_dir.join("core_info.cache").exists());
+        assert_eq!(fetch.asked(), vec![CORE_INFO_URL.to_string()]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn install_core_info_fails_on_404() {
+        let fetch = FakeFetch::new(); // an unknown URL answers 404
+        let dir = temp_dir("install-core-info-404");
+        let result = install_core_info(&*fetch, &dir, "mgba_libretro.so").await;
+        assert!(result.is_err());
+        assert!(!dir.join("mgba_libretro.info").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn quit_retroarch_sends_quit_twice() {
+        let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
+        receiver
+            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .unwrap();
+        let port = receiver.local_addr().unwrap().port();
+
+        quit_retroarch_at(port);
+
+        let mut buf = [0u8; 16];
+        for _ in 0..2 {
+            let (n, _) = receiver.recv_from(&mut buf).unwrap();
+            assert_eq!(&buf[..n], b"QUIT");
+        }
     }
 }

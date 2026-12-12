@@ -1,4 +1,4 @@
-/** Minute-granularity "just now" / "N min ago" / "N hr ago" / "N d ago", as ActivityView.swift. */
+/** Minute-granularity "just now" / "N min ago" / "N hr ago" / "N d ago", as the former Swift ActivityView did. */
 export function relativeTime(atMs: number, nowMs: number): string {
   const seconds = Math.floor((nowMs - atMs) / 1000);
   if (seconds < 60) return "just now";

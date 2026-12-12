@@ -1,5 +1,5 @@
 //! `catalog.py`: the game list, a game's options and the player file. Runs the helper once per
-//! request (see `helper/catalog.py` for the protocol). Port of Swift `Catalog.swift`.
+//! request (see `helper/catalog.py` for the protocol). Ported from the former Swift `Catalog`.
 
 use crate::api::{GameOption, GameOptionGroup};
 use crate::seams::{BoxFuture, HelperConfig};

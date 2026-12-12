@@ -1,4 +1,4 @@
-//! Archipelago's network packets (Swift `Packets.swift`): the server packets Pallago reads and the
+//! Archipelago's network packets (the former Swift `Packets`): the server packets Pallago reads and the
 //! client packets it sends. Types FROZEN; the unit implements `decode_packets` and `encode_packets`.
 
 use serde::{Deserialize, Serialize};

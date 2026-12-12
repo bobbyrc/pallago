@@ -1,4 +1,4 @@
-// The sample Emerald session, ported from app/Sources/PallagoCore/SampleData.swift, plus the region
+// The sample Emerald session, ported from the former Swift app's sample data, plus the region
 // grouping, sorting and filtering the core does (Regions.swift), so the fake sends what the core would.
 import type { ActivityView, CheckView, RegionView, SessionView, TrackerFilter } from "../api";
 

@@ -1,8 +1,4 @@
 # Local dev tasks: `mise tasks` lists them, `mise run <task>` runs one.
-[env]
-# The Command Line Tools lack SwiftUI's macro plugin and Swift Testing; use Xcode's toolchain.
-DEVELOPER_DIR = "/Applications/Xcode.app/Contents/Developer"
-
 [tools]
 node = "24"
 # Must match desktop/rust-toolchain.toml.
@@ -12,19 +8,9 @@ rust = "1.100.1"
 description = "One-time: clone Archipelago + Universal Tracker and build the helper venv (helper/.dev)"
 run = "helper/setup-dev.sh"
 
-[tasks.build]
-description = "Build the app (debug)"
-dir = "app"
-run = "swift build"
-
 [tasks.test]
-description = "Run all tests: Swift, Python helper, packaging, Rust and the screens"
-depends = ["test:swift", "test:helper", "test:packaging", "test:rust", "test:ui"]
-
-[tasks."test:swift"]
-description = "Swift tests"
-dir = "app"
-run = "swift test"
+description = "Run all tests: Rust, the screens, Python helper and packaging"
+depends = ["test:helper", "test:packaging", "test:rust", "test:ui"]
 
 [tasks."test:helper"]
 description = "Python helper tests (needs `mise run setup`)"
@@ -59,8 +45,8 @@ npx playwright install chromium
 npx playwright test
 '''
 
-[tasks.desktop]
-description = "Run the Rust and Tauri app in dev, with Vite and the dev helper (needs `mise run setup`)"
+[tasks.app]
+description = "Run the Tauri app in dev, with Vite and the dev helper (needs `mise run setup`)"
 dir = "desktop"
 run = '''
 #!/usr/bin/env bash
@@ -69,43 +55,39 @@ if [ ! -d ui/node_modules ]; then (cd ui && npm ci); fi
 ui/node_modules/.bin/tauri dev
 '''
 
-[tasks.desktop-dmg]
-description = "Build build/Pallago.dmg from the Tauri app: signed and notarized when PALLAGO_SIGN_IDENTITY is set, ad-hoc otherwise"
+[tasks.dmg]
+description = "Build build/installers/Pallago.dmg from the Tauri app: signed and notarized when PALLAGO_SIGN_IDENTITY is set, ad-hoc otherwise"
 run = "packaging/build-tauri-macos.sh"
 
-[tasks.run]
-description = "Run the app from source"
-dir = "app"
-run = "swift run Pallago"
-
-[tasks.demo]
-description = "Run the app with sample data; optional: light|dark"
-dir = "app"
-usage = 'arg "[appearance]" default="system"'
-run = 'swift run Pallago --demo --appearance {{usage.appearance}}'
-
-[tasks.probe]
-description = "Connect to a room, print one summary line, exit"
-dir = "app"
-usage = '''
-arg "<address>"
-arg "<player>"
+[tasks.installer]
+description = "Build this OS's installer into build/installers/ (macOS dmg, Windows NSIS .exe, Linux AppImage and .deb)"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+case "$(uname -s)" in
+  Darwin) exec packaging/build-tauri-macos.sh ;;
+  Linux) exec packaging/build-tauri-linux.sh ;;
+  *) echo "installer: unsupported OS $(uname -s)" >&2; exit 1 ;;
+esac
 '''
-run = 'swift run Pallago --probe {{usage.address}} {{usage.player}}'
+run_windows = "pwsh -NoProfile -File packaging/build-tauri-windows.ps1"
+
+[tasks.screenshots]
+description = "Update the committed screen screenshots in desktop/ui/screenshots/"
+dir = "desktop/ui"
+run = "npm run screenshots"
 
 [tasks.dev]
-description = "Run the app from source with a fresh Emerald room, connect form pre-filled; type /send <player> <item> here"
+description = "Run the Tauri app in dev with a fresh Emerald room on 127.0.0.1:38281; join it, and type /send <player> <item> here"
 raw = true   # the room's console needs this terminal's stdin
 usage = 'arg "[player]" default="Bridge"'
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
-(cd app && swift build)
-defaults write Pallago lastAddress 127.0.0.1:38281
-defaults write Pallago lastSlot "{{usage.player}}"
-"$(cd app && swift build --show-bin-path)/Pallago" &
+set -m   # the background app gets its own process group, so the trap can stop tauri dev, vite and the app together
+mise run app </dev/null &
 APP=$!
-trap 'kill $APP 2>/dev/null || true' EXIT
+trap 'kill -- -"$APP" 2>/dev/null || true' EXIT
 mise run room "{{usage.player}}"
 '''
 
@@ -126,20 +108,5 @@ exec ../venv/bin/python MultiServer.py --host 127.0.0.1 --port 38281 "$ROOM"/AP_
 '''
 
 [tasks.clean]
-description = "Delete build outputs (app/.build, build/); keeps the helper environment in helper/.dev"
-run = "rm -rf app/.build build"
-
-[tasks.app]
-description = "Build build/Pallago.app (ad-hoc signed unless PALLAGO_SIGN_IDENTITY is set)"
-run = "packaging/build-app.sh"
-
-[tasks.release]
-description = "Developer ID build, bundle check, notarize + staple (needs PALLAGO_SIGN_IDENTITY)"
-run = '''
-#!/usr/bin/env bash
-set -euo pipefail
-: "${PALLAGO_SIGN_IDENTITY:?set PALLAGO_SIGN_IDENTITY to your Developer ID Application identity}"
-packaging/build-app.sh
-packaging/check-bundle.sh build/Pallago.app
-packaging/notarize.sh build/Pallago.app
-'''
+description = "Delete build outputs (build/); keeps helper/.dev and desktop/target"
+run = "rm -rf build"

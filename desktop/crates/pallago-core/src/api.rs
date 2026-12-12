@@ -179,7 +179,7 @@ pub struct GameOptionGroup {
     pub options: Vec<GameOption>,
 }
 
-/// `OptionLayout.split` from the Swift app: the common options first, the rest grouped.
+/// `OptionLayout.split` from the former Swift app: the common options first, the rest grouped.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OptionsLayout {
@@ -290,7 +290,7 @@ pub enum StepState {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LaunchStepView {
-    /// Patch, RetroArch, link, join: titles as the Swift app shows them.
+    /// Patch, RetroArch, link, join: titles as the former Swift app showed them.
     pub title: String,
     pub state: StepState,
 }

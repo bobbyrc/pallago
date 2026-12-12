@@ -51,12 +51,16 @@
   const back = () => { destination = null; };
   // In the macOS app the title bar is an overlay under the traffic lights, so the strip leaves room for them.
   const macInset = inTauri() && currentOs() === "macos";
+  // Windows and Linux draw a native title bar, so the strip would be a second one.
+  const showTitleBar = !inTauri() || currentOs() === "macos";
 </script>
 
 <div class="window">
-  <header class="title-bar" class:mac-inset={macInset} data-tauri-drag-region>
-    <span data-tauri-drag-region>{inRoom(status) && session?.room ? session.room : "Pallago"}</span>
-  </header>
+  {#if showTitleBar}
+    <header class="title-bar" class:mac-inset={macInset} data-tauri-drag-region>
+      <span data-tauri-drag-region>{inRoom(status) && session?.room ? session.room : "Pallago"}</span>
+    </header>
+  {/if}
   <main class="content">
     {#if which === "destination" && destination}
       {#if destination.kind === "join"}

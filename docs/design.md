@@ -1,13 +1,15 @@
-# Pallago: a one-download Archipelago client for macOS
+# Pallago: a one-download Archipelago client
 
 Status: draft, 2026-12-09. The RetroArch bridge (milestone 0) is built and proven with Pokémon Emerald.
+Updated 2026-12-12: the app is Rust and Tauri on macOS, Windows and Linux.
 
 ## Goal
 
-A Mac player downloads one app, installs an emulator, brings their own ROM, and plays
-[Archipelago](https://archipelago.gg) multiworld seeds. Today that takes building Archipelago
-from source with Python and Xcode, because the project ships no macOS release (v0.6.8 has
-Windows and Linux assets only), and many games depend on BizHawk, which does not run on macOS.
+A player on macOS, Windows or Linux downloads one app, installs an emulator, brings their own ROM,
+and plays [Archipelago](https://archipelago.gg) multiworld seeds. Before Pallago, that took
+building Archipelago from source with Python on a Mac, because the project ships no macOS release
+(v0.6.8 has Windows and Linux assets only), and many games depend on BizHawk, which does not run
+on macOS.
 
 The app must provide:
 
@@ -17,8 +19,7 @@ The app must provide:
   launching the emulator, but not the emulator or the ROM themselves.
 
 Non-goals for v1: PC games (their mods talk to the server
-themselves; the app is still useful to them as a text client and tracker), per-game map trackers,
-and Windows or Linux.
+themselves; the app is still useful to them as a text client and tracker), and per-game map trackers.
 
 ## How Archipelago clients work (background)
 
@@ -39,10 +40,11 @@ into memory. How it reaches the emulator depends on the game. In the official re
 ## Architecture
 
 ```
-┌──────────────── Pallago.app ────────────────┐
-│  SwiftUI front end                               │
-│   • Archipelago protocol client (Swift)  ──────────── WebSocket ──► Archipelago server
-│   • tracker, chat, hints, patch & launch flow    │         ▲
+┌──────────────── Pallago (Tauri app) ────────────┐
+│  Svelte screens in a Tauri window                │
+│  pallago-core (Rust)                             │
+│   • Archipelago protocol client  ──────────── WebSocket ──► Archipelago server
+│   • tracker state, chat, hints, patch & launch   │         ▲
 │   • supervises the sidecar processes below       │         │ (second connection, same slot)
 │                                                  │         │
 │  Bundled Python 3.13 + pinned Archipelago source │         │
@@ -64,8 +66,8 @@ into memory. How it reaches the emulator depends on the game. In the official re
    never catch up.
 
 2. **The native UI is its own Archipelago client.** The server allows several connections per
-   slot, and a connection can declare itself `Tracker` or `TextOnly` (protocol `tags`). The Swift
-   app opens one of these for chat, hints, received items and checked locations, while the
+   slot, and a connection can declare itself `Tracker` or `TextOnly` (protocol `tags`). The app
+   opens one of these for chat, hints, received items and checked locations, while the
    headless Python client handles the game. The UI never parses Python logs or reaches into
    Python state, and the client-and-tracker part works for PC games with no sidecar at all.
    The tracker builds on the server's DataPackage (item and location names by ID), `slot_data`,
@@ -74,8 +76,8 @@ into memory. How it reaches the emulator depends on the game. In the official re
 3. **RetroArch replaces BizHawk through a bridge** (milestone 0, done: see the next section).
 
 4. **Python stays Python for now.** The bridge is about 270 lines of standard-library Python and
-   runs in the bundled interpreter. Porting it to Swift buys nothing until the Python runtime is
-   gone, which decision 1 rules out.
+   runs in the bundled interpreter. Porting it to Rust buys nothing while the Python runtime stays,
+   which decision 1 requires.
 
 5. **Bundle a standalone Python, not Kivy.** Clients run with `--nogui`, so Kivy, KivyMD and
    pyshortcuts are left out (pycairo, which one of them pulls in, did not even build here). Use a
@@ -85,11 +87,11 @@ into memory. How it reaches the emulator depends on the game. In the official re
    the target. Archipelago rejects 3.14+ on macOS, and the Emerald world needs `pkg_resources`, so
    pin `setuptools<81`.
 
-6. **Bind everything to localhost, except a game the player chose to host on this Mac.**
+6. **Bind everything to localhost, except a game the player chose to host on this computer.**
    Archipelago's server listens on all interfaces by default (it printed the public IP during
    testing), and RetroArch's network RetroPad listens on all interfaces. Any server or remote
    input the app starts gets `--host 127.0.0.1` or the equivalent. The one exception is the
-   server behind "Host a game → On this Mac" (`helper/host.py serve`): friends must reach it, so
+   server behind "Host a game → On this computer" (`helper/host.py serve`): friends must reach it, so
    it binds all interfaces, only after the player picks that option, with an optional password
    and plain words about same-network play and port forwarding. It stops when the app quits.
    Tests still bind it to 127.0.0.1. See `superpowers/specs/2026-12-12-host.md`.
@@ -178,11 +180,12 @@ An Emerald-shaped poll (2 reads and 3 guarded reads) takes 66 ms, inside the cli
 ## Distribution
 
 - macOS: Developer ID signing, hardened runtime and notarization for the app, the embedded Python
-  and SNI. `packaging/sign-macos.sh` signs any built app, the Swift one or the Tauri one, one
-  Mach-O at a time and never with `--deep`; Tauri's own signing stays off.
-  `packaging/notarize.sh` notarizes and staples an `.app` or a signed `.dmg`. Updates via Sparkle.
-- Windows: Azure Trusted Signing in the release job (wave 3). Linux: unsigned, with published
-  SHA-256 checksums.
+  and SNI. `packaging/sign-macos.sh` signs any built app, one Mach-O at a time and never with
+  `--deep`; Tauri's own signing stays off. `packaging/notarize.sh` notarizes and staples an `.app`
+  or a signed `.dmg`. Updates through the Tauri updater, later.
+- Windows: Azure Artifact Signing (formerly Trusted Signing) in the release job, off until its
+  certificate profile exists; until then the NSIS installer ships unsigned. Linux: unsigned, with
+  published SHA-256 checksums.
 - One app release per pinned Archipelago release, with user-installable `.apworld` files
   (community games) in a user folder.
 - Licensing: Archipelago, SNI, Kivy and the checked per-world licenses are MIT; nothing GPL is
@@ -195,13 +198,14 @@ An Emerald-shaped poll (2 reads and 3 guarded reads) takes 66 ms, inside the cli
 ## Milestones
 
 0. **RetroArch bridge**: done (this commit).
-1. **Headless bundle:** a minimal Swift shell that starts bundled Python, Archipelago, the bridge
+1. **Headless bundle:** a minimal native shell that starts bundled Python, Archipelago, the bridge
    and SNI, and plays Emerald end to end with no terminal.
-2. **Native client:** Swift protocol client with connect, chat, hints, and received and sent items.
+2. **Native client:** Native protocol client with connect, chat, hints, and received and sent items.
 3. **Tracker:** location lists per region from the DataPackage, checked state, hint status.
 4. **Patch and play:** ROM picker with hash check, patching, RetroArch launch and config.
 5. **More systems:** GB, NES and N64 domain maps; a decision on the ROM-writing games.
 6. **Ship:** signing, notarization, updates, a beta with real players.
+7. **Cross-platform:** the Rust and Tauri app replaces the Swift app on macOS and adds Windows and Linux (2026-12-12).
 
 ## Open questions
 

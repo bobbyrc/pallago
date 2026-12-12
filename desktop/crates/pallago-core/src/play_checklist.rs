@@ -1,5 +1,5 @@
-//! The checklist a player works through before a patch file's game can start (Swift
-//! `PlayChecklist.swift`): what the game needs, and whether each piece is in place.
+//! The checklist a player works through before a patch file's game can start (the former Swift
+//! `PlayChecklist`): what the game needs, and whether each piece is in place.
 
 use crate::api::{ChecklistItem, ChecklistRow};
 use crate::platform;
@@ -251,6 +251,7 @@ mod tests {
         let present: BTreeSet<PathBuf> = [
             "/Users/p/Applications/RetroArch.app/Contents/MacOS/RetroArch",
             "/Users/p/Library/Application Support/RetroArch/cores/mgba_libretro.dylib",
+            "/Users/p/Library/Application Support/RetroArch/info/mgba_libretro.info",
         ]
         .iter()
         .map(PathBuf::from)

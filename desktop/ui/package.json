@@ -9,6 +9,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run",
     "e2e": "playwright test",
+    "screenshots": "playwright test e2e/screens.spec.ts",
     "tauri": "tauri"
   },
   "dependencies": {

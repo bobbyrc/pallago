@@ -1,4 +1,4 @@
-//! Groups the location checks into regions for the tracker (Swift `Regions.swift`).
+//! Groups the location checks into regions for the tracker (the former Swift `Regions`).
 
 use crate::api::TrackerFilter;
 use std::cmp::Ordering;
@@ -123,7 +123,7 @@ pub fn filter(regions: &[Region], filter: TrackerFilter) -> Vec<Region> {
         .collect()
 }
 
-/// Stands in for Swift's `localizedStandardCompare`: case-insensitive, with runs of ASCII digits
+/// Stands in for the former Swift `localizedStandardCompare`: case-insensitive, with runs of ASCII digits
 /// compared as numbers ("Item 2" < "Item 10"). Ties fall back to a plain byte comparison so the
 /// order is total.
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {

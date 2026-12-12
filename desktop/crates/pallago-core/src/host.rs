@@ -1,5 +1,5 @@
 //! Hosting a game: collects player files, creates a game from them, and hosts it on archipelago.gg
-//! or on this computer. A port of Swift `HostService.swift`. Each step runs `host.py` through the
+//! or on this computer. Ported from the former Swift `HostService`. Each step runs `host.py` through the
 //! `HostLaunch` closure; only a local server stays running.
 
 use crate::api::{HostPhase, HostPlayer, HostRoute, HostView, HostedGame};

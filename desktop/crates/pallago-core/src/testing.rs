@@ -1,6 +1,6 @@
-//! Test fakes shared by every module's tests (Swift `TestSupport.swift` and the fakes inside the
-//! Swift test files). Timers use tokio's paused clock (`#[tokio::test(start_paused = true)]`)
-//! instead of Swift's `ManualSleeper`.
+//! Test fakes shared by every module's tests (the former Swift `TestSupport` and the fakes inside the
+//! former Swift test files). Timers use tokio's paused clock (`#[tokio::test(start_paused = true)]`)
+//! instead of the former Swift `ManualSleeper`.
 #![allow(dead_code)] // each module's tests use a different subset
 
 use crate::seams::*;
