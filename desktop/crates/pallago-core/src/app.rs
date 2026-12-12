@@ -597,28 +597,29 @@ impl Inner {
         };
         let Some(game) = game else { return Ok(()) };
         let url = platform::core_download_url(self.os, &game.core_file);
-        let installed = match (
-            self.retroarch.cores_dir(retroarch.as_deref()),
-            self.retroarch.info_dir(retroarch.as_deref()),
-        ) {
-            (Some(cores), Some(info)) => {
-                let result =
-                    match platform::install_core(&*self.fetch, &url, &cores, &game.core_file).await
-                    {
-                        Ok(_) => {
-                            platform::install_core_info(&*self.fetch, &info, &game.core_file).await
-                        }
-                        Err(reason) => Err(reason),
-                    };
+        let installed = match self.retroarch.cores_dir(retroarch.as_deref()) {
+            Some(cores) => {
+                let mut result =
+                    platform::install_core(&*self.fetch, &url, &cores, &game.core_file)
+                        .await
+                        .map(|_| ());
+                // Builds that ship their own core info have no folder for Pallago's copy.
+                if let (Ok(()), Some(info)) =
+                    (&result, self.retroarch.info_dir(retroarch.as_deref()))
+                {
+                    result = platform::install_core_info(&*self.fetch, &info, &game.core_file)
+                        .await
+                        .map(|_| ());
+                }
                 match result {
-                    Ok(_) => true,
+                    Ok(()) => true,
                     Err(reason) => {
                         eprintln!("pallago: couldn't install the core: {reason}");
                         false
                     }
                 }
             }
-            _ => {
+            None => {
                 eprintln!("pallago: couldn't install the core: no RetroArch folder");
                 false
             }

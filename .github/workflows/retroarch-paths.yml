@@ -157,14 +157,16 @@ jobs:
           cat "$log" || true
           echo "::endgroup::"
 
+          sandbox_ships=0
           if [ "$case" = linux-flatpak ]; then
-            echo "::group::Inside the flatpak sandbox"
-            flatpak run --user --command=sh org.libretro.RetroArch -c \
-              'ls -ld /app/share/libretro/info; ls /app/share/libretro/info | grep -c . ; ls /app/share/libretro/info | grep mgba; touch /app/share/libretro/info/x 2>&1 | head -1' || true
-            echo "::endgroup::"
+            # The flatpak's own info folder lives inside its read-only sandbox, so ask it from inside.
+            if flatpak run --user --command=test org.libretro.RetroArch -f /app/share/libretro/info/mgba_libretro.info; then
+              sandbox_ships=1
+            fi
+            echo "mgba_libretro.info inside the flatpak sandbox: $sandbox_ships"
           fi
 
-          export CASE="$case" LOG="$log" STAMP="$stamp"
+          export CASE="$case" LOG="$log" STAMP="$stamp" SANDBOX_SHIPS="$sandbox_ships"
           python3 - <<'PY'
           import os, sys
 
@@ -181,12 +183,17 @@ jobs:
               "linux-flatpak": [os.path.join(flatpak_cfg, "retroarch.cfg")],
               "linux-apt": [os.path.join(xdg, "retroarch/retroarch.cfg")],
           }[case]
-          # What Pallago installs to (platform.rs): keep in step with Paths::cores_dir/info_dir.
+          # What Pallago does (platform.rs, `cores_dir`, `info_dir`, `ships_core_info`): keep in step.
+          # A build that ships its own info (Flatpak, distro packages) has no Pallago info folder:
+          # its measured info folder is pinned here instead, and must already hold mGBA's file.
+          # Pallago starts the core it installed with -L, so a distro build's own cores folder
+          # (None here) does not matter.
+          ships_info = case in ("linux-flatpak", "linux-apt")
           expected = {
               "windows-official": (os.path.join(ra_dir, "cores"), os.path.join(ra_dir, "info")),
               "linux-official": (os.path.join(xdg, "retroarch/cores"),) * 2,
-              "linux-flatpak": (os.path.join(flatpak_cfg, "cores"),) * 2,
-              "linux-apt": (os.path.join(xdg, "retroarch/cores"),) * 2,
+              "linux-flatpak": (os.path.join(flatpak_cfg, "cores"), "/app/share/libretro/info"),
+              "linux-apt": (None, "/usr/share/libretro/info"),
           }[case]
 
           cfg = next((c for c in candidates if os.path.exists(c)), None)
@@ -219,7 +226,7 @@ jobs:
 
           cores, info = resolve(raw_cores), resolve(raw_info)
           print(f"MEASURED {case}: cores={cores} info={info}")
-          print(f"EXPECTED {case}: cores={expected[0]} info={expected[1]}")
+          print(f"EXPECTED {case}: cores={expected[0] or '(any)'} info={expected[1]}")
           for label, d in (("cores", cores), ("info", info)):
               if d and os.path.isdir(d):
                   mgba = sorted(f for f in os.listdir(d) if f.startswith("mgba_libretro"))
@@ -232,10 +239,19 @@ jobs:
           if summary:
               with open(summary, "a") as f:
                   f.write(f"### {case}\n\n| | measured | Pallago uses |\n|---|---|---|\n")
-                  f.write(f"| cores | `{cores}` (raw `{raw_cores}`) | `{expected[0]}` |\n")
-                  f.write(f"| info | `{info}` (raw `{raw_info}`) | `{expected[1]}` |\n\n")
+                  f.write(f"| cores | `{cores}` (raw `{raw_cores}`) | `{expected[0] or '(any, started with -L)'}` |\n")
+                  f.write(f"| info | `{info}` (raw `{raw_info}`) | `{expected[1] if not ships_info else '(build ships its own)'}` |\n\n")
 
-          ok = norm(cores) == norm(expected[0]) and norm(info) == norm(expected[1]) and fresh
+          shipped = os.environ["SANDBOX_SHIPS"] == "1" or bool(
+              info and os.path.exists(os.path.join(info, "mgba_libretro.info"))
+          )
+          print(f"mgba_libretro.info already in the measured info folder: {shipped}")
+          ok = (
+              fresh
+              and (expected[0] is None or norm(cores) == norm(expected[0]))
+              and norm(info) == norm(expected[1])
+              and (shipped or not ships_info)
+          )
           if not ok:
               print(f"::error::{case}: measured paths differ from what Pallago installs to")
               sys.exit(1)
