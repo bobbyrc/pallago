@@ -62,7 +62,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -q
-          sudo apt-get install -y -q p7zip-full xvfb
+          sudo apt-get install -y -q p7zip-full xvfb libjack-jackd2-0
           dest="$RUNNER_TEMP/ra"
           mkdir -p "$dest"
           curl -fsSL -o "$dest/RetroArch.7z" "$RETROARCH_BUILDBOT/$RETROARCH_VERSION/linux/x86_64/RetroArch.7z"
@@ -213,6 +213,13 @@ jobs:
           cores, info = resolve(raw_cores), resolve(raw_info)
           print(f"MEASURED {case}: cores={cores} info={info}")
           print(f"EXPECTED {case}: cores={expected[0]} info={expected[1]}")
+          for label, d in (("cores", cores), ("info", info)):
+              if d and os.path.isdir(d):
+                  mgba = sorted(f for f in os.listdir(d) if f.startswith("mgba_libretro"))
+                  print(f"{label} dir {d}: exists, writable={os.access(d, os.W_OK)}, "
+                        f"{len(os.listdir(d))} entries, mgba files={mgba}")
+              else:
+                  print(f"{label} dir {d}: does not exist")
 
           summary = os.environ.get("GITHUB_STEP_SUMMARY")
           if summary:
