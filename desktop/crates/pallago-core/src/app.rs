@@ -27,6 +27,8 @@ use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering::SeqCst;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 use uuid::Uuid;
@@ -104,6 +106,8 @@ struct Inner {
     filter: Mutex<Option<TrackerFilter>>,
     /// The room and name of the join that has not reached Connected yet.
     pending: Mutex<Option<(String, String)>>,
+    /// Bumped by every join and disconnect, so a join still resolving its link can tell it was cancelled.
+    join_generation: AtomicU64,
     /// Option groups already fetched, per game, for saving a player file.
     options: Mutex<HashMap<String, Vec<GameOptionGroup>>>,
     open_patch: Mutex<Option<PlayOpen>>,
@@ -231,6 +235,7 @@ impl App {
                 settings: Mutex::new(loaded),
                 filter: Mutex::new(None),
                 pending: Mutex::new(None),
+                join_generation: AtomicU64::new(0),
                 options: Mutex::new(HashMap::new()),
                 open_patch: Mutex::new(None),
                 catalog,
@@ -292,10 +297,18 @@ impl Inner {
 
     /// Remembers the room once the first join of it reaches Connected.
     fn save_pending_room(&self) {
-        let game = {
+        let (game, refused) = {
             let state = lock(&self.store);
-            matches!(state.status, ConnectionStatus::Connected).then(|| state.game.clone())
+            let refused = matches!(state.status, ConnectionStatus::Refused { .. });
+            let game =
+                matches!(state.status, ConnectionStatus::Connected).then(|| state.game.clone());
+            (game, refused)
         };
+        // A refused join is never remembered, and must not be saved by a later connect.
+        if refused {
+            *lock(&self.pending) = None;
+            return;
+        }
         let Some(game) = game else { return };
         let Some((target, name)) = lock(&self.pending).take() else {
             return;
@@ -360,7 +373,7 @@ impl Inner {
     }
 
     /// Resolves the target, then connects. Runs until the session ends.
-    async fn join(&self, target: String, name: String, password: Option<String>) {
+    async fn join(&self, target: String, name: String, password: Option<String>, mine: u64) {
         let name = name.trim().to_string();
         let resolved = match parse_join_target(&target) {
             Some(JoinTarget::Link(link)) => match fetch_room(&link, &*self.fetch).await {
@@ -373,6 +386,10 @@ impl Inner {
             }
             None => Err(LOOK_UP_PROBLEM.to_string()),
         };
+        // Disconnect or a newer join ran while the link resolved: this join is over.
+        if self.join_generation.load(SeqCst) != mine {
+            return;
+        }
         let (address, room) = match resolved {
             Ok(pair) => pair,
             Err(message) => return self.refuse(&target, message),
@@ -602,16 +619,39 @@ impl Inner {
             rom.to_string_lossy().into_owned(),
         ]);
         let lines = self.supervisor.run_script(config).await;
-        match play_script_error(&lines) {
-            Some(message) => self.edit_play(|open| open.setup.rom = RomCheck::Wrong(message)),
-            None => {
-                let remembered = rom.to_string_lossy().into_owned();
-                self.update_settings(|settings| {
-                    settings.roms.insert(key, remembered);
-                });
-                self.edit_play(|open| open.setup.rom = RomCheck::Ok(rom));
-            }
+        let error = play_script_error(&lines);
+        let remembered = rom.to_string_lossy().into_owned();
+        let result = error
+            .clone()
+            .map_or_else(|| RomCheck::Ok(rom), RomCheck::Wrong);
+        // The player may have opened another patch while play.py ran: that one gets no result.
+        if !self.edit_open_patch(&patch, |open| open.setup.rom = result) {
+            return;
         }
+        if error.is_none() {
+            self.update_settings(|settings| {
+                settings.roms.insert(key, remembered);
+            });
+        }
+    }
+
+    /// Like `edit_play`, but only when the open patch is still `patch`; false when it is not.
+    /// The check and the edit happen under one lock, so a swap cannot land between them.
+    fn edit_open_patch(&self, patch: &Path, change: impl FnOnce(&mut PlayOpen)) -> bool {
+        let edited = {
+            let mut open = lock(&self.open_patch);
+            match open.as_mut().filter(|open| open.path == patch) {
+                Some(open) => {
+                    change(open);
+                    true
+                }
+                None => false,
+            }
+        };
+        if edited {
+            self.emit_play();
+        }
+        edited
     }
 
     async fn play_choose_rom(&self, path: String) {
@@ -711,11 +751,13 @@ impl Backend for App {
     async fn join(&self, target: String, name: String, password: Option<String>) {
         // A new join starts the tracker's filter over, as Swift's TrackerView does.
         *lock(&self.inner.filter) = None;
+        let mine = self.inner.join_generation.fetch_add(1, SeqCst) + 1;
         let inner = self.inner.clone();
-        tokio::spawn(async move { inner.join(target, name, password).await });
+        tokio::spawn(async move { inner.join(target, name, password, mine).await });
     }
 
     async fn disconnect(&self) {
+        self.inner.join_generation.fetch_add(1, SeqCst);
         *lock(&self.inner.pending) = None;
         self.inner.client.disconnect();
     }
@@ -821,8 +863,10 @@ mod tests {
     };
     use crate::catalog::CatalogError;
     use crate::play_supervisor::LaunchStep;
-    use crate::seams::BoxFuture;
-    use crate::testing::{FakeConnector, FakeFetch, FakeLauncher, FakeTransport, temp_dir};
+    use crate::seams::{BoxFuture, Fetch, FetchError};
+    use crate::testing::{
+        FakeChannel, FakeConnector, FakeFetch, FakeLauncher, FakeTransport, temp_dir,
+    };
     use serde_json::json;
     use std::collections::BTreeMap;
     use std::io::{Cursor, Write};
@@ -1063,6 +1107,24 @@ mod tests {
         )
     }
 
+    /// Holds the first fetch until the test releases it, then answers from the inner fake.
+    struct GatedFetch {
+        inner: Arc<FakeFetch>,
+        gate: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+    }
+
+    impl Fetch for GatedFetch {
+        fn get(&self, url: String) -> BoxFuture<'_, Result<(u16, Vec<u8>), FetchError>> {
+            let gate = lock(&self.gate).take();
+            Box::pin(async move {
+                if let Some(gate) = gate {
+                    let _ = gate.await;
+                }
+                self.inner.get(url).await
+            })
+        }
+    }
+
     /// A zip holding one file, as RetroArch's buildbot serves a core.
     fn zip_with(name: &str, bytes: &[u8]) -> Vec<u8> {
         let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -1188,6 +1250,32 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn refused_join_is_forgotten_before_a_later_connect() {
+        let dir = temp_dir("join-refused-forgotten");
+        let mut parts = Parts::new(&dir);
+        parts.connector = FakeConnector::new(
+            vec![
+                FakeTransport::new(&[ROOM_INFO, DATA_PACKAGE, REFUSED], false),
+                FakeTransport::new(&HANDSHAKE, false),
+            ],
+            &[],
+        );
+        let sink = Recorder::new();
+        let app = new_app(&dir, Some(make_helper(&dir)), &sink, &parts);
+
+        app.join(ADDRESS.into(), "Nobody".into(), None).await;
+        wait_for_session(&app, |s| matches!(s.status, Status::Refused { .. })).await;
+        assert!(lock(&app.inner.pending).is_none());
+
+        // Play's join connects the same way, and must not save the refused room.
+        let client = app.inner.client.clone();
+        tokio::spawn(async move { client.connect(ADDRESS, "Bridge", None).await });
+        wait_for_session(&app, |s| s.status == Status::Connected).await;
+        assert!(app.recent_rooms().await.is_empty());
+        app.shutdown();
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn link_to_a_missing_room_is_refused_before_connecting() {
         let dir = temp_dir("join-missing");
         let parts = Parts::new(&dir);
@@ -1298,6 +1386,46 @@ mod tests {
         wait_for_session(&app, |s| s.status == Status::Connected).await;
         app.shutdown();
         assert_eq!(app.session().await.status, Status::Idle);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn disconnect_while_resolving_link_cancels_the_join() {
+        let dir = temp_dir("join-cancel");
+        let mut parts = Parts::new(&dir);
+        parts.fetch.answer(ROOM_PAGE, 200, "");
+        parts.fetch.answer(ROOM_STATUS, 200, ROOM_STATUS_BODY);
+        let connector = FakeConnector::new(vec![FakeTransport::new(&HANDSHAKE, false)], &[]);
+        parts.connector = connector.clone();
+        let (release, gate) = tokio::sync::oneshot::channel();
+        let mut deps = parts.deps();
+        deps.fetch = Arc::new(GatedFetch {
+            inner: parts.fetch.clone(),
+            gate: Mutex::new(Some(gate)),
+        });
+        let sink = Recorder::new();
+        let app = App::with_deps(
+            AppOptions {
+                data_dir: dir.clone(),
+                helper: Some(make_helper(&dir)),
+                sink: sink.clone(),
+            },
+            deps,
+        );
+
+        app.join(ROOM_PAGE.into(), "Bridge".into(), None).await;
+        // Let the join reach the room page and wait there.
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        app.disconnect().await;
+        release.send(()).unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+
+        assert!(
+            connector.urls().is_empty(),
+            "a cancelled join must not connect"
+        );
+        assert!(lock(&app.inner.pending).is_none());
+        assert_eq!(app.session().await.status, Status::Idle);
+        app.shutdown();
     }
 
     // ---------- Player file ----------
@@ -1548,6 +1676,52 @@ mod tests {
             )
             .done
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn rom_check_result_is_dropped_when_another_patch_is_open() {
+        let dir = temp_dir("rom-swap");
+        let parts = Parts::new(&dir);
+        let rom = dir.join("emerald.good.gba");
+        fs::write(&rom, "rom").unwrap();
+        let sink = Recorder::new();
+        let app = new_app(&dir, Some(make_helper(&dir)), &sink, &parts);
+
+        app.play_open("/patches/open.apemerald".into())
+            .await
+            .unwrap();
+        // Hold play.py's answer to the ROM check until the test releases it.
+        let (checking, lines) = FakeChannel::new();
+        parts.launcher.queue((checking.clone(), lines));
+        let check = tokio::spawn({
+            let app = app.clone();
+            let rom = rom.to_string_lossy().into_owned();
+            async move { app.play_choose_rom(rom).await }
+        });
+        for _ in 0..2000 {
+            if parts.launcher.launches() == 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        app.play_open("/patches/linked.apemerald".into())
+            .await
+            .unwrap();
+        checking.push(&json!({"ok": true}).to_string());
+        checking.finish();
+        check.await.unwrap();
+
+        {
+            let open = lock(&app.inner.open_patch);
+            let open = open.as_ref().unwrap();
+            assert_eq!(open.path, PathBuf::from("/patches/linked.apemerald"));
+            assert!(!matches!(
+                open.setup.rom,
+                crate::play_checklist::RomCheck::Ok(_)
+            ));
+        }
+        assert!(lock(&app.inner.settings).roms.is_empty());
     }
 
     #[tokio::test(start_paused = true)]
