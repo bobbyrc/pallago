@@ -71,7 +71,7 @@ composed correctly.
      `azure/login` step.
    - *Or a client secret:* store it and let `EnvironmentCredential` read `AZURE_TENANT_ID`,
      `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET`.
-5. **GitHub secrets**, set on a protected `release` environment and not on the repository:
+5. **GitHub values**, set on a protected `release` environment and not on the repository:
    - `AZURE_TENANT_ID` and `AZURE_CLIENT_ID`;
    - `AZURE_CLIENT_SECRET`, only with the secret option;
    - `PALLAGO_WIN_SIGN_PROFILE`.
@@ -83,6 +83,13 @@ composed correctly.
 
 The signing job needs signtool 10.0.2261.755 or newer (not the 20348 SDK), the .NET 8 runtime and
 the Visual C++ redistributable, all as Microsoft documents. `windows-latest` has them.
+
+Status (2026-12-13): identity validation is complete. The app registration `pallago-github-signing`
+holds the Artifact Signing Certificate Profile Signer role on the account `bcraig-code-signing`, and
+its federated credential trusts `repo:bobbyrc/pallago:environment:release`. The `release` environment
+(deployments from `main` and `v*` tags only) holds the variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`
+and `PALLAGO_WIN_SIGN_PROFILE`. These are IDs, not secrets, and no client secret exists.
+`.github/workflows/sign-windows.yml` builds, signs and verifies the installer.
 
 ## CI (`.github/workflows/installers.yml`)
 
