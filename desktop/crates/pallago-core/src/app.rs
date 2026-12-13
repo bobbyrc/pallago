@@ -23,6 +23,11 @@ use crate::process::ProcessLauncher;
 use crate::room_link::{self, JoinTarget, RECENT_LIMIT, fetch_room, parse_join_target};
 use crate::seams::{BoxFuture, HelperConfig, Launcher, Notify, Os};
 use crate::session::{SessionState, Store, session_view};
+// overlay:
+use crate::api::{OverlayView, OverlayWidget};
+use crate::overlay::{self, FeedEvent};
+use crate::overlay_server::{DEFAULT_PORT, OverlayServer, SnapshotFrame, WIDGETS};
+use crate::seams::OverlayAssets;
 use crate::settings::{self, Settings};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -130,6 +135,8 @@ struct Inner {
     /// Where Archipelago loads `.apworld` files from; None without the helper.
     worlds_dir: Option<PathBuf>,
     community: Mutex<CommunityState>,
+    // overlay:
+    overlay: Mutex<OverlayRuntime>,
 }
 
 /// The app as the screens see it. Cheap to clone: every clone shares the same state.
@@ -284,6 +291,7 @@ impl App {
                 ap_version,
                 worlds_dir,
                 community: Mutex::new(CommunityState::default()),
+                overlay: Mutex::new(OverlayRuntime::default()),
             }
         });
         App { inner }
@@ -294,6 +302,21 @@ impl App {
         self.inner.client.disconnect();
         self.inner.host.stop();
         self.inner.supervisor.stop();
+        // overlay:
+        if let Some(server) = lock(&self.inner.overlay).server.take() {
+            server.stop();
+        }
+    }
+
+    // overlay:
+    /// Gives the overlay its page files, and starts its server if the streamer left it on. Call
+    /// once the window shell can resolve the bundled files.
+    pub async fn start_overlay(&self, assets: Arc<dyn OverlayAssets>) {
+        lock(&self.inner.overlay).assets = Some(assets);
+        let (on, port) = self.inner.overlay_choice();
+        if on {
+            overlay_switch(&self.inner, on, port).await;
+        }
     }
 }
 
@@ -335,6 +358,8 @@ impl Inner {
     fn on_session_changed(&self) {
         self.save_pending_room();
         self.emit_session();
+        // overlay:
+        self.overlay_tick();
     }
 
     /// Remembers the room once the first join of it reaches Connected.
@@ -1114,6 +1139,247 @@ impl Backend for App {
     async fn is_world_file(&self, path: String) -> bool {
         room_link::is_world_file(Path::new(&path))
     }
+
+    // overlay:
+    async fn overlay(&self) -> OverlayView {
+        self.inner.overlay_view()
+    }
+
+    async fn overlay_set(&self, on: bool, port: u16) -> OverlayView {
+        self.inner.update_settings(|s| {
+            s.overlay_on = on;
+            s.overlay_port = Some(port);
+        });
+        overlay_switch(&self.inner, on, port).await;
+        self.inner.overlay_view()
+    }
+
+    async fn overlay_set_widget(&self, widget: String, settings: OverlayWidget) -> OverlayView {
+        if WIDGETS.contains(&widget.as_str()) {
+            self.inner
+                .update_settings(|s| drop(s.overlay_widgets.insert(widget, settings)));
+            self.inner.emit_overlay();
+        }
+        self.inner.overlay_view()
+    }
+
+    async fn overlay_preview(&self) -> Result<(), String> {
+        overlay_preview(&self.inner)
+    }
+
+    async fn overlay_show_recap(&self, show: bool) -> OverlayView {
+        overlay::set_recap(&mut lock(&self.inner.store), show);
+        self.inner.overlay_tick();
+        self.inner.overlay_view()
+    }
+
+    async fn overlay_reset_session(&self) {
+        overlay::reset(&mut lock(&self.inner.store), now_ms());
+        self.inner.overlay_tick();
+    }
+}
+
+// overlay:
+#[derive(Default)]
+struct OverlayRuntime {
+    assets: Option<Arc<dyn OverlayAssets>>,
+    server: Option<OverlayServer>,
+    error: Option<String>,
+    /// What the pages show now: the last snapshot sent, or Preview's fake room.
+    shown: Option<overlay::Snapshot>,
+    previewing: bool,
+    /// Numbers item events, real and Preview's alike.
+    next_item: u64,
+}
+
+const OVERLAY_PREVIEW_OFF: &str = "Turn the overlay on to preview it.";
+const OVERLAY_NO_PAGES: &str = "This copy of Pallago has no overlay pages to serve.";
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+impl Inner {
+    fn overlay_choice(&self) -> (bool, u16) {
+        let settings = lock(&self.settings);
+        (
+            settings.overlay_on,
+            settings.overlay_port.unwrap_or(DEFAULT_PORT),
+        )
+    }
+
+    fn overlay_view(&self) -> OverlayView {
+        let (on, port) = self.overlay_choice();
+        let widgets = lock(&self.settings).overlay_widgets.clone();
+        let recap = lock(&self.store).overlay.recap;
+        let runtime = lock(&self.overlay);
+        OverlayView {
+            on,
+            running: runtime.server.is_some(),
+            port: runtime.server.as_ref().map_or(port, OverlayServer::port),
+            error: runtime.error.clone(),
+            widgets,
+            recap,
+            previewing: runtime.previewing,
+        }
+    }
+
+    fn emit_overlay(&self) {
+        self.sink.emit(Event::Overlay(self.overlay_view()));
+    }
+
+    /// After any change to the session: follows the stuck clock and sends the pages what changed.
+    fn overlay_tick(&self) {
+        let (items, next) = {
+            let mut state = lock(&self.store);
+            overlay::observe(&mut state, now_ms());
+            (overlay::take_items(&mut state), overlay::snapshot(&state))
+        };
+        let recap_changed = {
+            let mut runtime = lock(&self.overlay);
+            let recap_changed = runtime
+                .shown
+                .as_ref()
+                .is_some_and(|s| s.recap != next.recap);
+            // Preview's fake room stays on the pages until it ends with a fresh snapshot.
+            if runtime.previewing {
+                return;
+            }
+            let mut events: Vec<FeedEvent> = Vec::new();
+            for item in items {
+                runtime.next_item += 1;
+                events.push(FeedEvent::Item {
+                    id: runtime.next_item,
+                    item,
+                });
+            }
+            events.extend(match &runtime.shown {
+                Some(shown) => overlay::changes(shown, &next),
+                None => vec![FeedEvent::Snapshot(next.clone())],
+            });
+            if let Some(server) = &runtime.server {
+                for event in &events {
+                    server.send(event.sse());
+                }
+            }
+            runtime.shown = Some(next);
+            recap_changed
+        };
+        if recap_changed {
+            self.emit_overlay();
+        }
+    }
+
+    /// The snapshot frame for a page that connects to the feed.
+    fn overlay_snapshot_frame(&self) -> String {
+        let shown = lock(&self.overlay).shown.clone();
+        let snapshot = shown.unwrap_or_else(|| overlay::snapshot(&lock(&self.store)));
+        FeedEvent::Snapshot(snapshot).sse()
+    }
+}
+
+/// Starts, moves or stops the server to match the choice. Leaves `error` set when it can't start.
+async fn overlay_switch(inner: &Arc<Inner>, on: bool, port: u16) {
+    let old = {
+        let mut runtime = lock(&inner.overlay);
+        let same = runtime
+            .server
+            .as_ref()
+            .is_some_and(|s| on && (port == 0 || s.port() == port));
+        if same {
+            None
+        } else {
+            runtime.previewing = false;
+            runtime.error = None;
+            Some(runtime.server.take())
+        }
+    };
+    let Some(old) = old else {
+        inner.emit_overlay();
+        return;
+    };
+    if let Some(server) = old {
+        server.shutdown().await;
+    }
+    if on {
+        let weak = Arc::downgrade(inner);
+        let snapshot: SnapshotFrame = Arc::new(move || {
+            weak.upgrade()
+                .map(|inner| inner.overlay_snapshot_frame())
+                .unwrap_or_default()
+        });
+        let mut runtime = lock(&inner.overlay);
+        match runtime.assets.clone() {
+            None => runtime.error = Some(OVERLAY_NO_PAGES.to_string()),
+            Some(assets) => match OverlayServer::start(port, assets, snapshot) {
+                Ok(server) => runtime.server = Some(server),
+                Err(message) => runtime.error = Some(message),
+            },
+        }
+    }
+    inner.emit_overlay();
+}
+
+/// Sends Preview's fake room and its events, then the real snapshot. Statistics are never touched.
+fn overlay_preview(inner: &Arc<Inner>) -> Result<(), String> {
+    let script = {
+        let mut runtime = lock(&inner.overlay);
+        let Some(server) = &runtime.server else {
+            return Err(OVERLAY_PREVIEW_OFF.to_string());
+        };
+        if runtime.previewing {
+            return Ok(());
+        }
+        let (room, script) = overlay::preview_script(now_ms());
+        server.send(FeedEvent::Snapshot(room.clone()).sse());
+        runtime.shown = Some(room);
+        runtime.previewing = true;
+        script
+    };
+    inner.emit_overlay();
+    let inner = inner.clone();
+    tokio::spawn(async move {
+        for (wait, event) in script {
+            tokio::time::sleep(wait).await;
+            let mut runtime = lock(&inner.overlay);
+            if !runtime.previewing {
+                return;
+            }
+            let event = match event {
+                FeedEvent::Item { item, .. } => {
+                    runtime.next_item += 1;
+                    FeedEvent::Item {
+                        id: runtime.next_item,
+                        item,
+                    }
+                }
+                FeedEvent::Recap(visible) => {
+                    if let Some(shown) = runtime.shown.as_mut() {
+                        shown.recap = visible;
+                    }
+                    FeedEvent::Recap(visible)
+                }
+                other => other,
+            };
+            if let Some(server) = &runtime.server {
+                server.send(event.sse());
+            }
+        }
+        {
+            let mut runtime = lock(&inner.overlay);
+            if !runtime.previewing {
+                return;
+            }
+            runtime.previewing = false;
+            // With nothing shown, the next tick sends the whole real snapshot.
+            runtime.shown = None;
+        }
+        inner.overlay_tick();
+        inner.emit_overlay();
+    });
+    Ok(())
 }
 
 // library:
@@ -1677,6 +1943,220 @@ mod tests {
     const RETROARCH: &str = "/fake/retroarch";
     // library: the MD5 of "library rom".
     const LIBRARY_ROM: &str = "6f2dacf5bcb6d453fb8fc0490f89697f";
+
+    // overlay:
+    struct OverlayFiles;
+
+    impl OverlayAssets for OverlayFiles {
+        fn get(&self, path: &str) -> Option<(Vec<u8>, String)> {
+            (path == "overlay.html").then(|| (b"<main></main>".to_vec(), "text/html".into()))
+        }
+    }
+
+    async fn overlay_app(dir: &Path) -> (App, Arc<Recorder>) {
+        let sink = Recorder::new();
+        let app = new_app(dir, None, &sink, &Parts::new(dir));
+        app.start_overlay(Arc::new(OverlayFiles)).await;
+        (app, sink)
+    }
+
+    /// One page's open feed.
+    struct Feed(tokio::io::BufReader<tokio::net::TcpStream>);
+
+    impl Feed {
+        async fn open(port: u16) -> Feed {
+            use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+            let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .unwrap();
+            let request = format!("GET /feed HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n");
+            stream.write_all(request.as_bytes()).await.unwrap();
+            let mut reader = tokio::io::BufReader::new(stream);
+            let mut line = String::new();
+            while line != "\r\n" {
+                line.clear();
+                assert!(reader.read_line(&mut line).await.unwrap() > 0);
+            }
+            Feed(reader)
+        }
+
+        /// The next event's name and payload.
+        async fn next(&mut self) -> (String, Value) {
+            use tokio::io::AsyncBufReadExt;
+            let (mut name, mut data) = (String::new(), Value::Null);
+            loop {
+                let mut line = String::new();
+                assert!(self.0.read_line(&mut line).await.unwrap() > 0, "feed ended");
+                let line = line.trim_end();
+                if let Some(n) = line.strip_prefix("event: ") {
+                    name = n.to_string();
+                } else if let Some(d) = line.strip_prefix("data: ") {
+                    data = serde_json::from_str(d).unwrap();
+                } else if line.is_empty() && !name.is_empty() {
+                    return (name, data);
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn overlay_switch_serves_the_feed_saves_the_choice_and_names_a_port_in_use() {
+        let dir = temp_dir("app-overlay-switch");
+        let (app, sink) = overlay_app(&dir).await;
+        assert!(!app.overlay().await.running, "off until turned on");
+        assert_eq!(app.overlay().await.port, DEFAULT_PORT);
+        let view = app.overlay_set(true, 0).await;
+        assert!(view.running && view.on && view.port != 0);
+        assert_eq!(view.error, None);
+        let mut feed = Feed::open(view.port).await;
+        let (name, data) = feed.next().await;
+        assert_eq!(
+            (name.as_str(), &data["v"], &data["connected"]),
+            ("snapshot", &json!(1), &json!(false))
+        );
+        let saved = settings::load(&dir.join("settings.json"));
+        assert!(saved.overlay_on);
+
+        let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let busy = taken.local_addr().unwrap().port();
+        let view = app.overlay_set(true, busy).await;
+        assert!(view.on && !view.running);
+        assert_eq!(view.port, busy);
+        assert!(
+            view.error
+                .as_deref()
+                .unwrap()
+                .starts_with(&format!("Port {busy} is already in use"))
+        );
+
+        let view = app.overlay_set(false, busy).await;
+        assert!(!view.on && !view.running && view.error.is_none());
+        let views = lock(&sink.0)
+            .iter()
+            .filter(|e| matches!(e, Event::Overlay(_)))
+            .count();
+        assert!(views >= 3, "each switch emits the view");
+        app.overlay_set_widget(
+            "cards".into(),
+            OverlayWidget {
+                theme: "plain".into(),
+                options: BTreeMap::new(),
+            },
+        )
+        .await;
+        app.overlay_set_widget("chat".into(), OverlayWidget::default())
+            .await;
+        let widgets = settings::load(&dir.join("settings.json")).overlay_widgets;
+        assert_eq!(widgets.keys().collect::<Vec<_>>(), ["cards"]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn session_changes_reach_the_feed_as_events() {
+        let dir = temp_dir("app-overlay-events");
+        let (app, _sink) = overlay_app(&dir).await;
+        let port = app.overlay_set(true, 0).await.port;
+        let mut feed = Feed::open(port).await;
+        assert_eq!(feed.next().await.0, "snapshot");
+        {
+            let mut state = lock(&app.inner.store);
+            *state = crate::session::make_base();
+            crate::session::apply(
+                &crate::packets::ServerPacket::PrintJson {
+                    kind: Some("ItemSend".into()),
+                    data: vec![],
+                    receiving: Some(1),
+                    item: Some(crate::packets::NetworkItem {
+                        item: 5,
+                        location: 10,
+                        player: 2,
+                        flags: 1,
+                    }),
+                    slot: None,
+                    team: None,
+                    message: None,
+                },
+                &mut state,
+                0,
+            );
+        }
+        app.inner.on_session_changed();
+        let (name, item) = feed.next().await;
+        assert_eq!(name, "item");
+        assert_eq!(
+            (&item["item"], &item["role"], &item["kind"]),
+            (
+                &json!("Rare Candy"),
+                &json!("receiver"),
+                &json!("progression")
+            )
+        );
+        let (name, snapshot) = feed.next().await;
+        assert_eq!(
+            (name.as_str(), &snapshot["connected"]),
+            ("snapshot", &json!(true))
+        );
+        assert_eq!(
+            snapshot["stats"]["bestGift"],
+            json!({"item": "Rare Candy", "from": "Mara"})
+        );
+
+        let view = app.overlay_show_recap(true).await;
+        assert!(view.recap);
+        assert_eq!(
+            feed.next().await,
+            ("recap".to_string(), json!({"v": 1, "visible": true}))
+        );
+        app.overlay_reset_session().await;
+        assert_eq!(feed.next().await.0, "players", "send counts start over");
+        let (name, stats) = feed.next().await;
+        assert_eq!((name.as_str(), &stats["bestGift"]), ("stats", &Value::Null));
+        assert_eq!(
+            feed.next().await,
+            ("recap".to_string(), json!({"v": 1, "visible": false}))
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn preview_plays_fake_events_then_the_real_state_and_leaves_statistics_alone() {
+        let dir = temp_dir("app-overlay-preview");
+        let (app, _sink) = overlay_app(&dir).await;
+        assert_eq!(
+            app.overlay_preview().await,
+            Err(OVERLAY_PREVIEW_OFF.to_string())
+        );
+        let port = app.overlay_set(true, 0).await.port;
+        let mut feed = Feed::open(port).await;
+        let (_, real) = feed.next().await;
+        app.overlay_preview().await.unwrap();
+        assert!(app.overlay().await.previewing);
+        let (name, fake) = feed.next().await;
+        assert_eq!(
+            (name.as_str(), &fake["preview"]),
+            ("snapshot", &json!(true))
+        );
+        let mut seen = Vec::new();
+        let end = loop {
+            let (name, data) = feed.next().await;
+            if name == "snapshot" {
+                break data;
+            }
+            if name == "item" {
+                assert_eq!(data["preview"], json!(true));
+            }
+            seen.push(name);
+        };
+        assert_eq!(
+            seen,
+            [
+                "item", "item", "item", "item", "item", "item", "recap", "recap"
+            ]
+        );
+        assert_eq!(end, real, "the real state comes back unchanged");
+        assert!(!app.overlay().await.previewing);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// Keeps every event the app emits, in order.
     #[derive(Default)]

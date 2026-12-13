@@ -32,6 +32,8 @@ pub struct OverlayServer {
     port: u16,
     frames: broadcast::Sender<Arc<str>>,
     stop: watch::Sender<bool>,
+    /// The accept loop, which owns the listener.
+    accept: Option<tokio::task::JoinHandle<()>>,
 }
 
 /// Plain words for a port that can't be opened.
@@ -71,7 +73,7 @@ impl OverlayServer {
         });
         let sender = frames.clone();
         let mut stop_accept = stopped.clone();
-        tokio::spawn(async move {
+        let accept = tokio::spawn(async move {
             loop {
                 let accepted = tokio::select! {
                     _ = stop_accept.changed() => return,
@@ -89,7 +91,12 @@ impl OverlayServer {
                 });
             }
         });
-        Ok(OverlayServer { port, frames, stop })
+        Ok(OverlayServer {
+            port,
+            frames,
+            stop,
+            accept: Some(accept),
+        })
     }
 
     pub fn port(&self) -> u16 {
@@ -101,9 +108,17 @@ impl OverlayServer {
         let _ = self.frames.send(frame.into());
     }
 
-    /// Closes the port and every open connection.
+    /// Closes the port and every open connection, soon after.
     pub fn stop(&self) {
         self.stop.send_replace(true);
+    }
+
+    /// Stops, and returns once the port is closed, so it can be opened again at once.
+    pub async fn shutdown(mut self) {
+        self.stop();
+        if let Some(accept) = self.accept.take() {
+            let _ = accept.await;
+        }
     }
 }
 
@@ -404,6 +419,19 @@ mod tests {
                 server.port() + 1
             )
         );
+    }
+
+    #[tokio::test]
+    async fn after_shutdown_the_port_opens_again_at_once() {
+        let server = start();
+        let port = server.port();
+        server.shutdown().await;
+        let again = OverlayServer::start(
+            port,
+            Arc::new(Files(BTreeMap::new())),
+            Arc::new(String::new),
+        );
+        assert!(again.is_ok());
     }
 
     #[tokio::test]

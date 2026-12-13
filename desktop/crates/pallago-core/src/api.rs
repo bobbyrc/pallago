@@ -21,6 +21,8 @@ pub enum Event {
     Library(LibraryView),
     // community:
     Community(CommunityView),
+    // overlay:
+    Overlay(OverlayView),
 }
 
 pub trait EventSink: Send + Sync + 'static {
@@ -604,4 +606,48 @@ pub trait Backend {
     async fn community_show_after_dark(&self, on: bool) -> CommunityView;
     /// An `.apworld` file, which the Community screen installs.
     async fn is_world_file(&self, path: String) -> bool;
+
+    // overlay: State also arrives as `Event::Overlay`.
+    async fn overlay(&self) -> OverlayView;
+    /// Turns the overlay's server on or off on `port`, and saves both. A port that can't be opened
+    /// leaves it off, with `error` saying why.
+    async fn overlay_set(&self, on: bool, port: u16) -> OverlayView;
+    /// Saves one widget's theme and options; `widget` is cards, map, stuck or recap.
+    async fn overlay_set_widget(&self, widget: String, settings: OverlayWidget) -> OverlayView;
+    /// Plays Preview's fake events through every open widget page. Refused while the server is off.
+    async fn overlay_preview(&self) -> Result<(), String>;
+    async fn overlay_show_recap(&self, show: bool) -> OverlayView;
+    /// Starts the session's statistics over from now.
+    async fn overlay_reset_session(&self);
+}
+
+// overlay:
+// ---------- Stream overlay ----------
+
+/// One widget's choices on the Overlay screen: its theme and its options as URL parameter values.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverlayWidget {
+    /// A theme id; the screens fall back to a registered one.
+    pub theme: String,
+    /// Option -> its URL value, for the options moved off their default.
+    pub options: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverlayView {
+    /// The streamer's choice, saved in settings.
+    pub on: bool,
+    /// The server is serving on `port` now.
+    pub running: bool,
+    pub port: u16,
+    /// Why the server isn't running although `on` is: one plain sentence.
+    pub error: Option<String>,
+    /// By widget (cards, map, stuck, recap); a missing one uses the defaults.
+    pub widgets: std::collections::BTreeMap<String, OverlayWidget>,
+    /// The recap card is showing.
+    pub recap: bool,
+    /// Preview's fake events are playing.
+    pub previewing: bool,
 }

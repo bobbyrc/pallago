@@ -31,6 +31,13 @@ pub(crate) struct Settings {
     pub installed_worlds: BTreeMap<String, crate::community::InstalledRecord>,
     /// Shows games the community list marks 18+ or unrated. Off unless the player turns it on.
     pub show_after_dark: bool,
+    // overlay:
+    /// The overlay's server runs; off until the streamer turns it on.
+    pub overlay_on: bool,
+    /// None: overlay_server::DEFAULT_PORT.
+    pub overlay_port: Option<u16>,
+    /// Each widget's theme and options, by widget.
+    pub overlay_widgets: BTreeMap<String, crate::api::OverlayWidget>,
 }
 
 /// Missing, unreadable or corrupt settings all start from the defaults: a damaged file must not
@@ -114,6 +121,15 @@ mod tests {
                 },
             )]),
             show_after_dark: true,
+            overlay_on: true,
+            overlay_port: Some(40000),
+            overlay_widgets: BTreeMap::from([(
+                "cards".to_string(),
+                crate::api::OverlayWidget {
+                    theme: "plain".into(),
+                    options: BTreeMap::from([("seconds".to_string(), "9".to_string())]),
+                },
+            )]),
         };
         settings.save(&path).expect("save");
         assert!(!dir.join("nested").join("settings.json.tmp").exists());
