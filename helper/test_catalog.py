@@ -26,6 +26,49 @@ class ListGames(unittest.TestCase):
         self.assertRegex(reply["version"], r"^\d+\.\d+\.\d+$")
 
 
+def write_world(folder: str, package: str, init: str, game: str) -> None:
+    import zipfile
+    manifest = {"game": game, "world_version": "1.0.0", "version": 7, "compatible_version": 7}
+    with zipfile.ZipFile(os.path.join(folder, package + ".apworld"), "w") as z:
+        z.writestr(f"{package}/__init__.py", init)
+        z.writestr(f"{package}/archipelago.json", json.dumps(manifest))
+
+
+TINY_WORLD = """
+from worlds.AutoWorld import World
+
+
+class TinyWorld(World):
+    \"\"\"A world for Pallago's tests.\"\"\"
+    game = "Pallago Tiny"
+    item_name_to_id = {"Tiny Item": 9_000_001}
+    location_name_to_id = {"Tiny Spot": 9_000_001}
+"""
+
+
+class InstalledWorlds(unittest.TestCase):
+    def test_installed_world_is_listed_and_a_broken_one_shows_its_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(f"{d}/worlds")
+            write_world(f"{d}/worlds", "pallago_tiny", TINY_WORLD, "Pallago Tiny")
+            write_world(f"{d}/worlds", "pallago_broken", "raise RuntimeError('tiny world is broken')", "Pallago Broken")
+            env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+            env.update(SKIP_REQUIREMENTS_UPDATE="1", PYTHONPATH=os.getcwd(), PALLAGO_AP_USER_DIR=d)
+            run = subprocess.run([sys.executable, os.path.join(HELPER, "catalog.py"), "games"],
+                                 capture_output=True, text=True, env=env, timeout=300)
+            self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+            reply = json.loads(run.stdout)
+            self.assertIn("Pallago Tiny", reply["games"])
+            self.assertNotIn("Pallago Broken", reply["games"])
+            self.assertIn("Pokemon Emerald", reply["games"])  # the broken world hides no other game
+            installed = {w["file"]: w for w in reply["installed"]}
+            self.assertEqual(installed["pallago_tiny.apworld"], {"file": "pallago_tiny.apworld",
+                                                                 "game": "Pallago Tiny", "error": None})
+            broken = installed["pallago_broken.apworld"]
+            self.assertEqual(broken["game"], "Pallago Broken")
+            self.assertIn("tiny world is broken", broken["error"])
+
+
 class Roms(unittest.TestCase):
     def test_lists_each_patch_game_with_its_base_rom(self):
         reply = catalog.list_roms()

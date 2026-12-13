@@ -8,7 +8,9 @@ export type Destination =
   | { kind: "host" }
   | { kind: "play"; path: string }
   // library:
-  | { kind: "library" };
+  | { kind: "library" }
+  // community: `file` is an .apworld the player opened or dropped, to confirm installing.
+  | { kind: "community"; file: string | null };
 
 // chat:
 /** The tracker window's middle pane, picked in the sidebar. */

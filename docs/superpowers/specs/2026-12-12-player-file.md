@@ -102,5 +102,6 @@ the runtime when any of those files changes. The host and play streams rely on t
 
 - The Save and Share panels were not clicked through in the running app. The file they write is the
   `write` output covered by the tests above.
-- No way to install extra games (`.apworld` files). The list is whatever the bundled Archipelago ships.
+- Extra games (`.apworld` files) install from the Library's Community games screen (added later by the
+  community stream); the game list then includes them.
 - Options that are lists, sets or dictionaries can't be edited, and Archipelago's presets aren't offered.

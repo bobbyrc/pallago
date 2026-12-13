@@ -19,6 +19,8 @@ pub enum Event {
     Play(PlayView),
     // library:
     Library(LibraryView),
+    // community:
+    Community(CommunityView),
 }
 
 pub trait EventSink: Send + Sync + 'static {
@@ -440,6 +442,77 @@ pub struct LibraryView {
     pub unrecognised_count: usize,
 }
 
+// community:
+// ---------- Community games ----------
+
+/// An `.apworld` in Archipelago's worlds folder, or one Pallago set aside because it broke the others.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledWorld {
+    /// The file itself, for Remove.
+    pub path: String,
+    pub game: String,
+    pub version: Option<String>,
+    /// "owner/repo" on GitHub, for a world installed from the community list.
+    pub repo: Option<String>,
+    /// The file it was installed from, for a world installed from a file.
+    pub from_file: Option<String>,
+    /// A newer version on the community list.
+    pub update: Option<String>,
+    /// The community list's id, for Update.
+    pub list_id: Option<String>,
+    /// Why Archipelago didn't load it: a plain sentence, or Archipelago's own error.
+    pub error: Option<String>,
+}
+
+/// A world on the community list, at the version Pallago would install.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedWorld {
+    pub id: String,
+    pub game: String,
+    pub description: String,
+    pub authors: Vec<String>,
+    pub version: String,
+    /// "owner/repo" on GitHub.
+    pub repo: String,
+    pub size: u64,
+    pub installed_version: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum CommunityList {
+    Loading,
+    /// `fetched_at` is Unix seconds; `stale` means the download failed and this is the last copy.
+    Ready { worlds: Vec<ListedWorld>, fetched_at: u64, stale: bool },
+    Failed { message: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommunityView {
+    pub installed: Vec<InstalledWorld>,
+    pub list: CommunityList,
+    pub show_after_dark: bool,
+    /// The game being installed, while it downloads and installs.
+    pub busy: Option<String>,
+    /// True while Archipelago is loading the installed worlds to see which work.
+    pub checking: bool,
+}
+
+/// What an `.apworld` file would install, for the confirmation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingInstall {
+    pub game: String,
+    pub version: Option<String>,
+    /// The file's name.
+    pub file: String,
+    /// The installed version it replaces, if any.
+    pub replaces: Option<String>,
+}
+
 // ---------- Commands ----------
 
 /// Everything the screens can ask for. Paths are absolute, as plain strings. File and folder
@@ -512,4 +585,21 @@ pub trait Backend {
     async fn library_remove_folder(&self, path: String);
     /// Scans the folders again. Asked while a scan runs, it returns at once and that scan runs once more.
     async fn library_rescan(&self);
+
+    // community: State also arrives as `Event::Community`.
+    /// Starts loading the community list and checking the installed worlds when not done yet.
+    async fn community(&self) -> CommunityView;
+    /// Downloads the community list again.
+    async fn community_retry(&self) -> CommunityView;
+    /// Reads an `.apworld` file for the confirmation; installs nothing.
+    async fn community_inspect_file(&self, path: String) -> Result<PendingInstall, String>;
+    /// Installs the file once the player has confirmed.
+    async fn community_install_file(&self, path: String) -> Result<CommunityView, String>;
+    /// Downloads and installs the listed world (or its update) once the player has confirmed.
+    async fn community_install(&self, id: String) -> Result<CommunityView, String>;
+    /// Deletes an installed world, or one Pallago set aside; `path` is `InstalledWorld::path`.
+    async fn community_remove(&self, path: String) -> Result<CommunityView, String>;
+    async fn community_show_after_dark(&self, on: bool) -> CommunityView;
+    /// An `.apworld` file, which the Community screen installs.
+    async fn is_world_file(&self, path: String) -> bool;
 }

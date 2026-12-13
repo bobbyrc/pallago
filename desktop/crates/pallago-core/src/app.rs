@@ -65,6 +65,9 @@ pub struct Deps {
     pub host_start_deadline: Duration,
     pub link_timeout: Duration,
     pub join_timeout: Duration,
+    // community:
+    /// Fetches the community list and downloads worlds; the real one allows GitHub's hosts only.
+    pub community_fetch: Arc<dyn crate::seams::Fetch>,
 }
 
 impl Deps {
@@ -81,6 +84,7 @@ impl Deps {
             host_start_deadline: Duration::from_secs(120),
             link_timeout: LINK_TIMEOUT,
             join_timeout: Duration::from_secs(30),
+            community_fetch: Arc::new(crate::community::CommunityFetch::new()),
         }
     }
 }
@@ -118,8 +122,14 @@ struct Inner {
     supervisor: Arc<PlaySupervisor>,
     // library:
     library_run: Option<CatalogRun>,
-    library_cache: Option<PathBuf>,
     library: Mutex<LibraryState>,
+    // community:
+    community_fetch: Arc<dyn crate::seams::Fetch>,
+    /// The bundled Archipelago's version; None without the helper.
+    ap_version: Option<String>,
+    /// Where Archipelago loads `.apworld` files from; None without the helper.
+    worlds_dir: Option<PathBuf>,
+    community: Mutex<CommunityState>,
 }
 
 /// The app as the screens see it. Cheap to clone: every clone shares the same state.
@@ -157,14 +167,7 @@ impl App {
                 }
                 None => return None,
             };
-            let cache = catalog::archipelago_version(h).map(|version| {
-                data_dir
-                    .join("cache")
-                    .join("catalog")
-                    .join(version)
-                    .join("games.json")
-            });
-            Some(Catalog::new(cache, run))
+            Some(Catalog::new(run))
         });
 
         // library: catalog.py roms, cached beside the game list.
@@ -177,16 +180,19 @@ impl App {
                 }
                 None => None,
             });
-        let library_cache = helper
-            .as_ref()
-            .and_then(catalog::archipelago_version)
-            .map(|v| {
-                data_dir
-                    .join("cache")
-                    .join("catalog")
-                    .join(v)
-                    .join("roms.json")
-            });
+        // community:
+        let ap_version = helper.as_ref().and_then(catalog::archipelago_version);
+        let worlds_dir = helper.as_ref().and_then(crate::community::worlds_dir);
+        let disabled_dir = data_dir.join(DISABLED_WORLDS);
+        let set_aside = {
+            let (worlds, disabled) = (worlds_dir.clone(), disabled_dir.clone());
+            move || {
+                if let Some(worlds) = &worlds {
+                    crate::community::set_aside_broken(worlds, &disabled);
+                }
+            }
+        };
+        set_aside();
 
         let Deps {
             os,
@@ -199,16 +205,19 @@ impl App {
             host_start_deadline,
             link_timeout,
             join_timeout,
+            community_fetch,
             ..
         } = deps;
 
         let availability_helper = helper.clone();
         let availability_launcher = launcher.clone();
         let availability_dir = data_dir.clone();
+        let availability_set_aside = set_aside.clone();
         let availability_launch: HelperLaunch = Arc::new(move || {
             let Some(config) = availability_helper.as_ref() else {
                 return Ok(None);
             };
+            availability_set_aside();
             fs::create_dir_all(availability_dir.join("Archipelago"))?;
             availability_launcher.launch(config).map(Some)
         });
@@ -219,6 +228,7 @@ impl App {
             let Some(helper) = host_helper.as_ref().filter(|h| script_exists(h, "host.py")) else {
                 return Ok(None);
             };
+            set_aside();
             let mut config = helper.running("host.py");
             config.arguments.extend(arguments);
             host_launcher.launch(&config).map(Some)
@@ -269,8 +279,11 @@ impl App {
                 host,
                 supervisor,
                 library_run,
-                library_cache,
                 library: Mutex::new(LibraryState::default()),
+                community_fetch,
+                ap_version,
+                worlds_dir,
+                community: Mutex::new(CommunityState::default()),
             }
         });
         App { inner }
@@ -870,7 +883,7 @@ impl Backend for App {
     }
 
     async fn catalog_games(&self) -> Result<Vec<String>, String> {
-        self.inner.catalog()?.games().await.map_err(|e| e.message())
+        self.inner.catalog_games().await
     }
 
     async fn game_options(&self, game: String) -> Result<OptionsLayout, String> {
@@ -1017,6 +1030,83 @@ impl Backend for App {
     async fn library_rescan(&self) {
         self.inner.library_rescan().await;
     }
+
+    // community:
+    async fn community(&self) -> api::CommunityView {
+        community_start(&self.inner, false);
+        self.inner.community_view()
+    }
+
+    async fn community_retry(&self) -> api::CommunityView {
+        community_start(&self.inner, true);
+        self.inner.community_view()
+    }
+
+    async fn community_inspect_file(&self, path: String) -> Result<api::PendingInstall, String> {
+        self.inner.community_inspect_file(&path)
+    }
+
+    async fn community_install_file(&self, path: String) -> Result<api::CommunityView, String> {
+        let inner = &self.inner;
+        let worlds = inner.worlds()?;
+        let bytes = read_world_file(Path::new(&path))?;
+        let world = crate::community::inspect(std::io::Cursor::new(&bytes))?;
+        let file = crate::community::install(&worlds, &bytes, &world).map_err(|e| {
+            eprintln!("pallago: couldn't install {path}: {e}");
+            format!("Pallago couldn't save the game in {}.", worlds.display())
+        })?;
+        let record = crate::community::InstalledRecord {
+            game: world.game.clone().unwrap_or_else(|| world.package.clone()),
+            version: world.version.clone().unwrap_or_default(),
+            sha256: crate::community::sha256_hex(&bytes),
+            source: crate::community::WorldSource::File { path },
+        };
+        inner.update_settings(|s| {
+            s.installed_worlds.insert(file, record);
+        });
+        community_changed(inner);
+        Ok(inner.community_view())
+    }
+
+    async fn community_install(&self, id: String) -> Result<api::CommunityView, String> {
+        community_install(&self.inner, &id).await
+    }
+
+    async fn community_remove(&self, path: String) -> Result<api::CommunityView, String> {
+        let inner = &self.inner;
+        let path = PathBuf::from(path);
+        let parent = path.parent().map(Path::to_path_buf);
+        let file = path.file_name().map(|n| n.to_string_lossy().into_owned());
+        let in_worlds = parent.is_some() && parent == inner.worlds_dir;
+        let in_disabled = parent.as_deref() == Some(inner.data_dir.join(DISABLED_WORLDS).as_path());
+        let (Some(file), true) = (file, in_worlds || in_disabled) else {
+            return Err("Pallago only removes games from its own games folder.".to_string());
+        };
+        if !crate::room_link::is_world_file(&path) {
+            return Err("Pallago only removes games from its own games folder.".to_string());
+        }
+        fs::remove_file(&path).map_err(|e| {
+            eprintln!("pallago: couldn't remove {}: {e}", path.display());
+            format!("Pallago couldn't remove {file}.")
+        })?;
+        if in_worlds {
+            inner.update_settings(|s| {
+                s.installed_worlds.remove(&file);
+            });
+        }
+        community_changed(inner);
+        Ok(inner.community_view())
+    }
+
+    async fn community_show_after_dark(&self, on: bool) -> api::CommunityView {
+        self.inner.update_settings(|s| s.show_after_dark = on);
+        self.inner.emit_community();
+        self.inner.community_view()
+    }
+
+    async fn is_world_file(&self, path: String) -> bool {
+        room_link::is_world_file(Path::new(&path))
+    }
 }
 
 // library:
@@ -1058,12 +1148,14 @@ impl Inner {
                 Some(games) => Ok(games),
                 None => match self.library_run.as_ref() {
                     None => Err(library::NO_HELPER.to_string()),
-                    Some(run) => library::rom_games(run, self.library_cache.as_deref())
-                        .await
-                        .map_err(|e| {
-                            eprintln!("pallago: couldn't list the Library's games: {e:?}");
-                            e.message()
-                        }),
+                    Some(run) => {
+                        library::rom_games(run, self.catalog_cache("roms.json").as_deref())
+                            .await
+                            .map_err(|e| {
+                                eprintln!("pallago: couldn't list the Library's games: {e:?}");
+                                e.message()
+                            })
+                    }
                 },
             };
             match games {
@@ -1102,6 +1194,431 @@ impl Inner {
             }
         }
         self.emit_library();
+    }
+}
+
+// community:
+/// Where Pallago moves `.apworld` files that would stop Archipelago loading any game.
+const DISABLED_WORLDS: &str = "worlds-disabled";
+const NO_ARCHIPELAGO: &str =
+    "Pallago's copy of Archipelago isn't installed, so it can't add games.";
+
+#[derive(Default)]
+struct CommunityState {
+    /// None until the Community screen first asks.
+    index: Option<IndexState>,
+    /// What Archipelago made of the installed worlds; None until checked.
+    loads: Option<Vec<catalog::InstalledLoad>>,
+    checking: bool,
+    busy: Option<String>,
+    /// Bumped by every install and remove, so a check that started before one runs again.
+    generation: u64,
+}
+
+enum IndexState {
+    Loading,
+    Ready {
+        releases: Vec<crate::community::Release>,
+        fetched_at: u64,
+        stale: bool,
+    },
+    Failed(String),
+}
+
+fn read_world_file(path: &Path) -> Result<Vec<u8>, String> {
+    let too_big = fs::metadata(path).is_ok_and(|m| m.len() > crate::community::MAX_WORLD_SIZE);
+    if too_big {
+        return Err("That file is too big to be a game for Archipelago.".to_string());
+    }
+    fs::read(path).map_err(|_| "Pallago couldn't read that file.".to_string())
+}
+
+fn unix_seconds(time: std::time::SystemTime) -> u64 {
+    time.duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Starts what the Community screen needs and hasn't got: the list (again, when `reload`), and
+/// Archipelago's view of the installed worlds.
+fn community_start(inner: &Arc<Inner>, reload: bool) {
+    let (load_index, check) = {
+        let mut state = lock(&inner.community);
+        let load_index = match state.index {
+            None => true,
+            Some(IndexState::Loading) => false,
+            Some(_) => reload,
+        };
+        if load_index {
+            state.index = Some(IndexState::Loading);
+        }
+        let check = state.loads.is_none() && !state.checking && inner.catalog.is_some();
+        if check {
+            state.checking = true;
+        }
+        (load_index, check)
+    };
+    if load_index {
+        let inner = inner.clone();
+        tokio::spawn(async move {
+            let index = inner.load_index().await;
+            lock(&inner.community).index = Some(index);
+            inner.emit_community();
+        });
+    }
+    if check {
+        let inner = inner.clone();
+        tokio::spawn(async move {
+            inner.emit_community();
+            loop {
+                let generation = lock(&inner.community).generation;
+                let _ = inner.catalog_games().await;
+                let mut state = lock(&inner.community);
+                if state.generation == generation {
+                    state.checking = false;
+                    state.loads.get_or_insert_default();
+                    break;
+                }
+            }
+            inner.emit_community();
+        });
+    }
+}
+
+/// After an install or remove: the player file's options, the Library and the Community screen
+/// all read the worlds again (the catalog's cache key already follows the files).
+fn community_changed(inner: &Arc<Inner>) {
+    lock(&inner.options).clear();
+    lock(&inner.library).games = None;
+    {
+        let mut state = lock(&inner.community);
+        state.loads = None;
+        state.generation += 1;
+    }
+    let library = inner.clone();
+    tokio::spawn(async move { library.library_rescan().await });
+    community_start(inner, false);
+    inner.emit_community();
+}
+
+async fn community_install(inner: &Arc<Inner>, id: &str) -> Result<api::CommunityView, String> {
+    let worlds = inner.worlds()?;
+    let release = match &lock(&inner.community).index {
+        Some(IndexState::Ready { releases, .. }) => releases.iter().find(|r| r.id == id).cloned(),
+        _ => None,
+    }
+    .ok_or_else(|| {
+        "That game isn't on the community list any more. Reload the list.".to_string()
+    })?;
+    lock(&inner.community).busy = Some(release.game.clone());
+    inner.emit_community();
+    let result = async {
+        let bytes = crate::community::download(inner.community_fetch.as_ref(), &release).await?;
+        let world = crate::community::inspect(std::io::Cursor::new(&bytes))?;
+        let file = crate::community::install(&worlds, &bytes, &world).map_err(|e| {
+            eprintln!("pallago: couldn't install {}: {e}", release.id);
+            format!(
+                "Pallago couldn't save {} in {}.",
+                release.game,
+                worlds.display()
+            )
+        })?;
+        Ok::<_, String>(file)
+    }
+    .await;
+    lock(&inner.community).busy = None;
+    let file = match result {
+        Ok(file) => file,
+        Err(message) => {
+            inner.emit_community();
+            return Err(message);
+        }
+    };
+    let source = crate::community::WorldSource::List {
+        id: release.id.clone(),
+        repo: release.repo.clone(),
+    };
+    // The same world under another file name (its package was renamed) would be ignored.
+    let older: Vec<String> = lock(&inner.settings)
+        .installed_worlds
+        .iter()
+        .filter(|(name, r)| {
+            **name != file
+                && matches!(&r.source, crate::community::WorldSource::List { id: i, .. } if i == id)
+        })
+        .map(|(name, _)| name.clone())
+        .collect();
+    for name in &older {
+        let _ = fs::remove_file(worlds.join(name));
+    }
+    inner.update_settings(|s| {
+        for name in &older {
+            s.installed_worlds.remove(name);
+        }
+        s.installed_worlds.insert(
+            file,
+            crate::community::InstalledRecord {
+                game: release.game.clone(),
+                version: release.version.clone(),
+                sha256: release.sha256.clone(),
+                source,
+            },
+        );
+    });
+    community_changed(inner);
+    Ok(inner.community_view())
+}
+
+impl Inner {
+    fn worlds(&self) -> Result<PathBuf, String> {
+        self.worlds_dir
+            .clone()
+            .ok_or_else(|| NO_ARCHIPELAGO.to_string())
+    }
+
+    /// A catalog cache file named for the Archipelago version and the installed worlds.
+    fn catalog_cache(&self, name: &str) -> Option<PathBuf> {
+        let version = self.ap_version.as_ref()?;
+        let key = match &self.worlds_dir {
+            Some(worlds) => {
+                crate::community::worlds_key(worlds, &self.data_dir.join(DISABLED_WORLDS))
+            }
+            None => "none".to_string(),
+        };
+        Some(
+            self.data_dir
+                .join("cache")
+                .join("catalog")
+                .join(version)
+                .join(key)
+                .join(name),
+        )
+    }
+
+    /// The game list; also notes which installed worlds loaded, for the Community screen.
+    async fn catalog_games(&self) -> Result<Vec<String>, String> {
+        let reply = self
+            .catalog()?
+            .games(self.catalog_cache("games.json").as_deref())
+            .await
+            .map_err(|e| e.message())?;
+        lock(&self.community).loads = Some(reply.installed);
+        Ok(reply.games)
+    }
+
+    async fn load_index(&self) -> IndexState {
+        let Some(version) = self.ap_version.clone() else {
+            return IndexState::Failed(NO_ARCHIPELAGO.to_string());
+        };
+        let cache = self
+            .data_dir
+            .join("cache")
+            .join("community")
+            .join("index.json");
+        let fetched = match self
+            .community_fetch
+            .get(crate::community::INDEX_URL.to_string())
+            .await
+        {
+            Ok((200, body)) => Some(body),
+            _ => None,
+        };
+        if let Some(body) = fetched {
+            return match crate::community::releases(&body, &version) {
+                Ok(releases) => {
+                    // A list that can't be saved only costs the offline fallback.
+                    let _ = fs::create_dir_all(cache.parent().unwrap_or(&self.data_dir));
+                    let _ = fs::write(&cache, &body);
+                    IndexState::Ready {
+                        releases,
+                        fetched_at: unix_seconds(std::time::SystemTime::now()),
+                        stale: false,
+                    }
+                }
+                Err(message) => IndexState::Failed(message),
+            };
+        }
+        let saved = fs::read(&cache)
+            .ok()
+            .and_then(|body| crate::community::releases(&body, &version).ok());
+        match saved {
+            Some(releases) => IndexState::Ready {
+                releases,
+                fetched_at: fs::metadata(&cache)
+                    .and_then(|m| m.modified())
+                    .map_or(0, unix_seconds),
+                stale: true,
+            },
+            None => IndexState::Failed(
+                "Couldn't download the community list. Check your connection and try again."
+                    .to_string(),
+            ),
+        }
+    }
+
+    fn community_inspect_file(&self, path: &str) -> Result<api::PendingInstall, String> {
+        let worlds = self.worlds()?;
+        let bytes = read_world_file(Path::new(path))?;
+        let world = crate::community::inspect(std::io::Cursor::new(&bytes))?;
+        let target = worlds.join(format!("{}.apworld", world.package));
+        let replaces = target.exists().then(|| {
+            let name = target.file_name().unwrap_or_default().to_string_lossy();
+            lock(&self.settings)
+                .installed_worlds
+                .get(name.as_ref())
+                .map(|r| r.version.clone())
+                .filter(|v| !v.is_empty())
+                .or_else(|| crate::community::inspect_path(&target).ok()?.version)
+                .unwrap_or_default()
+        });
+        Ok(api::PendingInstall {
+            game: world.game.unwrap_or(world.package),
+            version: world.version,
+            file: Path::new(path)
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            replaces,
+        })
+    }
+
+    fn emit_community(&self) {
+        self.sink.emit(Event::Community(self.community_view()));
+    }
+
+    fn community_view(&self) -> api::CommunityView {
+        use crate::community::{WorldSource, inspect_path, version_key, world_files};
+        let (records, show_after_dark) = {
+            let settings = lock(&self.settings);
+            (settings.installed_worlds.clone(), settings.show_after_dark)
+        };
+        let state = lock(&self.community);
+        let releases: &[crate::community::Release] = match &state.index {
+            Some(IndexState::Ready { releases, .. }) => releases,
+            _ => &[],
+        };
+        let stem = |path: &Path| {
+            path.file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        };
+        let mut installed = Vec::new();
+        let mut listed_versions: HashMap<String, String> = HashMap::new();
+        let files = self
+            .worlds_dir
+            .as_deref()
+            .map(world_files)
+            .unwrap_or_default();
+        for path in files {
+            let file = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            let record = records.get(&file);
+            let inspected = inspect_path(&path);
+            let load = state.loads.iter().flatten().find(|l| l.file == file);
+            let error = match &inspected {
+                Err(message) => Some(message.clone()),
+                Ok(_) => load.and_then(|l| l.error.clone()),
+            };
+            let manifest = inspected.as_ref().ok();
+            let game = [
+                record.map(|r| r.game.clone()),
+                load.map(|l| l.game.clone()),
+                manifest.and_then(|w| w.game.clone()),
+            ]
+            .into_iter()
+            .flatten()
+            .find(|g| !g.is_empty())
+            .unwrap_or_else(|| stem(&path));
+            let version = record
+                .map(|r| r.version.clone())
+                .filter(|v| !v.is_empty())
+                .or_else(|| manifest.and_then(|w| w.version.clone()));
+            let (repo, from_file, list_id) = match record.map(|r| &r.source) {
+                Some(WorldSource::List { id, repo }) => {
+                    (Some(repo.clone()), None, Some(id.clone()))
+                }
+                Some(WorldSource::File { path }) => (
+                    None,
+                    Path::new(path)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned()),
+                    None,
+                ),
+                None => (None, None, None),
+            };
+            let update = list_id.as_ref().and_then(|id| {
+                let newest = releases.iter().find(|r| &r.id == id)?;
+                let current = version_key(version.as_deref().unwrap_or(""));
+                (version_key(&newest.version) > current).then(|| newest.version.clone())
+            });
+            if let Some(id) = &list_id {
+                listed_versions.insert(id.clone(), version.clone().unwrap_or_default());
+            }
+            installed.push(api::InstalledWorld {
+                path: path.to_string_lossy().into_owned(),
+                game,
+                version,
+                repo,
+                from_file,
+                update,
+                list_id,
+                error,
+            });
+        }
+        for path in world_files(&self.data_dir.join(DISABLED_WORLDS)) {
+            installed.push(api::InstalledWorld {
+                game: stem(&path),
+                version: None,
+                repo: None,
+                from_file: None,
+                update: None,
+                list_id: None,
+                error: Some(format!(
+                    "{} Pallago moved it to {} so your other games still load.",
+                    crate::community::NOT_A_WORLD,
+                    path.display()
+                )),
+                path: path.to_string_lossy().into_owned(),
+            });
+        }
+        let list = match &state.index {
+            None | Some(IndexState::Loading) => api::CommunityList::Loading,
+            Some(IndexState::Failed(message)) => api::CommunityList::Failed {
+                message: message.clone(),
+            },
+            Some(IndexState::Ready {
+                fetched_at, stale, ..
+            }) => api::CommunityList::Ready {
+                worlds: releases
+                    .iter()
+                    .filter(|r| show_after_dark || !r.after_dark)
+                    .filter(|r| !r.unready || listed_versions.contains_key(&r.id))
+                    .map(|r| api::ListedWorld {
+                        id: r.id.clone(),
+                        game: r.game.clone(),
+                        description: r.description.clone(),
+                        authors: r.authors.clone(),
+                        version: r.version.clone(),
+                        repo: r.repo.clone(),
+                        size: r.size,
+                        installed_version: listed_versions.get(&r.id).cloned(),
+                    })
+                    .collect(),
+                fetched_at: *fetched_at,
+                stale: *stale,
+            },
+        };
+        api::CommunityView {
+            installed,
+            list,
+            show_after_dark,
+            busy: state.busy.clone(),
+            checking: state.checking,
+        }
     }
 }
 
@@ -1242,6 +1759,7 @@ mod tests {
                 host_start_deadline: Duration::from_secs(120),
                 link_timeout: Duration::from_secs(5),
                 join_timeout: Duration::from_secs(2),
+                community_fetch: self.fetch.clone(),
             }
         }
     }
@@ -2301,6 +2819,192 @@ mod tests {
         let view = sink.last_library().unwrap();
         assert_eq!(view.error.as_deref(), Some(library::NO_HELPER));
         assert!(view.games.is_empty() && !view.scanning);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // community:
+    fn community_world(package: &str, version: &str) -> Vec<u8> {
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file(format!("{package}/__init__.py"), options)
+            .unwrap();
+        zip.start_file(format!("{package}/archipelago.json"), options)
+            .unwrap();
+        zip.write_all(
+            json!({"game": "Tiny", "world_version": version})
+                .to_string()
+                .as_bytes(),
+        )
+        .unwrap();
+        zip.finish().unwrap().into_inner()
+    }
+
+    /// An index with "tiny" at `version`, an 18+ game and an unfinished one.
+    fn community_index(fetch: &FakeFetch, version: &str, bytes: &[u8]) {
+        let entry = |id: &str, version: &str, bytes: &[u8], flags: &[&str]| {
+            json!({"world": format!("https://github.com/o/{id}/releases/download/v{version}/{id}.apworld"),
+                   "size": bytes.len(), "hash_sha256": crate::community::sha256_hex(bytes),
+                   "metadata": {"game": "", "id": id, "world_version": version, "tag_version": version,
+                                "created_at": "2026-12-01T00:00:00Z", "flags": flags}})
+        };
+        let index = json!({"index_version": 1, "worlds": [
+            entry("tiny", version, bytes, &[]),
+            entry("late", "1.0.0", b"late", &["after_dark"]),
+            entry("shy", "1.0.0", b"shy", &["unready"]),
+        ], "meta": {"tiny": {"game": "Tiny", "description": "A tiny game.", "authors": ["Ann"]},
+                    "late": {"game": "Late Night"}, "shy": {"game": "Shy"}}});
+        fetch.answer(crate::community::INDEX_URL, 200, index.to_string());
+        fetch.answer(
+            &format!("https://github.com/o/tiny/releases/download/v{version}/tiny.apworld"),
+            200,
+            bytes.to_vec(),
+        );
+    }
+
+    async fn ready_list(app: &App) -> Vec<api::ListedWorld> {
+        for _ in 0..200 {
+            if let api::CommunityList::Ready { worlds, .. } = app.community().await.list {
+                return worlds;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the community list never loaded");
+    }
+
+    #[tokio::test]
+    async fn community_installs_updates_and_removes_worlds() {
+        let dir = temp_dir("app-community");
+        let mut helper = make_helper(&dir);
+        let ap = dir.join("ap");
+        fs::create_dir_all(&ap).unwrap();
+        fs::write(ap.join("Utils.py"), "\n__version__ = \"0.6.9\"\n").unwrap();
+        let user = dir.join("data").join("Archipelago");
+        helper
+            .environment
+            .insert("PYTHONPATH".into(), ap.to_string_lossy().into());
+        helper
+            .environment
+            .insert("PALLAGO_AP_USER_DIR".into(), user.to_string_lossy().into());
+        let worlds = user.join("worlds");
+        let mut parts = Parts::new(&dir);
+        let runs = Arc::new(Mutex::new(0usize));
+        let counted = runs.clone();
+        parts.catalog = Some(Arc::new(move |arguments: Vec<String>, _| {
+            let reply = match arguments[0].as_str() {
+                "games" => {
+                    *lock(&counted) += 1;
+                    json!({"version": "0.6.9", "games": ["Tiny"], "installed": [
+                        {"file": "tiny.apworld", "game": "Tiny", "error": null}]})
+                }
+                _ => json!({"version": "0.6.9", "games": []}),
+            };
+            Box::pin(async move { Ok(reply.to_string().into_bytes()) })
+        }));
+        let v1 = community_world("tiny", "1.0.0");
+        community_index(&parts.fetch, "1.0.0", &v1);
+        let sink = Recorder::new();
+        let app = new_app(&dir.join("data"), Some(helper), &sink, &parts);
+
+        // The list hides 18+ and unfinished games by default.
+        let list = ready_list(&app).await;
+        let ids: Vec<&str> = list.iter().map(|w| w.id.as_str()).collect();
+        assert_eq!(ids, vec!["tiny"]);
+        assert_eq!(list[0].repo, "o/tiny");
+        app.community_show_after_dark(true).await;
+        let list = ready_list(&app).await;
+        assert_eq!(
+            list.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(),
+            vec!["late", "tiny"]
+        );
+
+        // Install: the file lands in the worlds folder and its source is remembered.
+        let view = app.community_install("tiny".into()).await.unwrap();
+        assert_eq!(fs::read(worlds.join("tiny.apworld")).unwrap(), v1);
+        assert_eq!(view.installed.len(), 1);
+        let world = &view.installed[0];
+        assert_eq!(
+            (world.game.as_str(), world.version.as_deref()),
+            ("Tiny", Some("1.0.0"))
+        );
+        assert_eq!(world.repo.as_deref(), Some("o/tiny"));
+        assert_eq!(world.update, None);
+        let record = lock(&app.inner.settings).installed_worlds["tiny.apworld"].clone();
+        assert_eq!(record.sha256, crate::community::sha256_hex(&v1));
+        // The game list runs again for the new set of worlds.
+        let before = *lock(&runs);
+        assert_eq!(app.catalog_games().await, Ok(vec!["Tiny".to_string()]));
+        assert_eq!(app.catalog_games().await, Ok(vec!["Tiny".to_string()]));
+        assert!(*lock(&runs) <= before + 1);
+
+        // A newer version on the list shows as an update; installing it replaces the file.
+        let v2 = community_world("tiny", "2.0.0");
+        community_index(&parts.fetch, "2.0.0", &v2);
+        app.community_retry().await;
+        ready_list(&app).await;
+        let view = app.community().await;
+        assert_eq!(view.installed[0].update.as_deref(), Some("2.0.0"));
+        let view = app.community_install("tiny".into()).await.unwrap();
+        assert_eq!(fs::read(worlds.join("tiny.apworld")).unwrap(), v2);
+        assert_eq!(view.installed[0].version.as_deref(), Some("2.0.0"));
+        assert_eq!(view.installed[0].update, None);
+
+        // Remove deletes the file and forgets it; paths outside the folder are refused.
+        let path = view.installed[0].path.clone();
+        assert!(
+            app.community_remove(dir.join("x.apworld").to_string_lossy().into())
+                .await
+                .is_err()
+        );
+        let view = app.community_remove(path).await.unwrap();
+        assert!(view.installed.is_empty());
+        assert!(!worlds.join("tiny.apworld").exists());
+        assert!(lock(&app.inner.settings).installed_worlds.is_empty());
+
+        // From a file: inspected for the confirmation, then installed.
+        let file = dir.join("Tiny World.apworld");
+        fs::write(&file, &v1).unwrap();
+        let pending = app
+            .community_inspect_file(file.to_string_lossy().into())
+            .await
+            .unwrap();
+        assert_eq!(pending.game, "Tiny");
+        assert_eq!(pending.version.as_deref(), Some("1.0.0"));
+        assert_eq!(pending.replaces, None);
+        let view = app
+            .community_install_file(file.to_string_lossy().into())
+            .await
+            .unwrap();
+        assert_eq!(
+            view.installed[0].from_file.as_deref(),
+            Some("Tiny World.apworld")
+        );
+        assert!(worlds.join("tiny.apworld").exists());
+        let again = app
+            .community_inspect_file(file.to_string_lossy().into())
+            .await
+            .unwrap();
+        assert_eq!(again.replaces.as_deref(), Some("1.0.0"));
+        fs::write(dir.join("junk.apworld"), b"junk").unwrap();
+        assert!(
+            app.community_inspect_file(dir.join("junk.apworld").to_string_lossy().into())
+                .await
+                .is_err()
+        );
+
+        // A file copied in by hand that isn't a zip is moved aside before Archipelago runs.
+        fs::write(worlds.join("junk.apworld"), b"junk").unwrap();
+        app.catalog_games().await.unwrap();
+        let disabled = dir
+            .join("data")
+            .join("worlds-disabled")
+            .join("junk.apworld");
+        assert_eq!(fs::read(&disabled).unwrap(), b"junk");
+        let view = app.community().await;
+        let junk = view.installed.iter().find(|w| w.game == "junk").unwrap();
+        assert!(junk.error.as_deref().unwrap().contains("moved it to"));
+        let view = app.community_remove(junk.path.clone()).await.unwrap();
+        assert!(!disabled.exists());
+        assert_eq!(view.installed.len(), 1);
         fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -15,7 +15,9 @@ export type PallagoEvent =
   | { kind: "host"; value: HostView }
   | { kind: "play"; value: PlayView }
   // library:
-  | { kind: "library"; value: LibraryView };
+  | { kind: "library"; value: LibraryView }
+  // community:
+  | { kind: "community"; value: CommunityView };
 
 // ---------- Session and tracker ----------
 
@@ -315,6 +317,66 @@ export interface LibraryView {
   unrecognisedCount: number;
 }
 
+// community:
+// ---------- Community games ----------
+
+/** An `.apworld` in Archipelago's worlds folder, or one Pallago set aside because it broke the others. */
+export interface InstalledWorld {
+  /** The file itself, for Remove. */
+  path: string;
+  game: string;
+  version: string | null;
+  /** "owner/repo" on GitHub, for a world installed from the community list. */
+  repo: string | null;
+  /** The file it was installed from, for a world installed from a file. */
+  fromFile: string | null;
+  /** A newer version on the community list. */
+  update: string | null;
+  /** The community list's id, for Update. */
+  listId: string | null;
+  /** Why Archipelago didn't load it: a plain sentence, or Archipelago's own error. */
+  error: string | null;
+}
+
+/** A world on the community list, at the version Pallago would install. */
+export interface ListedWorld {
+  id: string;
+  game: string;
+  description: string;
+  authors: string[];
+  version: string;
+  /** "owner/repo" on GitHub. */
+  repo: string;
+  size: number;
+  installedVersion: string | null;
+}
+
+export type CommunityList =
+  | { kind: "loading" }
+  /** `fetchedAt` is Unix seconds; `stale` means the download failed and this is the last copy. */
+  | { kind: "ready"; worlds: ListedWorld[]; fetchedAt: number; stale: boolean }
+  | { kind: "failed"; message: string };
+
+export interface CommunityView {
+  installed: InstalledWorld[];
+  list: CommunityList;
+  showAfterDark: boolean;
+  /** The game being installed, while it downloads and installs. */
+  busy: string | null;
+  /** True while Archipelago is loading the installed worlds to see which work. */
+  checking: boolean;
+}
+
+/** What an `.apworld` file would install, for the confirmation. */
+export interface PendingInstall {
+  game: string;
+  version: string | null;
+  /** The file's name. */
+  file: string;
+  /** The installed version it replaces ("" when unknown), or null. */
+  replaces: string | null;
+}
+
 // ---------- Commands ----------
 
 /** Everything the screens can ask the Rust side for. Paths are absolute strings. */
@@ -378,6 +440,23 @@ export interface Backend {
   libraryRemoveFolder(path: string): Promise<void>;
   /** Scans the folders again. Asked while a scan runs, it resolves at once and that scan runs once more. */
   libraryRescan(): Promise<void>;
+
+  // community: State also arrives as the "community" event.
+  /** Starts loading the community list and checking the installed worlds when not done yet. */
+  community(): Promise<CommunityView>;
+  /** Downloads the community list again. */
+  communityRetry(): Promise<CommunityView>;
+  /** Reads an `.apworld` file for the confirmation; installs nothing. */
+  communityInspectFile(path: string): Promise<PendingInstall>;
+  /** Installs the file once the player has confirmed. */
+  communityInstallFile(path: string): Promise<CommunityView>;
+  /** Downloads and installs the listed world (or its update) once the player has confirmed. */
+  communityInstall(id: string): Promise<CommunityView>;
+  /** Deletes an installed world, or one Pallago set aside. */
+  communityRemove(path: string): Promise<CommunityView>;
+  communityShowAfterDark(on: boolean): Promise<CommunityView>;
+  /** An `.apworld` file, which the Community screen installs. */
+  isWorldFile(path: string): Promise<boolean>;
 
   /** Subscribe to snapshots; returns an unsubscribe function. */
   onEvent(handler: (event: PallagoEvent) => void): () => void;

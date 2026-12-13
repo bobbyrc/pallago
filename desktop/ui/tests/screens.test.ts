@@ -360,3 +360,66 @@ describe("Library order", () => {
     expect(row("A Link to the Past").querySelectorAll(".pill")).toHaveLength(1);   // the ROM pill only
   });
 });
+
+// community:
+describe("Community games", () => {
+  // jsdom has no modal dialogs; the browser's own is covered by the Playwright states.
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
+    this.open = false;
+    this.dispatchEvent(new Event("close"));
+  };
+  const installs = (fake: Fake, method: string) => fake.calls.filter((c) => c.method === method).map((c) => c.args[0]);
+
+  it("opens from the Library and installs a listed game only after the confirmation", async () => {
+    const fake = start("community", "library");
+    await fireEvent.click(await button("Community games…"));
+    expect(await screen.findByRole("heading", { name: "Community games" })).toBeTruthy();
+    await fireEvent.click(await button("Install SBURBelago"));
+    expect(await screen.findByRole("heading", { name: "Install SBURBelago 2.1.0?" })).toBeTruthy();
+    expect(screen.getByText("From SephDB/SBURBelago on GitHub.")).toBeTruthy();
+    expect(screen.getByText(/Python code that runs on this computer/)).toBeTruthy();
+    expect(installs(fake, "communityInstall")).toEqual([]);
+    await fireEvent.click(await button("Install"));
+    await waitFor(() => expect(installs(fake, "communityInstall")).toEqual(["sburbelago"]));
+    expect(await screen.findByText("From SephDB/SBURBelago")).toBeTruthy();
+  });
+
+  it("installs nothing when the confirmation is cancelled", async () => {
+    const fake = start("community", "community");
+    await fireEvent.click(await button("Install Celeste 64"));
+    await fireEvent.click(await button("Cancel"));
+    await waitFor(() => expect(screen.queryByRole("heading", { name: /^Install Celeste 64/ })).toBeNull());
+    expect(installs(fake, "communityInstall")).toEqual([]);
+  });
+
+  it("searches the list and hides 18+ games until asked", async () => {
+    const fake = start("community", "community");
+    expect(await screen.findByText("Time Rifters")).toBeTruthy();
+    expect(screen.queryByText("Metal Gear Solid")).toBeNull();
+    await fireEvent.click(screen.getByLabelText("Show 18+ games"));
+    expect(await screen.findByText("Metal Gear Solid")).toBeTruthy();
+    expect(installs(fake, "communityShowAfterDark")).toEqual([true]);
+    await fireEvent.input(screen.getByLabelText("Search the community list"), { target: { value: "circular chain" } });
+    await waitFor(() => expect(screen.queryByText("Time Rifters")).toBeNull());
+    expect(screen.getByText("SBURBelago")).toBeTruthy();
+  });
+
+  it("offers an update and shows a load error with Archipelago's message", async () => {
+    start("communityError", "community");
+    expect(await screen.findByRole("button", { name: "Update to 1.0.13" })).toBeTruthy();
+    expect(screen.getAllByText("Couldn't load")).toHaveLength(2);
+    expect(screen.getByText("ModuleNotFoundError: No module named 'worlds.timerifters.Options'")).toBeTruthy();
+    expect(screen.getByText(/Pallago moved it to .*worlds-disabled/)).toBeTruthy();
+  });
+
+  it("routes a dropped .apworld from Home to the confirmation", async () => {
+    const fake = start("community");
+    await screen.findByRole("heading", { name: "Ready to play?" });
+    fake.dropFiles({ kind: "drop", paths: ["/home/player/Downloads/sburbelago.apworld"] });
+    expect(await screen.findByRole("heading", { name: "Install SBURBelago 2.1.0?" })).toBeTruthy();
+    expect(screen.getByText("From the file sburbelago.apworld.")).toBeTruthy();
+    await fireEvent.click(await button("Install"));
+    await waitFor(() => expect(installs(fake, "communityInstallFile")).toEqual(["/home/player/Downloads/sburbelago.apworld"]));
+  });
+});

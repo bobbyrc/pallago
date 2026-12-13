@@ -85,6 +85,15 @@ function tauriBackend(): Backend {
     libraryAddFolder: (path) => c("libraryAddFolder", { path }),
     libraryRemoveFolder: (path) => c("libraryRemoveFolder", { path }),
     libraryRescan: () => c("libraryRescan"),
+    // community:
+    community: () => c("community"),
+    communityRetry: () => c("communityRetry"),
+    communityInspectFile: (path) => c("communityInspectFile", { path }),
+    communityInstallFile: (path) => c("communityInstallFile", { path }),
+    communityInstall: (id) => c("communityInstall", { id }),
+    communityRemove: (path) => c("communityRemove", { path }),
+    communityShowAfterDark: (on) => c("communityShowAfterDark", { on }),
+    isWorldFile: (path) => c("isWorldFile", { path }),
     onEvent(handler) {
       // Every event arrives on one Tauri event, `pallago`, with the serialized `{kind, value}` as payload.
       const stop = listen<PallagoEvent>("pallago", (e) => handler(e.payload));

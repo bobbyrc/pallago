@@ -220,4 +220,23 @@ export const states: State[] = [
     reach: async (p) => { await expect(p.getByText(/^Found 3 ROMs/)).toBeVisible(); await p.getByText("and 20 more").scrollIntoViewIfNeeded(); } },
   { name: "library-zip", query: "screen=library&scenario=libraryMixed",
     reach: async (p) => { await expect(p.getByText(/^Found 3 ROMs/)).toBeVisible(); await p.getByText(/in SNES\.zip · header removed/).scrollIntoViewIfNeeded(); } },
+
+  // community:
+  { name: "community-list", query: "screen=community&scenario=community",
+    reach: (p) => expect(p.getByRole("button", { name: "Install SBURBelago" })).toBeVisible() },
+  { name: "community-confirm", query: "screen=community&scenario=community",
+    reach: async (p) => {
+      await p.getByRole("button", { name: "Install SBURBelago" }).click();
+      await expect(p.getByRole("heading", { name: "Install SBURBelago 2.1.0?" })).toBeVisible();
+    } },
+  { name: "community-update", query: "screen=community&scenario=communityUpdate",
+    reach: (p) => expect(p.getByRole("button", { name: "Update to 1.3.1" })).toBeVisible() },
+  { name: "community-error", query: "screen=community&scenario=communityError",
+    reach: async (p) => {
+      await expect(p.getByRole("button", { name: "Install SBURBelago" })).toBeVisible();
+      await p.getByText("Archipelago's error").click();
+      await expect(p.getByText(/Traceback/)).toBeVisible();
+    } },
+  { name: "community-offline", query: "screen=community&scenario=communityOffline",
+    reach: (p) => expect(p.getByRole("alert")).toBeVisible() },
 ];
