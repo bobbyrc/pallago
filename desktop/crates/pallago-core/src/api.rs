@@ -145,6 +145,10 @@ pub enum OptionKind {
     Choice,
     Range,
     Text,
+    // options:
+    List,
+    Set,
+    Dict,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -169,6 +173,9 @@ pub struct GameOption {
     pub max: Option<i64>,
     /// Range: values with a name, such as "random".
     pub named: Option<Vec<NamedValue>>,
+    // options:
+    /// List, set and dict: the keys the game accepts. Dict also uses `min` and `max` for each count.
+    pub keys: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

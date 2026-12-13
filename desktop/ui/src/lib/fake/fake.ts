@@ -503,6 +503,15 @@ const EMERALD: OptionsLayout = {
     { name: "Item & Location Options", collapsed: false, options: [
       option({ key: "rods", name: "Randomize Fishing Rods", type: "toggle", default: false, description: "Adds fishing rods to the pool." }),
       option({ key: "overworld_items", name: "Overworld Items", type: "toggle", default: true, description: "Adds items you find on the ground to the pool." }),
+      // options:
+      option({ key: "start_inventory", name: "Start Inventory", type: "dict", default: {}, max: 10000,
+        description: "Start with the specified amount of these items. Example: {Bomb: 1, Arrow: 3}",
+        keys: ["Acro Bike", "Antidote", "Awakening", "Escape Rope", "Full Heal", "Great Ball", "Hyper Potion", "Mach Bike",
+          "Max Potion", "Max Repel", "Old Rod", "Poke Ball", "Potion", "Rare Candy", "Repel", "Super Potion", "Ultra Ball"] }),
+      option({ key: "exclude_locations", name: "Excluded Locations", type: "set", default: [],
+        description: "Prevent these locations from having an important item.",
+        keys: ["Badges", "Berry Trees", "HMs", "Route 101", "Route 102", "Route 103", "Route 104", "Route 110",
+          "Petalburg Woods", "Rusturf Tunnel", "Granite Cave", "Meteor Falls", "Mt. Chimney", "Mirage Tower"] }),
     ] },
     { name: "Game Options", collapsed: true, options: [
       option({ key: "progression_balancing", name: "Progression Balancing", type: "range", default: 50, min: 0, max: 99,
@@ -510,6 +519,14 @@ const EMERALD: OptionsLayout = {
         named: [{ value: 0, label: "disabled" }, { value: 50, label: "normal" }, { value: 99, label: "extreme" }] }),
       option({ key: "accessibility", name: "Accessibility", type: "choice", default: "full", description: "Set rules for reachability of your items/locations.",
         choices: [{ value: "full", label: "Full" }, { value: "minimal", label: "Minimal" }] }),
+      // options:
+      option({ key: "remove_roadblocks", name: "Remove Roadblocks", type: "set", default: [],
+        description: "Removes specific NPCs that normally stand in your way until certain events are completed.",
+        keys: ["Lilycove City Wailmer", "Aqua Hideout Grunts", "Route 110 Aqua Grunts", "Route 112 Magma Grunts",
+          "Route 119 Aqua Grunts", "Safari Zone Construction Workers", "Seafloor Cavern Aqua Grunt"] }),
+      option({ key: "dexsanity_encounter_types", name: "Dexsanity Encounter Types", type: "set",
+        default: ["Fishing", "Land", "Water"], description: "Determines which Dexsanity encounters are in logic.",
+        keys: ["Land", "Water", "Fishing"] }),
     ] },
   ],
 };

@@ -17,7 +17,8 @@ Early, and not released yet.
   rooms come back with Resume.
 - **Join:** paste an archipelago.gg room link or an address, then pick your name from the room's
   players.
-- **Make my player file** for any game the bundled Archipelago ships.
+- **Make my player file** for any game the bundled Archipelago ships, including list, set and dict
+  options such as starting items and excluded locations.
 - **Host a game** on archipelago.gg, with a share link, or on this computer: same Wi-Fi or a
   forwarded port 38281, with an optional password. A game hosted here stops when Pallago quits.
 - **Play a Pokémon Emerald patch.** A checklist covers RetroArch, its mGBA core, your ROM (plain or
@@ -34,7 +35,7 @@ Early, and not released yet.
 
 - Play for other emulated games.
 - Availability for other games. They show a plain "can't work this out" note.
-- Editing list, set and dict options in a player file. They keep their defaults.
+- Free-form list, set and dict options in a player file (plando, item links). They keep their defaults.
 - Chat, hints, item lists and a compact mode.
 - SNI (SNES games).
 - The archipelago.gg upload path is untested against the live site.
