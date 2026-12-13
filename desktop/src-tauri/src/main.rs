@@ -10,6 +10,9 @@ use pallago_core::api::{
     RecentRoom, RoomLookup, SessionView, TrackerFilter,
 };
 use pallago_core::seams::{HelperConfig, Os};
+// overlay:
+use pallago_core::api::{OverlayView, OverlayWidget};
+use pallago_core::seams::OverlayAssets;
 use pallago_core::{App, AppOptions};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -366,6 +369,57 @@ async fn is_world_file(app: State<'_, App>, path: String) -> Result<bool, String
     Ok(app.is_world_file(path).await)
 }
 
+// overlay:
+#[tauri::command]
+async fn overlay(app: State<'_, App>) -> Result<OverlayView, String> {
+    Ok(app.overlay().await)
+}
+
+#[tauri::command]
+async fn overlay_set(app: State<'_, App>, on: bool, port: u16) -> Result<OverlayView, String> {
+    Ok(app.overlay_set(on, port).await)
+}
+
+#[tauri::command]
+async fn overlay_set_widget(
+    app: State<'_, App>,
+    widget: String,
+    settings: OverlayWidget,
+) -> Result<OverlayView, String> {
+    Ok(app.overlay_set_widget(widget, settings).await)
+}
+
+#[tauri::command]
+async fn overlay_preview(app: State<'_, App>) -> Result<(), String> {
+    app.overlay_preview().await
+}
+
+#[tauri::command]
+async fn overlay_show_recap(app: State<'_, App>, show: bool) -> Result<OverlayView, String> {
+    Ok(app.overlay_show_recap(show).await)
+}
+
+#[tauri::command]
+async fn overlay_reset_session(app: State<'_, App>) -> Result<(), String> {
+    app.overlay_reset_session().await;
+    Ok(())
+}
+
+/// The overlay pages from the files the app bundles (in dev, Tauri reads `ui/dist` instead, so
+/// run `npm run build` there first).
+struct BundledPages(AppHandle);
+
+impl OverlayAssets for BundledPages {
+    fn get(&self, path: &str) -> Option<(Vec<u8>, String)> {
+        let asset = self.0.asset_resolver().get(path.to_string())?;
+        // Tauri answers a missing file with index.html; that is a missing file here.
+        if asset.mime_type.starts_with("text/html") && !path.ends_with(".html") {
+            return None;
+        }
+        Some((asset.bytes, asset.mime_type))
+    }
+}
+
 /// Called by the screens after they subscribe to `open-files`. Returns what arrived before.
 #[tauri::command]
 fn open_files_ready(open_files: State<'_, OpenFilesState>) -> Vec<String> {
@@ -463,6 +517,13 @@ fn main() {
             community_remove,
             community_show_after_dark,
             is_world_file,
+            // overlay:
+            overlay,
+            overlay_set,
+            overlay_set_widget,
+            overlay_preview,
+            overlay_show_recap,
+            overlay_reset_session,
         ])
         .setup(|app| {
             let data_dir = pallago_core::platform::default_app_data_dir()
@@ -478,6 +539,10 @@ fn main() {
                 helper,
                 sink: std::sync::Arc::new(WebviewSink(app.handle().clone())),
             });
+            // overlay: starts the server too, if the streamer left it on.
+            let overlay_core = core.clone();
+            let pages = std::sync::Arc::new(BundledPages(app.handle().clone()));
+            tauri::async_runtime::spawn(async move { overlay_core.start_overlay(pages).await });
             app.manage(core);
 
             // For evidence screenshots: force light or dark without changing the system setting.
