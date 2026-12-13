@@ -1,0 +1,113 @@
+# Builds the Windows installer, signs it with Azure Artifact Signing, verifies the signatures by installing it
+# and uninstalling it, and uploads the signed installer. Runs only from main or a v* tag, in the protected
+# `release` environment, never on pull requests. It signs in to Azure with GitHub OIDC, so no secret is stored.
+
+name: Windows signed build
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sign-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    name: Signed Windows installer
+    runs-on: windows-latest
+    timeout-minutes: 90
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PALLAGO_WIN_SIGN_ENDPOINT: https://eus.codesigning.azure.net/
+      PALLAGO_WIN_SIGN_ACCOUNT: bcraig-code-signing
+      PALLAGO_WIN_SIGN_PROFILE: ${{ vars.PALLAGO_WIN_SIGN_PROFILE }}
+      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+    steps:
+      # Without these the build would quietly fall back to an unsigned installer.
+      - name: Settings present
+        shell: pwsh
+        run: |
+          $missing = @('PALLAGO_WIN_SIGN_PROFILE', 'AZURE_CLIENT_ID', 'AZURE_TENANT_ID') |
+            Where-Object { -not [Environment]::GetEnvironmentVariable($_) }
+          if ($missing) { throw "missing: $($missing -join ', '). Set them as variables of the release environment." }
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Toolchain
+        working-directory: desktop
+        shell: bash
+        run: rustup toolchain install
+
+      # The slow runtime and Rust builds happen before the Azure sign-in, because the OIDC sign-in is short-lived.
+      # The signed pass then only re-signs and re-bundles.
+      - name: Build once, unsigned (warms the caches)
+        shell: pwsh
+        run: |
+          Remove-Item Env:PALLAGO_WIN_SIGN_ENDPOINT, Env:PALLAGO_WIN_SIGN_ACCOUNT, Env:PALLAGO_WIN_SIGN_PROFILE
+          packaging/build-tauri-windows.ps1
+
+      # Microsoft's signing dlib finds this session through DefaultAzureCredential (the Azure CLI credential).
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+
+      - name: Build and sign
+        shell: pwsh
+        run: |
+          # A stale unsigned installer must not be picked up.
+          Remove-Item build/installers/* -Recurse -Force -ErrorAction SilentlyContinue
+          $out = packaging/build-tauri-windows.ps1 6>&1 | Out-String
+          Write-Host $out
+          if ($out -match 'unsigned build') { throw 'the signed build printed "unsigned build"' }
+
+      - name: Verify signatures
+        shell: pwsh
+        run: |
+          function Assert-Signed([string]$Path) {
+            $sig = Get-AuthenticodeSignature $Path
+            Write-Host "$Path`n  Status: $($sig.Status)`n  Subject: $($sig.SignerCertificate.Subject)`n  Issuer: $($sig.SignerCertificate.Issuer)"
+            if ($sig.Status -ne 'Valid') { throw "$Path is not validly signed: $($sig.Status)" }
+          }
+          $installer = (Get-ChildItem build/installers -Filter '*-setup.exe').FullName
+          Assert-Signed $installer
+
+          # Silent install, as in installers.yml.
+          $p = Start-Process $installer -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode) { throw "installer exited $($p.ExitCode)" }
+          $dir = Join-Path $env:LOCALAPPDATA 'Pallago'
+          $exe = Get-ChildItem $dir -Filter '*.exe' -File | Where-Object Name -notlike 'uninstall*' | Select-Object -First 1
+          if (-not $exe) { throw "no app exe in $dir" }
+          Assert-Signed $exe.FullName
+          Assert-Signed (Join-Path $dir 'uninstall.exe')
+          Assert-Signed (Join-Path $dir 'python\python.exe')
+
+          $p = Start-Process (Join-Path $dir 'uninstall.exe') -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode) { throw "uninstaller exited $($p.ExitCode)" }
+          # The NSIS uninstaller re-runs itself from a temp copy, so wait for the app to go.
+          for ($i = 0; $i -lt 60 -and (Test-Path $exe.FullName); $i++) { Start-Sleep 1 }
+          if (Test-Path $exe.FullName) { throw 'the app is still installed' }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pallago-windows-x64-signed
+          path: |
+            build/installers/*-setup.exe
+            build/installers/SHA256SUMS-windows.txt
+          if-no-files-found: error
