@@ -292,3 +292,42 @@ describe("Host and drops", () => {
     expect(fake.calls.find((c) => c.method === "hostAdd")?.args).toEqual([["/home/player/Downloads/Bridge.yaml"]]);
   });
 });
+
+// library:
+describe("Library", () => {
+  const playOpened = (fake: Fake) => fake.calls.filter((c) => c.method === "playOpen").map((c) => c.args[0]);
+
+  it("opens from Home, rescans, and adds a folder", async () => {
+    const fake = start();
+    await fireEvent.click(await button(/Library/));
+    expect(await screen.findByRole("heading", { name: "Library" })).toBeTruthy();
+    await waitFor(() => expect(fake.calls.some((c) => c.method === "libraryRescan")).toBe(true));
+    expect(screen.getByText(/Add the folders where you keep your ROMs/)).toBeTruthy();
+    await fireEvent.click(await button("Add folder…"));
+    expect(await screen.findByText("/home/player/ROMs")).toBeTruthy();
+    expect(fake.calls.find((c) => c.method === "libraryAddFolder")?.args).toEqual(["/home/player/ROMs"]);
+  });
+
+  it("plays the remembered patch", async () => {
+    const fake = start("libraryPlay", "library");
+    expect(await screen.findByText("Patch: AP_12345_P1_Bridge.apemerald")).toBeTruthy();
+    await fireEvent.click(await button("Play Pokemon Emerald"));
+    await waitFor(() => expect(playOpened(fake)).toEqual(["/home/player/Downloads/AP_12345_P1_Bridge.apemerald"]));
+    expect(fake.calls.some((c) => c.method === "pickFiles")).toBe(false);
+  });
+
+  it("asks for the patch when none is remembered", async () => {
+    const fake = start("libraryMixed", "library");
+    await fireEvent.click(await button("Play Pokemon Emerald"));
+    await waitFor(() => expect(playOpened(fake)).toEqual(["/home/player/Downloads/AP_12345_P1_Bridge.apemerald"]));
+    expect(fake.calls.find((c) => c.method === "pickFiles")?.args).toEqual(["Choose your Pokemon Emerald patch file", ["apemerald"], false]);
+  });
+
+  it("lists unrecognised files and counts the rest", async () => {
+    start("libraryUnrecognised", "library");
+    expect(await screen.findByText("UNRECOGNISED FILES")).toBeTruthy();
+    expect(screen.getByText("Homebrew 001.gba")).toBeTruthy();
+    expect(screen.getByText("and 20 more")).toBeTruthy();
+    expect(await screen.findByText(/Found 3 ROMs · 120 unrecognised files/)).toBeTruthy();
+  });
+});

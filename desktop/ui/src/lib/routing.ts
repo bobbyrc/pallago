@@ -6,7 +6,9 @@ export type Destination =
   | { kind: "join"; resume: RecentRoom | null }
   | { kind: "playerFile" }
   | { kind: "host" }
-  | { kind: "play"; path: string };
+  | { kind: "play"; path: string }
+  // library:
+  | { kind: "library" };
 
 // chat:
 /** The tracker window's middle pane, picked in the sidebar. */

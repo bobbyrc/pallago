@@ -4,6 +4,10 @@ Run from the Archipelago directory (or with it on PYTHONPATH). Each command prin
 
   catalog.py games
       -> {"version": "0.6.9", "games": ["A Link to the Past", ...]}
+  catalog.py roms
+      -> {"version": "0.6.9", "games": [{"game", "hashes": [md5, ...], "patch_file_endings": [".aplttp"],
+          "rom_file_ending": ".sfc"}, ...]}: every game Archipelago patches a ROM for, and the base ROM's MD5s
+          ([] when Archipelago can't check it).
   catalog.py options <game>
       -> {"game": "...", "groups": [{"name": "Game Options", "collapsed": false, "options": [OPTION, ...]}, ...]}
       OPTION = {"key", "name", "description", "type", "default", ...}, where type is one of
@@ -40,6 +44,25 @@ def list_games() -> dict:
     from Utils import __version__
     names = sorted((n for n, w in load_worlds().items() if not w.hidden), key=str.casefold)
     return {"version": __version__, "games": names}
+
+
+def list_roms() -> dict:
+    from Utils import __version__
+    from worlds.Files import AutoPatchRegister
+    load_worlds()
+    games: dict[str, dict] = {}
+    # file_endings, not patch_types: patch_types keeps one class per game, so Red and Blue would lose Red.
+    for ending, patch in sorted(AutoPatchRegister.file_endings.items()):
+        entry = games.setdefault(patch.game, {"game": patch.game, "hashes": [], "patch_file_endings": [],
+                                              "rom_file_ending": getattr(patch, "result_file_ending", "")})
+        known = getattr(patch, "hash", None)
+        for md5 in [known] if isinstance(known, str) else (known or []):
+            if md5 not in entry["hashes"]:
+                entry["hashes"].append(md5)
+        entry["patch_file_endings"].append(ending)
+    for entry in games.values():
+        entry["hashes"].sort()
+    return {"version": __version__, "games": sorted(games.values(), key=lambda g: g["game"].casefold())}
 
 
 def option_keys(option, world, groups: bool) -> list[str]:
@@ -169,11 +192,13 @@ def validate(text: str) -> str | None:
 def run(argv: list[str], stdin) -> dict:
     if argv[:1] == ["games"]:
         return list_games()
+    if argv[:1] == ["roms"]:
+        return list_roms()
     if argv[:1] == ["options"] and len(argv) == 2:
         return game_options(argv[1])
     if argv[:1] == ["write"]:
         return write(json.load(stdin))
-    raise SystemExit("usage: catalog.py games | options <game> | write < request.json")
+    raise SystemExit("usage: catalog.py games | roms | options <game> | write < request.json")
 
 
 if __name__ == "__main__":

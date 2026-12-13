@@ -2,7 +2,7 @@
 // screen and state can be seen in a plain browser. `scenario` picks the script; see README.md.
 import type {
   Backend, ChecklistItem, FileDrop, GameOption, HostPlayer, HostRoute, HostView, JsonValue, LaunchStepView,
-  OptionsLayout, PallagoEvent, PatchInfo, PlayerFileDraft, PlayView, RecentRoom, RoomLookup,
+  LibraryGame, LibraryView, OptionsLayout, PallagoEvent, PatchInfo, PlayerFileDraft, PlayView, RecentRoom, RoomLookup,
   SessionView, Shell, TrackerFilter,
 } from "../api";
 import { emeraldActivity, emeraldChat, emeraldHints, emeraldItems, emeraldRegions, filterRegions } from "./sample";
@@ -37,6 +37,8 @@ export class Fake {
   private hostView: HostView = { players: [], problems: [], phase: { kind: "collecting" }, busy: false };
   private playView: PlayView | null = null;
   private roomAddress = "";
+  // library:
+  private libraryView: LibraryView;
   private timers = new Set<ReturnType<typeof setTimeout>>();
   readonly scenario: string;
   private delayMs: number;
@@ -51,6 +53,7 @@ export class Fake {
     this.delayMs = config.delayMs ?? 400;
     this.hold = config.hold ?? "";
     this.now = config.now ?? Date.now;
+    this.libraryView = initialLibrary(this.scenario);
     this.backend = this.makeBackend();
     this.shell = this.makeShell();
   }
@@ -364,6 +367,35 @@ export class Fake {
         fake.emit({ kind: "session", value: fake.session });
       },
 
+      // library: a rescan takes one step; hold=scan keeps it scanning.
+      async library() { return structuredClone(fake.libraryView); },
+      async libraryAddFolder(path) {
+        fake.record("libraryAddFolder", [path]);
+        if (!fake.libraryView.folders.includes(path)) fake.libraryView.folders.push(path);
+        await this.libraryRescan();
+      },
+      async libraryRemoveFolder(path) {
+        fake.record("libraryRemoveFolder", [path]);
+        const folders = fake.libraryView.folders.filter((f) => f !== path);
+        const inside = (p: string | null) => p !== null && folders.every((f) => !p.startsWith(f));
+        fake.libraryView = {
+          ...fake.libraryView, folders,
+          games: fake.libraryView.games.map((g) => (inside(g.rom) ? { ...g, rom: null, playReady: false } : g)),
+          unrecognised: fake.libraryView.unrecognised.filter((p) => !inside(p)),
+        };
+        fake.libraryView.unrecognisedCount = folders.length ? fake.libraryView.unrecognisedCount : 0;
+        await this.libraryRescan();
+      },
+      async libraryRescan() {
+        fake.record("libraryRescan", []);
+        if (fake.libraryView.scanning) return;
+        fake.libraryView = { ...fake.libraryView, scanning: true };
+        fake.emit({ kind: "library", value: fake.libraryView });
+        await fake.wait(1, "scan");
+        fake.libraryView = { ...fake.libraryView, scanning: false };
+        fake.emit({ kind: "library", value: fake.libraryView });
+      },
+
       onEvent(handler) {
         fake.handlers.add(handler);
         return () => fake.handlers.delete(handler);
@@ -416,6 +448,11 @@ export class Fake {
       onFileDrop(handler) {
         fake.dropHandlers.add(handler);
         return () => fake.dropHandlers.delete(handler);
+      },
+      // library:
+      async pickFolder(title) {
+        fake.record("pickFolder", [title]);
+        return s === "cancel" ? null : "/home/player/ROMs";
       },
       onWindowFocus(handler) {
         // The browser's own focus event stands in for the window becoming active again.
@@ -554,4 +591,41 @@ function genericLayout(game: string): OptionsLayout {
     common: [option({ key: "goal", name: "Goal", type: "choice", default: 0, description: "What you need to do to finish.", choices: [{ value: 0, label: "Default" }] })],
     more: [],
   };
+}
+
+// library: the games Archipelago patches a ROM for, as `catalog.py roms` lists them on the pinned version.
+const LIBRARY_GAMES: [string, string][] = [
+  ["A Link to the Past", ".aplttp"], ["Castlevania - Circle of the Moon", ".apcvcotm"], ["Castlevania 64", ".apcv64"],
+  ["EarthBound", ".apeb"], ["Gauntlet Legends", ".apgl"], ["Kirby's Dream Land 3", ".apkdl3"],
+  ["Links Awakening DX", ".apladx"], ["Lufia II Ancient Cave", ".apl2ac"], ["Mario & Luigi Superstar Saga", ".apmlss"],
+  ["Mega Man 2", ".apmm2"], ["Mega Man 3", ".apmm3"], ["MegaMan Battle Network 3", ".apbn3"],
+  ["Pokemon Emerald", ".apemerald"], ["Pokemon Red and Blue", ".apblue"], ["SMZ3", ".apsmz3"],
+  ["Super Mario Land 2", ".apsml2"], ["Super Mario World", ".apsmw"], ["Super Metroid", ".apsm"],
+  ["The Legend of Zelda", ".aptloz"], ["Yoshi's Island", ".apyi"], ["Yu-Gi-Oh! 2006", ".apygo06"],
+];
+
+/** Scenarios: none (no folders), `libraryMixed`, `libraryPlay` (Emerald's patch remembered), `libraryUnrecognised`. */
+function initialLibrary(scenario: string): LibraryView {
+  const games: LibraryGame[] = LIBRARY_GAMES.map(([name, ending]) => ({
+    name, checkable: true, rom: null, playReady: false, patch: null, patchFileEndings: [ending],
+  }));
+  const view: LibraryView = { folders: [], scanning: false, games, error: null, unrecognised: [], unrecognisedCount: 0 };
+  if (!scenario.startsWith("library")) return view;
+  const roms: Record<string, string> = {
+    "Pokemon Emerald": "/home/player/ROMs/GBA/Pokemon - Emerald Version (USA, Europe).gba",
+    "A Link to the Past": "/home/player/ROMs/SNES/Zelda no Densetsu - Kamigami no Triforce (Japan).sfc",
+    "Super Metroid": "/Volumes/Backup/Games/Super Metroid (Japan, USA) (En,Ja).sfc",
+  };
+  view.folders = ["/home/player/ROMs", "/Volumes/Backup/Games"];
+  for (const game of games) {
+    game.rom = roms[game.name] ?? null;
+    game.playReady = game.name === "Pokemon Emerald";
+    if (game.playReady && scenario === "libraryPlay") game.patch = "/home/player/Downloads/AP_12345_P1_Bridge.apemerald";
+  }
+  const unrecognised = scenario === "libraryUnrecognised"
+    ? Array.from({ length: 120 }, (_, i) => `/Volumes/Backup/Games/Unsorted/Homebrew ${String(i + 1).padStart(3, "0")}.gba`)
+    : ["/home/player/ROMs/SNES/Chrono Trigger (USA).sfc", "/home/player/ROMs/GBA/Pokemon - FireRed Version (USA).gba"];
+  view.unrecognised = unrecognised.slice(0, 100);
+  view.unrecognisedCount = unrecognised.length;
+  return view;
 }

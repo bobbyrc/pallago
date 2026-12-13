@@ -29,18 +29,18 @@ npm run e2e                 # screenshots into screenshots/, axe checks, keyboar
 
 | Parameter | Values |
 |---|---|
-| `screen` | `home` (default), `join`, `playerFile`, `host`, `play`, `tracker` |
+| `screen` | `home` (default), `join`, `playerFile`, `host`, `play`, `tracker`, `library` |
 | `appearance` | `light`, `dark`; otherwise the system's `prefers-color-scheme` |
 | `scenario` | see below |
 | `delay` | ms per scripted step (default 400) |
-| `hold` | a step that never finishes, to show a progress state: `lookUp`, `join`, `catalog`, `options`, `save`, `reading`, `creating`, `uploading`, `starting`, `open`, `core`, `rom`, `patch`, `retroArch`, `link` |
+| `hold` | a step that never finishes, to show a progress state: `lookUp`, `join`, `catalog`, `options`, `save`, `reading`, `creating`, `uploading`, `starting`, `open`, `core`, `rom`, `patch`, `retroArch`, `link`, `scan` |
 | `os` | `macos`, `windows`, `linux`: overrides the OS for the host screen's firewall sentence |
 
 Scenarios: `recent`, `notPatch` and `cancel` (Home and file pickers); `single` and `password`
 (Join); `working`, `off`, `finished`, `reconnecting` and `quiet` (tracker); `catalogError`,
 `optionsError`, `draft` and `saveError` (player file); `broken` and `hostFails` (host);
 `ready`, `noServer`, `unsupported`, `openError`, `wrongRom`, `coreError`, `launch` and
-`launchFails` (play).
+`launchFails` (play); `libraryMixed`, `libraryPlay` and `libraryUnrecognised` (library).
 
 Join behaves by what is typed: a link whose room id contains `missing` is not found, a bare
 `host:port` asks for a name, and any name other than Bridge or Mara is refused.

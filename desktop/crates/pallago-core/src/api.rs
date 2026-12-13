@@ -17,6 +17,8 @@ pub enum Event {
     Session(SessionView),
     Host(HostView),
     Play(PlayView),
+    // library:
+    Library(LibraryView),
 }
 
 pub trait EventSink: Send + Sync + 'static {
@@ -388,6 +390,42 @@ pub struct PlayView {
     pub retroarch_closed: bool,
 }
 
+// library:
+// ---------- Library ----------
+
+/// One game Archipelago patches a ROM for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryGame {
+    pub name: String,
+    /// False when Archipelago knows no checksum for its ROM, so no file can be matched.
+    pub checkable: bool,
+    /// The matched ROM's path; None for no ROM.
+    pub rom: Option<String>,
+    /// Play supports the game and its ROM is found.
+    pub play_ready: bool,
+    /// The patch file last opened for this game, while it still exists.
+    pub patch: Option<String>,
+    /// Like ".apemerald", for the patch picker.
+    pub patch_file_endings: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryView {
+    /// The ROM folders the player added, in the order added.
+    pub folders: Vec<String>,
+    pub scanning: bool,
+    /// Alphabetical. Empty until the first scan has the game list.
+    pub games: Vec<LibraryGame>,
+    /// Why the game list couldn't be had, shown in its place.
+    pub error: Option<String>,
+    /// Files with a ROM ending that match no game, at most 100.
+    pub unrecognised: Vec<String>,
+    /// All of them, counting those past the first 100.
+    pub unrecognised_count: usize,
+}
+
 // ---------- Commands ----------
 
 /// Everything the screens can ask for. Paths are absolute, as plain strings. File and folder
@@ -451,4 +489,13 @@ pub trait Backend {
     // chat:
     /// Sends a chat line or a server command ("!hint ...") to the room.
     async fn say(&self, text: String) -> Result<(), String>;
+
+    // library: State arrives as `Event::Library`.
+    async fn library(&self) -> LibraryView;
+    /// Remembers the folder, then rescans.
+    async fn library_add_folder(&self, path: String);
+    /// Forgets the folder and the ROMs remembered inside it, then rescans.
+    async fn library_remove_folder(&self, path: String);
+    /// Scans the folders again. Asked while a scan runs, it returns at once and that scan runs once more.
+    async fn library_rescan(&self);
 }

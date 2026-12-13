@@ -292,6 +292,30 @@ async fn say(app: State<'_, App>, text: String) -> Result<(), String> {
     app.say(text).await
 }
 
+// library:
+#[tauri::command]
+async fn library(app: State<'_, App>) -> Result<pallago_core::api::LibraryView, String> {
+    Ok(app.library().await)
+}
+
+#[tauri::command]
+async fn library_add_folder(app: State<'_, App>, path: String) -> Result<(), String> {
+    app.library_add_folder(path).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn library_remove_folder(app: State<'_, App>, path: String) -> Result<(), String> {
+    app.library_remove_folder(path).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn library_rescan(app: State<'_, App>) -> Result<(), String> {
+    app.library_rescan().await;
+    Ok(())
+}
+
 /// Called by the screens after they subscribe to `open-files`. Returns what arrived before.
 #[tauri::command]
 fn open_files_ready(open_files: State<'_, OpenFilesState>) -> Vec<String> {
@@ -375,6 +399,11 @@ fn main() {
             play_set_password,
             // chat:
             say,
+            // library:
+            library,
+            library_add_folder,
+            library_remove_folder,
+            library_rescan,
         ])
         .setup(|app| {
             let data_dir = pallago_core::platform::default_app_data_dir()

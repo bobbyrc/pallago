@@ -13,7 +13,7 @@ Early, and not released yet.
 
 **Works today**
 
-- **Home:** drop a patch file, or choose Join a game, Make my player file or Host a game. Recent
+- **Home:** drop a patch file, or choose Join a game, Make my player file, Host a game or Library. Recent
   rooms come back with Resume.
 - **Join:** paste an archipelago.gg room link or an address, then pick your name from the room's
   players.
@@ -27,6 +27,10 @@ Early, and not released yet.
   and joins the tracker. Verified end to end on macOS with a real game: items sent from the room
   arrive in game, and checks made in game show on the tracker. Closing RetroArch stops the link and
   brings Play back with Play again.
+- **Library:** every game Archipelago patches a ROM for, with whether your ROM is found and whether
+  Play supports it. Add ROM folders and Pallago finds the right base ROMs in them by checksum (read
+  only; zipped and headered ROMs aren't matched), so Play's ROM step fills in by itself. A Play
+  button reopens the last patch for the game, or asks for one.
 - **Tracker:** checks by region, Available / All / Done filters, an Activity list, light and dark
   appearance, reconnect with back-off. The window title shows the room.
 - **Items, Hints and Chat** beside the tracker: received items with counts and senders, hints for

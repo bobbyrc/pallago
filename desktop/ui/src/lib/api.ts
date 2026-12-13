@@ -13,7 +13,9 @@ export type JsonValue = null | boolean | number | string | JsonValue[] | { [key:
 export type PallagoEvent =
   | { kind: "session"; value: SessionView }
   | { kind: "host"; value: HostView }
-  | { kind: "play"; value: PlayView };
+  | { kind: "play"; value: PlayView }
+  // library:
+  | { kind: "library"; value: LibraryView };
 
 // ---------- Session and tracker ----------
 
@@ -269,6 +271,38 @@ export interface PlayView {
   retroarchClosed: boolean;
 }
 
+// library:
+// ---------- Library ----------
+
+/** One game Archipelago patches a ROM for. */
+export interface LibraryGame {
+  name: string;
+  /** False when Archipelago knows no checksum for its ROM, so no file can be matched. */
+  checkable: boolean;
+  /** The matched ROM's path; null for no ROM. */
+  rom: string | null;
+  /** Play supports the game and its ROM is found. */
+  playReady: boolean;
+  /** The patch file last opened for this game, while it still exists. */
+  patch: string | null;
+  /** Like ".apemerald", for the patch picker. */
+  patchFileEndings: string[];
+}
+
+export interface LibraryView {
+  /** The ROM folders the player added, in the order added. */
+  folders: string[];
+  scanning: boolean;
+  /** Alphabetical. Empty until the first scan has the game list. */
+  games: LibraryGame[];
+  /** Why the game list couldn't be had, shown in its place. */
+  error: string | null;
+  /** Files with a ROM ending that match no game, at most 100. */
+  unrecognised: string[];
+  /** All of them, counting those past the first 100. */
+  unrecognisedCount: number;
+}
+
 // ---------- Commands ----------
 
 /** Everything the screens can ask the Rust side for. Paths are absolute strings. */
@@ -324,6 +358,15 @@ export interface Backend {
   /** Sends a chat line or a server command ("!hint ...") to the room. */
   say(text: string): Promise<void>;
 
+  // library: State arrives as the "library" event.
+  library(): Promise<LibraryView>;
+  /** Remembers the folder, then rescans. */
+  libraryAddFolder(path: string): Promise<void>;
+  /** Forgets the folder and the ROMs remembered inside it, then rescans. */
+  libraryRemoveFolder(path: string): Promise<void>;
+  /** Scans the folders again. Asked while a scan runs, it resolves at once and that scan runs once more. */
+  libraryRescan(): Promise<void>;
+
   /** Subscribe to snapshots; returns an unsubscribe function. */
   onEvent(handler: (event: PallagoEvent) => void): () => void;
 }
@@ -350,4 +393,7 @@ export interface Shell {
   onWindowFocus(handler: () => void): () => void;
   /** Sets the native window title: the room name in a room, else "Pallago". A no-op in a browser. */
   setWindowTitle(title: string): Promise<void>;
+  // library:
+  /** null when the player cancels. */
+  pickFolder(title: string): Promise<string | null>;
 }
