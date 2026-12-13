@@ -80,6 +80,11 @@ function tauriBackend(): Backend {
     playSetPassword: (password) => c("playSetPassword", { password }),
     // chat:
     say: (text) => c("say", { text }),
+    // library:
+    library: () => c("library"),
+    libraryAddFolder: (path) => c("libraryAddFolder", { path }),
+    libraryRemoveFolder: (path) => c("libraryRemoveFolder", { path }),
+    libraryRescan: () => c("libraryRescan"),
     onEvent(handler) {
       // Every event arrives on one Tauri event, `pallago`, with the serialized `{kind, value}` as payload.
       const stop = listen<PallagoEvent>("pallago", (e) => handler(e.payload));
@@ -131,6 +136,10 @@ function tauriShell(): Shell {
         handler(drop);
       });
       return () => void stop.then((unlisten) => unlisten());
+    },
+    // library:
+    async pickFolder(title) {
+      return paths(await invoke("plugin:dialog|open", { options: { title, multiple: false, directory: true } }))?.[0] ?? null;
     },
   };
 }

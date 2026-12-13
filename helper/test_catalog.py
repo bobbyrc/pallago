@@ -26,6 +26,27 @@ class ListGames(unittest.TestCase):
         self.assertRegex(reply["version"], r"^\d+\.\d+\.\d+$")
 
 
+class Roms(unittest.TestCase):
+    def test_lists_each_patch_game_with_its_base_rom(self):
+        reply = catalog.list_roms()
+        self.assertRegex(reply["version"], r"^\d+\.\d+\.\d+$")
+        games = {g["game"]: g for g in reply["games"]}
+        self.assertEqual(games["Pokemon Emerald"], {
+            "game": "Pokemon Emerald", "hashes": ["605b89b67018abcea91e693a4dd25be3"],
+            "patch_file_endings": [".apemerald"], "rom_file_ending": ".gba"})
+        self.assertEqual(games["A Link to the Past"]["hashes"], ["03a63945398191337e896e5771f77173"])
+        self.assertEqual(games["A Link to the Past"]["rom_file_ending"], ".sfc")
+        self.assertEqual(games["Super Metroid"]["hashes"], ["21f3e98df4780ee1c667b84e57d88675"])
+        self.assertEqual(games["Super Metroid"]["rom_file_ending"], ".sfc")
+        # Red and Blue share one game name; both versions' ROMs count.
+        red_blue = games["Pokemon Red and Blue"]
+        self.assertEqual(red_blue["hashes"], ["3d45c1ee9abd5738df46d2bdda8b57dc", "50927e843568814f7ed45ec4f944bd8b"])
+        self.assertEqual(red_blue["patch_file_endings"], [".apblue", ".apred"])
+        self.assertEqual(red_blue["rom_file_ending"], ".gb")
+        names = [g["game"] for g in reply["games"]]
+        self.assertEqual(names, sorted(names, key=str.casefold))
+
+
 class Options(unittest.TestCase):
     def test_emerald_schema(self):
         opts = options_by_key("Pokemon Emerald")

@@ -206,4 +206,18 @@ export const states: State[] = [
     } },
   { name: "tracker-chat-quiet", query: "screen=tracker&scenario=quiet",
     reach: async (p) => { await p.getByRole("button", { name: /^Chat/ }).click(); await expect(p.getByText("Messages from the room")).toBeVisible(); } },
+
+  // library:
+  { name: "library-empty", query: "screen=library",
+    reach: async (p) => { await expect(p.getByText(/Add the folders/)).toBeVisible(); await expect(p.getByLabel("Scanning")).toHaveCount(0); } },
+  { name: "library-scanning", query: "screen=library&scenario=libraryMixed&hold=scan",
+    reach: (p) => expect(p.getByText("Looking for ROMs…")).toBeVisible() },
+  { name: "library-mixed", query: "screen=library&scenario=libraryMixed",
+    reach: (p) => expect(p.getByText(/^Found 3 ROMs/)).toBeVisible() },
+  { name: "library-play", query: "screen=library&scenario=libraryPlay",
+    reach: async (p) => { await expect(p.getByText(/^Found 3 ROMs/)).toBeVisible(); await p.getByRole("button", { name: "Play Pokemon Emerald" }).scrollIntoViewIfNeeded(); } },
+  { name: "library-unrecognised", query: "screen=library&scenario=libraryUnrecognised",
+    reach: async (p) => { await expect(p.getByText(/^Found 3 ROMs/)).toBeVisible(); await p.getByText("and 20 more").scrollIntoViewIfNeeded(); } },
+  { name: "library-zip", query: "screen=library&scenario=libraryMixed",
+    reach: async (p) => { await expect(p.getByText(/^Found 3 ROMs/)).toBeVisible(); await p.getByText(/in SNES\.zip · header removed/).scrollIntoViewIfNeeded(); } },
 ];

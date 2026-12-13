@@ -15,6 +15,8 @@
   import Items from "./screens/Items.svelte";
   import Hints from "./screens/Hints.svelte";
   import Chat from "./screens/Chat.svelte";
+  // library:
+  import Library from "./screens/Library.svelte";
 
   let { connection, screen = "home" }: { connection: Connection; screen?: string } = $props();
   // svelte-ignore state_referenced_locally
@@ -26,6 +28,8 @@
     playerFile: { kind: "playerFile" },
     host: { kind: "host" },
     play: { kind: "play", path: SAMPLE_PATCH },
+    // library:
+    library: { kind: "library" },
   };
 
   let session = $state<SessionView | null>(null);
@@ -91,6 +95,8 @@
         <PlayerFile {backend} {shell} onDone={back} />
       {:else if destination.kind === "host"}
         <Host {backend} {shell} {status} onDone={back} />
+      {:else if destination.kind === "library"}
+        <Library {backend} {shell} onPlay={(path) => (destination = { kind: "play", path })} onDone={back} />
       {:else}
         <Play {backend} {shell} path={destination.path} onDone={back} />
       {/if}
@@ -113,7 +119,8 @@
         onPatch={(path) => (destination = { kind: "play", path })}
         onJoin={(resume) => (destination = { kind: "join", resume })}
         onPlayerFile={() => (destination = { kind: "playerFile" })}
-        onHost={() => (destination = { kind: "host" })} />
+        onHost={() => (destination = { kind: "host" })}
+        onLibrary={() => (destination = { kind: "library" })} />
     {/if}
   </main>
 </div>

@@ -12,6 +12,7 @@ use crate::availability::{AvailabilityService, HelperLaunch, REPLY_DEADLINE};
 use crate::catalog::{self, Catalog, CatalogError, CatalogRun, GameOptions};
 use crate::helper::Availability;
 use crate::host::{HostLaunch, HostService};
+use crate::library::{self, LibraryState};
 use crate::platform::{self, RetroArchPaths};
 use crate::play_checklist::{
     PatchInfo as OpenPatch, PlaySetup, RomCheck, can_play, play_address, play_checklist,
@@ -115,6 +116,10 @@ struct Inner {
     client: Arc<ApClient>,
     host: Arc<HostService>,
     supervisor: Arc<PlaySupervisor>,
+    // library:
+    library_run: Option<CatalogRun>,
+    library_cache: Option<PathBuf>,
+    library: Mutex<LibraryState>,
 }
 
 /// The app as the screens see it. Cheap to clone: every clone shares the same state.
@@ -161,6 +166,27 @@ impl App {
             });
             Some(Catalog::new(cache, run))
         });
+
+        // library: catalog.py roms, cached beside the game list.
+        let library_run = helper
+            .as_ref()
+            .and_then(|h| match deps.catalog_run.clone() {
+                Some(run) => Some(run),
+                None if script_exists(h, "catalog.py") => {
+                    Some(catalog::live_runner(h.running("catalog.py")))
+                }
+                None => None,
+            });
+        let library_cache = helper
+            .as_ref()
+            .and_then(catalog::archipelago_version)
+            .map(|v| {
+                data_dir
+                    .join("cache")
+                    .join("catalog")
+                    .join(v)
+                    .join("roms.json")
+            });
 
         let Deps {
             os,
@@ -242,6 +268,9 @@ impl App {
                 client,
                 host,
                 supervisor,
+                library_run,
+                library_cache,
+                library: Mutex::new(LibraryState::default()),
             }
         });
         App { inner }
@@ -567,6 +596,12 @@ impl Inner {
             return Err(play_script_error(&lines).unwrap_or_else(|| GENERIC_PLAY_ERROR.to_string()));
         };
         let remembered = lock(&self.settings).roms.get(&rom_key(&info)).cloned();
+        // library: the Library's Play button reopens the last patch per game.
+        self.update_settings(|settings| {
+            settings
+                .recent_patches
+                .insert(info.game.clone(), path.clone());
+        });
         let path = PathBuf::from(&path);
         {
             let mut open_patch = lock(&self.open_patch);
@@ -952,6 +987,122 @@ impl Backend for App {
         }
         self.inner.client.say(text.to_string()).await
     }
+
+    // library:
+    async fn library(&self) -> api::LibraryView {
+        self.inner.library_view()
+    }
+
+    async fn library_add_folder(&self, path: String) {
+        self.inner.update_settings(|settings| {
+            if !settings.rom_folders.contains(&path) {
+                settings.rom_folders.push(path);
+            }
+        });
+        self.inner.library_rescan().await;
+    }
+
+    async fn library_remove_folder(&self, path: String) {
+        self.inner.update_settings(|settings| {
+            settings.rom_folders.retain(|folder| *folder != path);
+            library::forget_under(
+                &mut settings.roms,
+                &mut settings.rom_copies,
+                Path::new(&path),
+            );
+        });
+        self.inner.library_rescan().await;
+    }
+
+    async fn library_rescan(&self) {
+        self.inner.library_rescan().await;
+    }
+}
+
+// library:
+impl Inner {
+    fn library_view(&self) -> api::LibraryView {
+        let (folders, roms, copies, patches) = {
+            let settings = lock(&self.settings);
+            (
+                settings.rom_folders.clone(),
+                settings.roms.clone(),
+                settings.rom_copies.clone(),
+                settings.recent_patches.clone(),
+            )
+        };
+        library::view(
+            &lock(&self.library),
+            &folders,
+            &roms,
+            &copies,
+            &patches,
+            self.os,
+        )
+    }
+
+    fn emit_library(&self) {
+        self.sink.emit(Event::Library(self.library_view()));
+    }
+
+    /// Fetches the game list once, then scans the folders off the async threads. One scan at a
+    /// time: a call while one runs only asks it to run once more.
+    async fn library_rescan(&self) {
+        if !lock(&self.library).begin() {
+            return;
+        }
+        self.emit_library();
+        loop {
+            let games = lock(&self.library).games.clone();
+            let games = match games {
+                Some(games) => Ok(games),
+                None => match self.library_run.as_ref() {
+                    None => Err(library::NO_HELPER.to_string()),
+                    Some(run) => library::rom_games(run, self.library_cache.as_deref())
+                        .await
+                        .map_err(|e| {
+                            eprintln!("pallago: couldn't list the Library's games: {e:?}");
+                            e.message()
+                        }),
+                },
+            };
+            match games {
+                Ok(games) => {
+                    let targets = library::targets(&games);
+                    let folders: Vec<PathBuf> = lock(&self.settings)
+                        .rom_folders
+                        .iter()
+                        .map(PathBuf::from)
+                        .collect();
+                    let copies_dir = self.data_dir.join("roms");
+                    let (found, unrecognised) = tokio::task::spawn_blocking(move || {
+                        let scan = library::scan(&folders, &targets);
+                        let found = library::resolve(scan.found, &targets, &copies_dir);
+                        (found, scan.unrecognised)
+                    })
+                    .await
+                    .unwrap_or_default();
+                    self.update_settings(|settings| {
+                        library::remember(
+                            &mut settings.roms,
+                            &mut settings.rom_copies,
+                            &found,
+                            &settings.rom_folders,
+                        )
+                    });
+                    let mut state = lock(&self.library);
+                    state.games = Some(games);
+                    state.error = None;
+                    state.unrecognised = unrecognised;
+                }
+                Err(message) => lock(&self.library).error = Some(message),
+            }
+            if !lock(&self.library).finish() {
+                break;
+            }
+        }
+        self.emit_library();
+    }
 }
 
 #[cfg(test)]
@@ -988,6 +1139,8 @@ mod tests {
     const NO_HELPER_PATCH: &str = "Pallago's helper isn't installed, so it can't read patch files.";
     const CORE_INSTALL_FAILED: &str = "Couldn't install it automatically. Open RetroArch, choose Load Core, then Download a Core, and pick “Nintendo - Game Boy Advance (mGBA)”.";
     const RETROARCH: &str = "/fake/retroarch";
+    // library: the MD5 of "library rom".
+    const LIBRARY_ROM: &str = "6f2dacf5bcb6d453fb8fc0490f89697f";
 
     /// Keeps every event the app emits, in order.
     #[derive(Default)]
@@ -1017,6 +1170,13 @@ mod tests {
         fn last_play(&self) -> Option<PlayView> {
             lock(&self.0).iter().rev().find_map(|e| match e {
                 Event::Play(v) => Some(v.clone()),
+                _ => None,
+            })
+        }
+
+        fn last_library(&self) -> Option<api::LibraryView> {
+            lock(&self.0).iter().rev().find_map(|e| match e {
+                Event::Library(v) => Some(v.clone()),
                 _ => None,
             })
         }
@@ -1144,9 +1304,10 @@ mod tests {
                             return Some(vec![json!({"ok": false, "error": "That file isn't a patch."}).to_string()]);
                         }
                         let server = if path.contains("linked") { ADDRESS } else { "" };
+                        let base = if path.contains("library") { LIBRARY_ROM } else { "" };
                         Some(vec![json!({
                             "game": "Pokemon Emerald", "player_name": "Bridge", "server": server,
-                            "base_checksum": "", "result_file_ending": ".gba",
+                            "base_checksum": base, "result_file_ending": ".gba",
                         })
                         .to_string()])
                     }
@@ -1188,6 +1349,11 @@ mod tests {
              _input: Option<Vec<u8>>|
              -> BoxFuture<'static, Result<Vec<u8>, CatalogError>> {
                 let reply = match arguments.first().map(String::as_str) {
+                    Some("roms") => json!({"version": "0.6.3", "games": [
+                        {"game": "Pokemon Emerald", "hashes": [LIBRARY_ROM],
+                         "patch_file_endings": [".apemerald"], "rom_file_ending": ".gba"},
+                        {"game": "Mystery", "hashes": [], "patch_file_endings": [".apmystery"], "rom_file_ending": ".sfc"},
+                    ]}),
                     Some("games") => {
                         json!({"version": "0.6.3", "games": ["Pokemon Emerald", "Other"]})
                     }
@@ -2043,5 +2209,98 @@ mod tests {
         let setup = lock(&app.inner.open_patch).as_ref().unwrap().setup.clone();
         assert_eq!(setup.password, "hunter2");
         app.shutdown();
+    }
+
+    // library:
+    #[tokio::test]
+    async fn play_open_remembers_the_patch_per_game() {
+        let dir = temp_dir("library-patch");
+        let parts = Parts::new(&dir);
+        let app = new_app(&dir, Some(make_helper(&dir)), &Recorder::new(), &parts);
+        app.play_open("/patches/open.apemerald".into())
+            .await
+            .unwrap();
+        assert_eq!(
+            lock(&app.inner.settings).recent_patches,
+            BTreeMap::from([(
+                "Pokemon Emerald".to_string(),
+                "/patches/open.apemerald".to_string()
+            )])
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn library_finds_a_rom_that_play_then_uses() {
+        let dir = temp_dir("library-play");
+        let mut parts = Parts::new(&dir);
+        parts.catalog = Some(catalog_run());
+        let roms = dir.join("roms");
+        fs::create_dir_all(roms.join("gba")).unwrap();
+        let rom = roms.join("gba").join("emerald.good.gba");
+        fs::write(&rom, "library rom").unwrap();
+        fs::write(roms.join("hack.sfc"), "something else").unwrap();
+        let patch = dir.join("library.apemerald");
+        fs::write(&patch, "").unwrap();
+        let sink = Recorder::new();
+        let app = new_app(&dir, Some(make_helper(&dir)), &sink, &parts);
+
+        app.library_add_folder(roms.to_string_lossy().into_owned())
+            .await;
+        let view = sink.last_library().unwrap();
+        assert!(!view.scanning);
+        assert_eq!(view.folders, vec![roms.to_string_lossy().into_owned()]);
+        let emerald = &view.games[0];
+        assert_eq!(
+            emerald.rom.as_ref().map(|r| r.path.clone()),
+            Some(rom.to_string_lossy().into_owned())
+        );
+        assert!(emerald.play_ready);
+        assert_eq!(emerald.patch, None);
+        assert!(!view.games[1].checkable);
+        assert_eq!(
+            view.unrecognised,
+            vec![api::LibraryFile {
+                path: roms.join("hack.sfc").to_string_lossy().into_owned(),
+                entry: None,
+                note: None,
+            }]
+        );
+        assert_eq!(view.unrecognised_count, 1);
+
+        // Play's ROM step fills in from what the Library found.
+        let opened = app
+            .play_open(patch.to_string_lossy().into_owned())
+            .await
+            .unwrap();
+        let row = row(&opened, ChecklistRow::Rom);
+        assert!(row.done);
+        assert_eq!(row.detail, "emerald.good.gba");
+        assert_eq!(
+            app.library().await.games[0].patch.as_deref(),
+            Some(&*patch.to_string_lossy())
+        );
+
+        // Removing the folder forgets the ROM found in it.
+        app.library_remove_folder(roms.to_string_lossy().into_owned())
+            .await;
+        let view = sink.last_library().unwrap();
+        assert!(view.folders.is_empty());
+        assert_eq!(view.games[0].rom, None);
+        assert!(view.unrecognised.is_empty());
+        assert!(rom.exists(), "the Library never touches a ROM");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn library_without_the_helper_says_so() {
+        let dir = temp_dir("library-no-helper");
+        let sink = Recorder::new();
+        let app = new_app(&dir, None, &sink, &Parts::new(&dir));
+        app.library_rescan().await;
+        let view = sink.last_library().unwrap();
+        assert_eq!(view.error.as_deref(), Some(library::NO_HELPER));
+        assert!(view.games.is_empty() && !view.scanning);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -9,6 +9,7 @@ pub mod availability;
 pub mod catalog;
 pub mod helper;
 pub mod host;
+pub mod library;
 pub mod packets;
 pub mod platform;
 pub mod play_checklist;

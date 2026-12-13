@@ -3,12 +3,13 @@
   import type { Backend, RecentRoom, Shell } from "../lib/api";
   import Icon from "../lib/Icon.svelte";
 
-  let { backend, shell, onPatch, onJoin, onPlayerFile, onHost }: {
+  let { backend, shell, onPatch, onJoin, onPlayerFile, onHost, onLibrary }: {
     backend: Backend; shell: Shell;
     onPatch: (path: string) => void;
     onJoin: (resume: RecentRoom | null) => void;   // null starts a fresh join; a recent room resumes it
     onPlayerFile: () => void;
     onHost: () => void;
+    onLibrary: () => void;
   } = $props();
 
   let recents = $state<RecentRoom[]>([]);
@@ -54,6 +55,7 @@
     { title: "Join a game", detail: "Paste the room link your host sent you", icon: "people", action: () => onJoin(null) },
     { title: "Make my player file", detail: "The settings file a host asks you for", icon: "doc", action: () => onPlayerFile() },
     { title: "Host a game", detail: "Start a room for you and your friends", icon: "house", action: () => onHost() },
+    { title: "Library", detail: "Which games you can play", icon: "books", action: () => onLibrary() },
   ];
 </script>
 
