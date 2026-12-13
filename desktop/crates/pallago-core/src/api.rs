@@ -310,6 +310,9 @@ pub struct PlayView {
     pub can_play: bool,
     pub steps: Vec<LaunchStepView>,
     pub running: bool,
+    // play:
+    /// The player closed RetroArch after the game was linked; Pallago stopped the link.
+    pub retroarch_closed: bool,
 }
 
 // ---------- Commands ----------
@@ -367,4 +370,8 @@ pub trait Backend {
     async fn play_set_room_address(&self, address: String);
     async fn play_start(&self);
     async fn play_stop(&self);
+
+    // play:
+    /// The room's password for Play's client and join; "" for none. Kept in memory only.
+    async fn play_set_password(&self, password: String);
 }

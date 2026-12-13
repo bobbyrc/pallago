@@ -17,9 +17,14 @@
   let checkingRom = $state(false);
   let romError = $state("");
   let roomAddress = $state("");
+  let password = $state("");
 
   onMount(() => {
-    const stop = backend.onEvent((e) => { if (e.kind === "play") view = e.value; });
+    const stop = backend.onEvent((e) => {
+      if (e.kind !== "play") return;
+      view = e.value;
+      if (e.value.retroarchClosed) launching = false;
+    });
     // Coming back to the window may mean the player just installed RetroArch or the core.
     const stopFocus = shell.onWindowFocus(() => backend.playRefresh());
     backend.playOpen(path).then((v) => { view ??= v; }, (e: Error) => (loadError = e.message));
@@ -106,7 +111,10 @@
 <div class="scroll">
   <section class="play card">
     <button class="plain back" onclick={onDone} disabled={showSteps && anyRunning}><Icon name="chevronLeft" size={12} /> Home</button>
-    {#if view && showSteps}
+    {#if view?.retroarchClosed && !showSteps}
+      {@render header("RetroArch closed", "Pallago stopped the link to your game.")}
+      <button class="accent-button wide" onclick={play}>Play again</button>
+    {:else if view && showSteps}
       {@render header("Starting your game", failed ? "Something needs your attention." : "This takes a few seconds.")}
       <ol class="rows">
         {#each steps as step, i (step.title)}
@@ -160,6 +168,13 @@
           </li>
         {/each}
       </ol>
+      {#if view.checklist[0]?.row !== "unsupported"}
+        <div class="password">
+          <label class="small muted" for="room-password">Room password, if your room has one</label>
+          <input id="room-password" class="field" type="password" bind:value={password}
+            oninput={() => backend.playSetPassword(password)} autocomplete="off" />
+        </div>
+      {/if}
       <button class="accent-button wide" disabled={!view.canPlay} onclick={play}>Play</button>
       {#if startError}<p class="small hint" role="alert">{startError}</p>{/if}
     {:else if loadError}
@@ -190,6 +205,8 @@
   .detail { font-size: 12px; color: var(--muted); }
   .detail.hint { color: var(--hint); }
   .address { font-size: 12px; padding: 4px 8px; background: var(--panel); }
+  .password { display: flex; flex-direction: column; gap: 4px; }
+  .password .field { font-size: 12px; padding: 6px 8px; }
   .fix { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: none; }
   .row { display: flex; align-items: center; gap: 10px; }
   .wide { width: 100%; }

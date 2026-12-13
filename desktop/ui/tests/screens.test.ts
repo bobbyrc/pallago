@@ -199,6 +199,18 @@ describe("Play", () => {
     await fireEvent.click(await button("Get RetroArch"));
     expect(fake.opened).toEqual(["https://www.retroarch.com/?page=platforms"]);
   });
+  // play:
+  it("passes the room password to the back end", async () => {
+    const fake = start("ready", "play");
+    await fireEvent.input(await screen.findByLabelText("Room password, if your room has one"), { target: { value: "hunter2" } });
+    expect(fake.calls.filter((c) => c.method === "playSetPassword").at(-1)?.args).toEqual(["hunter2"]);
+  });
+  it("comes back from the tracker when RetroArch closes, and plays again", async () => {
+    const fake = start("retroarchClosed", "play");
+    await fireEvent.click(await button("Play"));
+    await fireEvent.click(await button("Play again"));
+    expect(fake.calls.filter((c) => c.method === "playStart")).toHaveLength(2);
+  });
 });
 
 describe("Player file", () => {

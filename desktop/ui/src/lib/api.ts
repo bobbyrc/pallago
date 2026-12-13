@@ -213,6 +213,9 @@ export interface PlayView {
   canPlay: boolean;
   steps: LaunchStepView[];
   running: boolean;
+  // play:
+  /** The player closed RetroArch after the game was linked; Pallago stopped the link. */
+  retroarchClosed: boolean;
 }
 
 // ---------- Commands ----------
@@ -262,6 +265,9 @@ export interface Backend {
   playSetRoomAddress(address: string): Promise<void>;
   playStart(): Promise<void>;
   playStop(): Promise<void>;
+  // play:
+  /** The room's password for Play's client and join; "" for none. Kept in memory only. */
+  playSetPassword(password: string): Promise<void>;
 
   /** Subscribe to snapshots; returns an unsubscribe function. */
   onEvent(handler: (event: PallagoEvent) => void): () => void;

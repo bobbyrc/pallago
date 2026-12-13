@@ -90,12 +90,21 @@ def patch(patch_file: str, rom: str, output: str) -> None:
     container.patch(output)
 
 
+def client_args(address: str, environ: dict[str, str]) -> list[str]:
+    """The BizHawk client's arguments. The room's password comes from the environment, so it never
+    shows on a command line."""
+    args = ["--nogui", "--connect", address]
+    if password := environ.get("PALLAGO_ROOM_PASSWORD"):
+        args += ["--password", password]
+    return args
+
+
 def client(address: str) -> None:
     sys.argv = [sys.argv[0], "--nogui"]  # Utils reads --nogui from argv when first imported
     use_user_dir()
     import worlds  # noqa: F401  every world's BizHawk handler registers on import
     from worlds._bizhawk.context import launch
-    launch("--nogui", "--connect", address)
+    launch(*client_args(address, dict(os.environ)))
 
 
 def main(argv: list[str]) -> int:
