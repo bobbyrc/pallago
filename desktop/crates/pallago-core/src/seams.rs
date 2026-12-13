@@ -123,3 +123,13 @@ impl Os {
         }
     }
 }
+
+// overlay:
+// ---------- The overlay's page files ----------
+
+/// The overlay's page files as the app bundles them: `overlay.html` and `assets/…`. The real one
+/// is Tauri's asset resolver; the server never reads files the app writes.
+pub trait OverlayAssets: Send + Sync {
+    /// The file's bytes and MIME type; None when there is no such file.
+    fn get(&self, path: &str) -> Option<(Vec<u8>, String)>;
+}
