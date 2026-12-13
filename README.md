@@ -32,8 +32,7 @@ Early, and not released yet.
 
 **Not yet**
 
-- Play for other emulated games. At Play, a room's password reaches the tracker but not yet the
-  game client, so a game in a passworded room can't send its checks.
+- Play for other emulated games.
 - Availability for other games. They show a plain "can't work this out" note.
 - Editing list, set and dict options in a player file. They keep their defaults.
 - Chat, hints, item lists and a compact mode.

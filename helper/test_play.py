@@ -110,6 +110,15 @@ class PlayTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("exactly one", out["error"])
 
+    def test_client_takes_the_password_from_the_environment(self):
+        address = "archipelago.gg:38281"
+        self.assertEqual(play.client_args(address, {}), ["--nogui", "--connect", address])
+        self.assertEqual(play.client_args(address, {"PALLAGO_ROOM_PASSWORD": ""}), ["--nogui", "--connect", address])
+        self.assertEqual(
+            play.client_args(address, {"PALLAGO_ROOM_PASSWORD": "hunter2"}),
+            ["--nogui", "--connect", address, "--password", "hunter2"],
+        )
+
     def test_bad_usage(self):
         code, out = self.run_main("frobnicate")
         self.assertEqual(code, 1)
