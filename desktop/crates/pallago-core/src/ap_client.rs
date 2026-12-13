@@ -195,6 +195,18 @@ impl ApClient {
         }
     }
 
+    /// chat: sends a chat line or server command on the live socket.
+    pub async fn say(&self, text: String) -> Result<(), String> {
+        const OFFLINE: &str = "You're not connected to the room.";
+        if self.status() != ConnectionStatus::Connected {
+            return Err(OFFLINE.to_string());
+        }
+        let transport = lock(&self.inner).current.clone().ok_or(OFFLINE)?;
+        send(&transport, ClientPacket::Say { text })
+            .await
+            .map_err(|_| OFFLINE.to_string())
+    }
+
     pub fn status(&self) -> ConnectionStatus {
         self.state().status.clone()
     }
@@ -241,7 +253,13 @@ impl ApClient {
                     ServerPacket::Connected { .. } => {
                         attempts.ever_connected = true;
                         attempts.failures = 0;
-                        Ok(())
+                        // chat: ask for this slot's hints, and to hear when they change.
+                        let keys = vec![self.state().hints_key()];
+                        let frame = encode_packets(&[
+                            ClientPacket::Get { keys: keys.clone() },
+                            ClientPacket::SetNotify { keys },
+                        ]);
+                        transport.send(frame).await
                     }
                     ServerPacket::ConnectionRefused { .. } => {
                         if let Some(availability) = &self.availability {
@@ -534,9 +552,38 @@ mod tests {
         task.await.unwrap();
         let state = store.lock().unwrap();
         assert_eq!(state.room, "localhost:38281");
-        assert_eq!(fake.sent_commands(), vec!["GetDataPackage", "Connect"]);
+        assert_eq!(
+            fake.sent_commands(),
+            vec!["GetDataPackage", "Connect", "Get"]
+        );
+        let key = state.hints_key();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&fake.sent()[2]).unwrap(),
+            serde_json::json!([{"cmd": "Get", "keys": [key]}, {"cmd": "SetNotify", "keys": [key]}])
+        );
         assert_eq!(state.total_count(), 3);
         assert_eq!(state.status, ConnectionStatus::Idle);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn say_sends_on_the_live_socket_and_refuses_when_offline() {
+        let fake = FakeTransport::new(&HANDSHAKE, false);
+        let store = new_store();
+        let (client, _) = make_client(&store, no_notify(), vec![fake.clone()], &[]);
+        assert_eq!(
+            client.say("hi".into()).await,
+            Err("You're not connected to the room.".to_string())
+        );
+        let task = spawn_connect(&client, "ws://x:1");
+        wait_until(|| status(&store) == ConnectionStatus::Connected).await;
+        client.say("!hint Hookshot".into()).await.unwrap();
+        assert_eq!(
+            fake.sent().last().unwrap(),
+            r#"[{"cmd":"Say","text":"!hint Hookshot"}]"#
+        );
+        client.disconnect();
+        task.await.unwrap();
+        assert!(client.say("hi".into()).await.is_err());
     }
 
     #[tokio::test(start_paused = true)]
@@ -604,7 +651,7 @@ mod tests {
         task.await.unwrap();
         assert_eq!(
             fake.sent_commands(),
-            vec!["GetDataPackage", "Connect", "Sync"]
+            vec!["GetDataPackage", "Connect", "Get", "Sync"]
         );
         assert!(!store.lock().unwrap().needs_sync);
     }

@@ -3,12 +3,14 @@
 
 use crate::api::ConnectionStatus;
 use crate::api::{
-    ActivityView, AvailabilityView, CheckView, RegionView, SessionView, TrackerFilter,
+    ActivityView, AvailabilityView, ChatMessageView, ChatPartKind, ChatPartView, CheckView,
+    HintView, ItemGroupView, ItemKind, RegionView, SessionView, TrackerFilter,
 };
 use crate::helper::Availability;
 use crate::packets::ServerPacket;
-use crate::packets::{GameData, NetworkItem};
+use crate::packets::{GameData, MessagePart, NetworkItem};
 use crate::regions::{Region, build_regions};
+use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
@@ -42,6 +44,18 @@ pub struct Activity {
     pub at_ms: i64,
 }
 
+/// One entry of the server's `_read_hints_<team>_<slot>` list, by id.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Hint {
+    pub receiving_player: i64,
+    pub finding_player: i64,
+    pub location: i64,
+    pub item: i64,
+    pub found: bool,
+    #[serde(default)]
+    pub entrance: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionState {
     pub status: ConnectionStatus,
@@ -71,6 +85,11 @@ pub struct SessionState {
     pub(crate) just_connected: bool,
     /// Keeps activity ids unique after the cap trims entries.
     pub(crate) next_activity_id: i64,
+    /// The room's messages, oldest first, capped at `CHAT_CAP`. Names are resolved on arrival.
+    pub chat: Vec<ChatMessageView>,
+    pub(crate) next_chat_id: i64,
+    /// This slot's hints, replaced whole by each `Retrieved` or `SetReply` of the hints key.
+    pub hints: Vec<Hint>,
 }
 
 impl Default for SessionState {
@@ -95,12 +114,17 @@ impl Default for SessionState {
             items_loaded: false,
             just_connected: false,
             next_activity_id: 0,
+            chat: Vec::new(),
+            next_chat_id: 0,
+            hints: Vec::new(),
         }
     }
 }
 
 /// Keeps only the newest entries; activity is capped at this many.
 const ACTIVITY_CAP: usize = 200;
+/// The whole view is re-sent on every change, so chat stays as short as activity.
+const CHAT_CAP: usize = 200;
 
 impl SessionState {
     pub fn regions(&self) -> Vec<Region> {
@@ -145,6 +169,18 @@ impl SessionState {
 
     pub fn finished(&self) -> bool {
         self.total_count() > 0 && self.done_count() == self.total_count()
+    }
+
+    /// The data storage key holding this slot's hints.
+    pub fn hints_key(&self) -> String {
+        format!("_read_hints_{}_{}", self.team, self.slot)
+    }
+
+    fn player_name(&self, slot: i64) -> String {
+        self.players
+            .get(&slot)
+            .cloned()
+            .unwrap_or_else(|| format!("Player {slot}"))
     }
 }
 
@@ -242,12 +278,25 @@ pub fn apply(packet: &ServerPacket, state: &mut SessionState, now_ms: i64) {
             state.items_loaded = true;
         }
 
+        ServerPacket::Retrieved { keys } => {
+            if let Some(value) = keys.get(&state.hints_key()) {
+                set_hints(state, value);
+            }
+        }
+
+        ServerPacket::SetReply { key, value } => {
+            if *key == state.hints_key() {
+                set_hints(state, value);
+            }
+        }
+
         ServerPacket::PrintJson {
             kind,
+            data,
             receiving,
             item,
-            ..
         } => {
+            add_chat(state, kind.as_deref().unwrap_or(""), data, now_ms);
             if kind.as_deref() != Some("ItemSend") {
                 return;
             }
@@ -297,6 +346,129 @@ pub fn refusal_message(errors: &[String]) -> String {
     }
 }
 
+/// A value that isn't a hint list (null before any hint) leaves no hints.
+fn set_hints(state: &mut SessionState, value: &Value) {
+    state.hints = Vec::<Hint>::deserialize(value).unwrap_or_default();
+}
+
+/// Renders a PrintJSON to parts, with ids turned into names from the data package.
+fn add_chat(state: &mut SessionState, kind: &str, data: &[MessagePart], now_ms: i64) {
+    let game_of = |part: &MessagePart| part.player.and_then(|p| state.slot_games.get(&p));
+    let parts: Vec<ChatPartView> = data
+        .iter()
+        .map(|part| {
+            let id = part.text.parse::<i64>().ok();
+            let (text, kind) = match (part.kind.as_deref(), id) {
+                (Some("player_id"), Some(slot)) => (state.player_name(slot), ChatPartKind::Player),
+                (Some("item_id"), Some(id)) => (
+                    item_name(id, game_of(part).map(String::as_str), &state.data),
+                    ChatPartKind::Item,
+                ),
+                (Some("location_id"), Some(id)) => (
+                    location_name(id, game_of(part).map(String::as_str), &state.data),
+                    ChatPartKind::Location,
+                ),
+                (Some("player_name"), _) => (part.text.clone(), ChatPartKind::Player),
+                (Some("item_name"), _) => (part.text.clone(), ChatPartKind::Item),
+                (Some("location_name" | "entrance_name"), _) => {
+                    (part.text.clone(), ChatPartKind::Location)
+                }
+                _ => (part.text.clone(), ChatPartKind::Text),
+            };
+            ChatPartView { text, kind }
+        })
+        .collect();
+    if parts.iter().all(|p| p.text.trim().is_empty()) {
+        return;
+    }
+    let id = state.next_chat_id;
+    state.next_chat_id += 1;
+    state.chat.push(ChatMessageView {
+        id,
+        kind: kind.to_string(),
+        parts,
+        at_ms: now_ms,
+    });
+    if state.chat.len() > CHAT_CAP {
+        let extra = state.chat.len() - CHAT_CAP;
+        state.chat.drain(..extra);
+    }
+}
+
+fn location_name(id: i64, game: Option<&str>, data: &BTreeMap<String, GameData>) -> String {
+    game.and_then(|g| data.get(g))
+        .and_then(|gd| {
+            gd.location_name_to_id
+                .iter()
+                .find(|(_, value)| **value == id)
+        })
+        .map(|(name, _)| name.clone())
+        .unwrap_or_else(|| format!("Location {id}"))
+}
+
+fn item_kind(flags: i64) -> ItemKind {
+    if flags & 1 != 0 {
+        ItemKind::Progression
+    } else if flags & 2 != 0 {
+        ItemKind::Useful
+    } else if flags & 4 != 0 {
+        ItemKind::Trap
+    } else {
+        ItemKind::Other
+    }
+}
+
+fn hint_views(state: &SessionState) -> Vec<HintView> {
+    let game = |slot: i64| state.slot_games.get(&slot).map(String::as_str);
+    let mut hints: Vec<HintView> = state
+        .hints
+        .iter()
+        .map(|h| HintView {
+            item: item_name(h.item, game(h.receiving_player), &state.data),
+            location: location_name(h.location, game(h.finding_player), &state.data),
+            receiver: state.player_name(h.receiving_player),
+            finder: state.player_name(h.finding_player),
+            entrance: h.entrance.clone(),
+            found: h.found,
+            mine: h.receiving_player == state.slot,
+        })
+        .collect();
+    hints.sort_by_key(|h| h.found);
+    hints
+}
+
+fn item_groups(state: &SessionState) -> Vec<ItemGroupView> {
+    let mut groups: Vec<ItemGroupView> = Vec::new();
+    for item in &state.items {
+        let kind = item_kind(item.network.flags);
+        match groups
+            .iter_mut()
+            .find(|g| g.name == item.name && g.kind == kind)
+        {
+            Some(group) => {
+                group.count += 1;
+                if !group.senders.contains(&item.from) {
+                    group.senders.push(item.from.clone());
+                }
+            }
+            None => groups.push(ItemGroupView {
+                name: item.name.clone(),
+                kind,
+                count: 1,
+                senders: vec![item.from.clone()],
+            }),
+        }
+    }
+    let order = |k: ItemKind| match k {
+        ItemKind::Progression => 0,
+        ItemKind::Useful => 1,
+        ItemKind::Other => 2,
+        ItemKind::Trap => 3,
+    };
+    groups.sort_by(|a, b| order(a.kind).cmp(&order(b.kind)).then(a.name.cmp(&b.name)));
+    groups
+}
+
 fn item_name(id: i64, game: Option<&str>, data: &BTreeMap<String, GameData>) -> String {
     game.and_then(|g| data.get(g))
         .and_then(|gd| gd.item_name_to_id.iter().find(|(_, value)| **value == id))
@@ -328,6 +500,22 @@ fn record(
 
 /// The tracker as the screens see it: `filter` is applied to the regions here.
 pub fn session_view(state: &SessionState, filter: TrackerFilter) -> SessionView {
+    // Unfound hinted checks in this world, labelled with whose item sits there.
+    let game = |slot: i64| state.slot_games.get(&slot).map(String::as_str);
+    let hinted: BTreeMap<i64, String> = state
+        .hints
+        .iter()
+        .filter(|h| h.finding_player == state.slot && !h.found)
+        .map(|h| {
+            let item = item_name(h.item, game(h.receiving_player), &state.data);
+            let owner = if h.receiving_player == state.slot {
+                "your".to_string()
+            } else {
+                format!("{}'s", state.player_name(h.receiving_player))
+            };
+            (h.location, format!("{owner} {item}"))
+        })
+        .collect();
     let regions = crate::regions::filter(&state.regions(), filter)
         .into_iter()
         .map(|region| RegionView {
@@ -343,6 +531,7 @@ pub fn session_view(state: &SessionState, filter: TrackerFilter) -> SessionView 
                     name: c.name,
                     done: c.done,
                     available: c.available,
+                    hint: hinted.get(&c.id).cloned(),
                 })
                 .collect(),
         })
@@ -377,6 +566,9 @@ pub fn session_view(state: &SessionState, filter: TrackerFilter) -> SessionView 
                 at_ms: a.at_ms,
             })
             .collect(),
+        chat: state.chat.clone(),
+        hints: hint_views(state),
+        items: item_groups(state),
     }
 }
 
@@ -856,5 +1048,311 @@ mod tests {
         assert_eq!(done.regions[0].name, "Route 102");
         assert_eq!((done.regions[0].done, done.regions[0].total), (1, 1));
         assert_eq!(done.regions[0].checks[0].id, 10);
+    }
+
+    // chat:
+
+    fn part(kind: Option<&str>, text: &str, player: Option<i64>) -> MessagePart {
+        MessagePart {
+            kind: kind.map(str::to_string),
+            text: text.to_string(),
+            player,
+            flags: None,
+        }
+    }
+
+    fn texts(message: &ChatMessageView) -> Vec<(String, ChatPartKind)> {
+        message
+            .parts
+            .iter()
+            .map(|p| (p.text.clone(), p.kind))
+            .collect()
+    }
+
+    fn hints_value(found: bool) -> Value {
+        serde_json::json!([
+            {"receiving_player": 1, "finding_player": 2, "location": 10, "item": 5,
+             "found": found, "entrance": "", "item_flags": 1, "status": 0, "class": "Hint"},
+            {"receiving_player": 2, "finding_player": 1, "location": 11, "item": 5,
+             "found": false, "entrance": "Cave", "item_flags": 1, "status": 0, "class": "Hint"},
+        ])
+    }
+
+    #[test]
+    fn print_json_becomes_chat_with_names_resolved() {
+        let mut state = make_base();
+        let packet = ServerPacket::PrintJson {
+            kind: Some("ItemSend".into()),
+            data: vec![
+                part(Some("player_id"), "2", None),
+                part(None, " sent ", None),
+                part(Some("item_id"), "5", Some(1)),
+                part(Some("text"), " to ", None),
+                part(Some("player_id"), "1", None),
+                part(None, " (", None),
+                part(Some("location_id"), "10", Some(2)),
+                part(None, ")", None),
+            ],
+            receiving: Some(1),
+            item: Some(item(5, 10, 2, 1)),
+        };
+        apply(&packet, &mut state, 42);
+        let message = &session_view(&state, TrackerFilter::All).chat[0];
+        assert_eq!(message.kind, "ItemSend");
+        assert_eq!(message.at_ms, 42);
+        assert_eq!(
+            texts(message),
+            vec![
+                ("Mara".into(), ChatPartKind::Player),
+                (" sent ".into(), ChatPartKind::Text),
+                ("Rare Candy".into(), ChatPartKind::Item),
+                (" to ".into(), ChatPartKind::Text),
+                ("Bridge".into(), ChatPartKind::Player),
+                (" (".into(), ChatPartKind::Text),
+                ("Chest".into(), ChatPartKind::Location),
+                (")".into(), ChatPartKind::Text),
+            ]
+        );
+        // The ItemSend still feeds Activity.
+        assert_eq!(state.activity.len(), 1);
+    }
+
+    #[test]
+    fn chat_lines_keep_their_text_and_empty_ones_are_dropped() {
+        let mut state = make_base();
+        let chat = |text: &str| ServerPacket::PrintJson {
+            kind: Some("Chat".into()),
+            data: vec![part(None, text, None)],
+            receiving: None,
+            item: None,
+        };
+        apply(&chat("Mara: hello"), &mut state, 0);
+        apply(&chat("  "), &mut state, 0);
+        assert_eq!(state.chat.len(), 1);
+        assert_eq!(
+            texts(&state.chat[0]),
+            vec![("Mara: hello".into(), ChatPartKind::Text)]
+        );
+        assert!(state.activity.is_empty());
+    }
+
+    #[test]
+    fn chat_keeps_the_newest_two_hundred_with_unique_ids() {
+        let mut state = make_base();
+        for n in 0..205 {
+            apply(
+                &ServerPacket::PrintJson {
+                    kind: None,
+                    data: vec![part(None, &format!("line {n}"), None)],
+                    receiving: None,
+                    item: None,
+                },
+                &mut state,
+                0,
+            );
+        }
+        assert_eq!(state.chat.len(), CHAT_CAP);
+        assert_eq!(state.chat[0].parts[0].text, "line 5");
+        assert_eq!(state.chat.last().unwrap().id, 204);
+    }
+
+    #[test]
+    fn retrieved_hints_fill_both_groups_and_the_tracker_pill() {
+        let mut state = make_base();
+        let key = state.hints_key();
+        assert_eq!(key, "_read_hints_0_1");
+        apply(
+            &ServerPacket::Retrieved {
+                keys: BTreeMap::from([(key, hints_value(false))]),
+            },
+            &mut state,
+            0,
+        );
+        let view = session_view(&state, TrackerFilter::All);
+        assert_eq!(
+            view.hints,
+            vec![
+                HintView {
+                    item: "Rare Candy".into(),
+                    location: "Chest".into(),
+                    receiver: "Bridge".into(),
+                    finder: "Mara".into(),
+                    entrance: "".into(),
+                    found: false,
+                    mine: true,
+                },
+                HintView {
+                    item: "Hookshot".into(),
+                    location: "Route 102 - Hidden Item".into(),
+                    receiver: "Mara".into(),
+                    finder: "Bridge".into(),
+                    entrance: "Cave".into(),
+                    found: false,
+                    mine: false,
+                },
+            ]
+        );
+        let pills: Vec<(String, Option<String>)> = view
+            .regions
+            .iter()
+            .flat_map(|r| r.checks.iter())
+            .map(|c| (c.name.clone(), c.hint.clone()))
+            .filter(|(_, h)| h.is_some())
+            .collect();
+        assert_eq!(
+            pills,
+            vec![(
+                "Hidden Item".to_string(),
+                Some("Mara's Hookshot".to_string())
+            )]
+        );
+    }
+
+    #[test]
+    fn set_reply_replaces_hints_and_found_ones_sort_last() {
+        let mut state = make_base();
+        let key = state.hints_key();
+        apply(
+            &ServerPacket::SetReply {
+                key: key.clone(),
+                value: hints_value(false),
+            },
+            &mut state,
+            0,
+        );
+        apply(
+            &ServerPacket::SetReply {
+                key,
+                value: hints_value(true),
+            },
+            &mut state,
+            0,
+        );
+        let hints = session_view(&state, TrackerFilter::All).hints;
+        assert_eq!(hints.len(), 2);
+        assert_eq!(
+            (hints[0].item.as_str(), hints[0].found),
+            ("Hookshot", false)
+        );
+        assert_eq!(
+            (hints[1].item.as_str(), hints[1].found),
+            ("Rare Candy", true)
+        );
+    }
+
+    #[test]
+    fn other_keys_and_null_values_do_not_add_hints() {
+        let mut state = make_base();
+        apply(
+            &ServerPacket::SetReply {
+                key: "_read_hints_0_2".into(),
+                value: hints_value(false),
+            },
+            &mut state,
+            0,
+        );
+        assert!(state.hints.is_empty());
+        apply(
+            &ServerPacket::Retrieved {
+                keys: BTreeMap::from([(state.hints_key(), Value::Null)]),
+            },
+            &mut state,
+            0,
+        );
+        assert!(state.hints.is_empty());
+    }
+
+    #[test]
+    fn items_group_by_name_and_kind_with_senders() {
+        let mut state = make_base();
+        apply(
+            &ServerPacket::ReceivedItems {
+                index: 0,
+                items: vec![
+                    item(5, 10, 2, 0),
+                    item(5, 11, 1, 0),
+                    item(5, 12, 2, 0),
+                    item(9, 13, 2, 1),
+                ],
+            },
+            &mut state,
+            0,
+        );
+        let items = session_view(&state, TrackerFilter::All).items;
+        assert_eq!(
+            items,
+            vec![
+                ItemGroupView {
+                    name: "Item 9".into(),
+                    kind: ItemKind::Progression,
+                    count: 1,
+                    senders: vec!["Mara".into()],
+                },
+                ItemGroupView {
+                    name: "Rare Candy".into(),
+                    kind: ItemKind::Other,
+                    count: 3,
+                    senders: vec!["Mara".into(), "Bridge".into()],
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn reconnect_resending_the_items_does_not_double_the_counts() {
+        let mut state = make_base();
+        let list = vec![item(5, 10, 2, 0), item(5, 11, 2, 0)];
+        apply(
+            &ServerPacket::ReceivedItems {
+                index: 0,
+                items: list.clone(),
+            },
+            &mut state,
+            0,
+        );
+        // A reconnect: Connected again, then the whole list from index 0, then the hints again.
+        let players = state
+            .players
+            .iter()
+            .map(|(slot, alias)| crate::packets::NetworkPlayer {
+                team: 0,
+                slot: *slot,
+                alias: alias.clone(),
+                name: alias.clone(),
+            })
+            .collect();
+        apply(
+            &ServerPacket::Connected {
+                team: 0,
+                slot: 1,
+                players,
+                missing: vec![11, 12],
+                checked: vec![10],
+                slot_games: state.slot_games.clone(),
+                slot_data: Value::Null,
+            },
+            &mut state,
+            0,
+        );
+        apply(
+            &ServerPacket::ReceivedItems {
+                index: 0,
+                items: list,
+            },
+            &mut state,
+            0,
+        );
+        apply(
+            &ServerPacket::Retrieved {
+                keys: BTreeMap::from([(state.hints_key(), hints_value(false))]),
+            },
+            &mut state,
+            0,
+        );
+        let view = session_view(&state, TrackerFilter::All);
+        assert_eq!(view.items.len(), 1);
+        assert_eq!(view.items[0].count, 2);
+        assert_eq!(view.items[0].senders, vec!["Mara".to_string()]);
+        assert_eq!(view.hints.len(), 2);
     }
 }

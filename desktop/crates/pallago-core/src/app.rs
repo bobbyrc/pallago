@@ -923,6 +923,15 @@ impl Backend for App {
     async fn play_stop(&self) {
         self.inner.supervisor.stop();
     }
+
+    // chat:
+    async fn say(&self, text: String) -> Result<(), String> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err("Type a message first.".to_string());
+        }
+        self.inner.client.say(text.to_string()).await
+    }
 }
 
 #[cfg(test)]
@@ -1465,6 +1474,34 @@ mod tests {
         wait_for_session(&app, |s| s.status == Status::Connected).await;
         app.shutdown();
         assert_eq!(app.session().await.status, Status::Idle);
+    }
+
+    // chat:
+    #[tokio::test(start_paused = true)]
+    async fn say_trims_and_sends_and_refuses_empty_or_offline() {
+        let dir = temp_dir("say");
+        let mut parts = Parts::new(&dir);
+        let transport = FakeTransport::new(&HANDSHAKE, false);
+        parts.connector = FakeConnector::new(vec![transport.clone()], &[]);
+        let sink = Recorder::new();
+        let app = new_app(&dir, Some(make_helper(&dir)), &sink, &parts);
+
+        assert_eq!(
+            app.say("hi".into()).await,
+            Err("You're not connected to the room.".to_string())
+        );
+        app.join(ADDRESS.into(), "Bridge".into(), None).await;
+        wait_for_session(&app, |s| s.status == Status::Connected).await;
+        assert_eq!(
+            app.say("   ".into()).await,
+            Err("Type a message first.".to_string())
+        );
+        app.say("  hello  ".into()).await.unwrap();
+        assert_eq!(
+            transport.sent().last().unwrap(),
+            r#"[{"cmd":"Say","text":"hello"}]"#
+        );
+        app.shutdown();
     }
 
     #[tokio::test(start_paused = true)]

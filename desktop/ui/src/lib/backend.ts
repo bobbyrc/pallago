@@ -76,6 +76,8 @@ function tauriBackend(): Backend {
     playSetRoomAddress: (address) => c("playSetRoomAddress", { address }),
     playStart: () => c("playStart"),
     playStop: () => c("playStop"),
+    // chat:
+    say: (text) => c("say", { text }),
     onEvent(handler) {
       // Every event arrives on one Tauri event, `pallago`, with the serialized `{kind, value}` as payload.
       const stop = listen<PallagoEvent>("pallago", (e) => handler(e.payload));

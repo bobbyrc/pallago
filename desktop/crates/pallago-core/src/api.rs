@@ -60,6 +60,9 @@ pub struct CheckView {
     pub name: String,
     pub done: bool,
     pub available: bool,
+    // chat:
+    /// "Mara's Hookshot" when a hint names this unfound check as holding someone's item.
+    pub hint: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -106,6 +109,76 @@ pub struct SessionView {
     pub regions: Vec<RegionView>,
     /// Newest first, at most 200.
     pub activity: Vec<ActivityView>,
+    // chat:
+    /// Oldest first, the newest 200.
+    pub chat: Vec<ChatMessageView>,
+    /// Not found first.
+    pub hints: Vec<HintView>,
+    /// Received items grouped by name: progression first, then useful, other and traps.
+    pub items: Vec<ItemGroupView>,
+}
+
+// chat:
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChatPartKind {
+    Text,
+    Player,
+    Item,
+    Location,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatPartView {
+    pub text: String,
+    pub kind: ChatPartKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatMessageView {
+    pub id: i64,
+    /// Archipelago's PrintJSON type ("Chat", "ItemSend", "Hint", ...), "" when absent.
+    pub kind: String,
+    pub parts: Vec<ChatPartView>,
+    /// Unix time in milliseconds.
+    pub at_ms: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HintView {
+    pub item: String,
+    pub location: String,
+    /// The player the item belongs to.
+    pub receiver: String,
+    /// The player whose world holds it.
+    pub finder: String,
+    /// "" when the location has no entrance to name.
+    pub entrance: String,
+    pub found: bool,
+    /// True when the item is this slot's; false when this slot holds it for someone else.
+    pub mine: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ItemKind {
+    Progression,
+    Useful,
+    Other,
+    Trap,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemGroupView {
+    pub name: String,
+    pub kind: ItemKind,
+    pub count: usize,
+    /// Distinct senders, in the order they first sent it.
+    pub senders: Vec<String>,
 }
 
 // ---------- Join and recent rooms ----------
@@ -367,4 +440,8 @@ pub trait Backend {
     async fn play_set_room_address(&self, address: String);
     async fn play_start(&self);
     async fn play_stop(&self);
+
+    // chat:
+    /// Sends a chat line or a server command ("!hint ...") to the room.
+    async fn say(&self, text: String) -> Result<(), String>;
 }
