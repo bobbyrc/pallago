@@ -3,7 +3,9 @@
 Run from the Archipelago directory (or with it on PYTHONPATH). Each command prints exactly one JSON line on stdout:
 
   catalog.py games
-      -> {"version": "0.6.9", "games": ["A Link to the Past", ...]}
+      -> {"version": "0.6.9", "games": ["A Link to the Past", ...],
+          "installed": [{"file": "x.apworld", "game": "...", "error": "..." or null}, ...]}: "installed" is every
+          .apworld in Archipelago's user worlds folder, with why it didn't load ("game" is "" when unknown).
   catalog.py roms
       -> {"version": "0.6.9", "games": [{"game", "hashes": [md5, ...], "patch_file_endings": [".aplttp"],
           "rom_file_ending": ".sfc"}, ...]}: every game Archipelago patches a ROM for, and the base ROM's MD5s
@@ -28,6 +30,7 @@ import os
 import sys
 import tempfile
 import traceback
+import zipfile
 from inspect import cleandoc
 
 import yaml
@@ -43,7 +46,41 @@ def load_worlds():
 def list_games() -> dict:
     from Utils import __version__
     names = sorted((n for n, w in load_worlds().items() if not w.hidden), key=str.casefold)
-    return {"version": __version__, "games": names}
+    return {"version": __version__, "games": names, "installed": installed_worlds()}
+
+
+def manifest_game(path: str) -> str:
+    try:
+        with zipfile.ZipFile(path) as z:
+            name = next((n for n in z.namelist() if n.count("/") == 1 and n.endswith("/archipelago.json")), None)
+            return str(json.loads(z.read(name)).get("game") or "") if name else ""
+    except (OSError, zipfile.BadZipFile, ValueError, AttributeError):
+        return ""
+
+
+def installed_worlds() -> list[dict]:
+    """Each .apworld in the user worlds folder: its game, and why Archipelago didn't load it (None when it did)."""
+    import worlds
+    folder = worlds.user_folder
+    if not folder or not os.path.isdir(folder):
+        return []
+    loaded = {os.path.normcase(os.path.abspath(w.__file__)): game for game, w in load_worlds().items()}
+    out = []
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".apworld") or name.startswith(("_", ".")):
+            continue
+        path = os.path.normcase(os.path.abspath(os.path.join(folder, name)))
+        game = next((g for f, g in loaded.items() if f.startswith(path + os.sep)), None)
+        error = None
+        if game is None:
+            game = manifest_game(path)
+            # Import errors are keyed by the file's stem, version refusals by the game.
+            error = worlds.failed_world_loads.get(name[:-len(".apworld")]) or worlds.failed_world_loads.get(game)
+            if not error and game in load_worlds():
+                error = f"Archipelago already includes {game}, so this copy isn't used."
+            error = error or "Archipelago didn't load this file."
+        out.append({"file": name, "game": game, "error": error})
+    return out
 
 
 def list_roms() -> dict:

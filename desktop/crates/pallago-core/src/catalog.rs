@@ -7,7 +7,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,6 +19,21 @@ use tokio::process::Command;
 pub struct CatalogGames {
     pub version: String,
     pub games: Vec<String>,
+    // community:
+    /// Each `.apworld` in Archipelago's user worlds folder, and why it didn't load.
+    #[serde(default)]
+    pub installed: Vec<InstalledLoad>,
+}
+
+// community:
+/// One installed `.apworld` as Archipelago saw it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstalledLoad {
+    pub file: String,
+    /// "" when unknown.
+    pub game: String,
+    /// None when it loaded.
+    pub error: Option<String>,
 }
 
 /// The reply to `options`.
@@ -70,30 +85,28 @@ pub type CatalogRun = Arc<
         + Sync,
 >;
 
-/// Asks `catalog.py` about games. Caches the game list in `cache_file` when given.
+/// Asks `catalog.py` about games.
 pub struct Catalog {
-    cache_file: Option<PathBuf>,
     run: CatalogRun,
 }
 
 impl Catalog {
-    /// `cache_file` should name the Archipelago version, so a new version gets a fresh list.
-    pub fn new(cache_file: Option<PathBuf>, run: CatalogRun) -> Catalog {
-        Catalog { cache_file, run }
+    pub fn new(run: CatalogRun) -> Catalog {
+        Catalog { run }
     }
 
-    pub async fn games(&self) -> Result<Vec<String>, CatalogError> {
-        let cached = self
-            .cache_file
-            .as_ref()
+    /// The game list, through `cache_file` when given. The file's path should name the
+    /// Archipelago version and the installed worlds, so either change gets a fresh list.
+    pub async fn games(&self, cache_file: Option<&Path>) -> Result<CatalogGames, CatalogError> {
+        let cached = cache_file
             .and_then(|file| std::fs::read(file).ok())
             .and_then(|data| serde_json::from_slice::<CatalogGames>(&data).ok());
         if let Some(cached) = cached {
-            return Ok(cached.games);
+            return Ok(cached);
         }
         let data = (self.run)(vec!["games".to_string()], None).await?;
         let reply: CatalogGames = decode(&data)?;
-        if let Some(file) = &self.cache_file {
+        if let Some(file) = cache_file {
             // A cache that can't be written only costs a second run next time.
             if let Some(parent) = file.parent() {
                 let _ = std::fs::create_dir_all(parent);
@@ -102,7 +115,7 @@ impl Catalog {
                 let _ = std::fs::write(file, bytes);
             }
         }
-        Ok(reply.games)
+        Ok(reply)
     }
 
     pub async fn options(&self, game: &str) -> Result<GameOptions, CatalogError> {
@@ -371,17 +384,17 @@ mod tests {
     type Calls = Arc<Mutex<Vec<(Vec<String>, Option<Vec<u8>>)>>>;
 
     /// A catalog whose runner records each call and answers with `reply`.
-    fn fake_catalog(cache_file: Option<PathBuf>, reply: &'static str, calls: Calls) -> Catalog {
+    fn fake_catalog(reply: &'static str, calls: Calls) -> Catalog {
         let run: CatalogRun = Arc::new(move |arguments, input| {
             calls.lock().unwrap().push((arguments, input));
             Box::pin(async move { Ok(reply.as_bytes().to_vec()) })
         });
-        Catalog::new(cache_file, run)
+        Catalog::new(run)
     }
 
     #[tokio::test]
     async fn decodes_options_including_string_defaults() {
-        let catalog = fake_catalog(None, OPTIONS_REPLY, Calls::default());
+        let catalog = fake_catalog(OPTIONS_REPLY, Calls::default());
         let options = catalog.options("Pokemon Emerald").await.unwrap();
         let names: Vec<&str> = options.groups.iter().map(|g| g.name.as_str()).collect();
         assert_eq!(names, ["Game Options", "Item & Location Options"]);
@@ -409,7 +422,6 @@ mod tests {
     #[tokio::test]
     async fn error_replies_become_rejections() {
         let catalog = fake_catalog(
-            None,
             r#"{"error": "A player name can be at most 16 characters."}"#,
             Calls::default(),
         );
@@ -420,9 +432,9 @@ mod tests {
                 "A player name can be at most 16 characters.".into()
             ))
         );
-        let nonsense = fake_catalog(None, "nonsense", Calls::default());
+        let nonsense = fake_catalog("nonsense", Calls::default());
         assert!(matches!(
-            nonsense.games().await,
+            nonsense.games(None).await.map(|r| r.games),
             Err(CatalogError::Failed(_))
         ));
     }
@@ -430,7 +442,7 @@ mod tests {
     #[tokio::test]
     async fn player_file_sends_the_request_on_stdin() {
         let calls = Calls::default();
-        let catalog = fake_catalog(None, r#"{"yaml": "name: Bridge\n"}"#, calls.clone());
+        let catalog = fake_catalog(r#"{"yaml": "name: Bridge\n"}"#, calls.clone());
         let mut options = Map::new();
         options.insert("goal".into(), Value::String("norman".into()));
         let yaml = catalog
@@ -459,17 +471,19 @@ mod tests {
             "Pokemon Emerald".to_string(),
         ];
         assert_eq!(
-            fake_catalog(Some(file.clone()), reply, calls.clone())
-                .games()
+            fake_catalog(reply, calls.clone())
+                .games(Some(&file))
                 .await
-                .unwrap(),
+                .unwrap()
+                .games,
             expected
         );
         assert_eq!(
-            fake_catalog(Some(file.clone()), reply, calls.clone())
-                .games()
+            fake_catalog(reply, calls.clone())
+                .games(Some(&file))
                 .await
-                .unwrap(),
+                .unwrap()
+                .games,
             expected
         );
         assert_eq!(calls.lock().unwrap().len(), 1);
@@ -683,12 +697,13 @@ mod tests {
                 .await
             })
         });
-        let catalog = Catalog::new(None, run);
+        let catalog = Catalog::new(run);
         assert!(
             catalog
-                .games()
+                .games(None)
                 .await
                 .unwrap()
+                .games
                 .contains(&"Pokemon Emerald".to_string())
         );
         let options = catalog.options("Pokemon Emerald").await.unwrap();

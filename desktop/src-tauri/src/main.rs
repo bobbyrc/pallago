@@ -316,6 +316,56 @@ async fn library_rescan(app: State<'_, App>) -> Result<(), String> {
     Ok(())
 }
 
+// community:
+use pallago_core::api::{CommunityView, PendingInstall};
+
+#[tauri::command]
+async fn community(app: State<'_, App>) -> Result<CommunityView, String> {
+    Ok(app.community().await)
+}
+
+#[tauri::command]
+async fn community_retry(app: State<'_, App>) -> Result<CommunityView, String> {
+    Ok(app.community_retry().await)
+}
+
+#[tauri::command]
+async fn community_inspect_file(
+    app: State<'_, App>,
+    path: String,
+) -> Result<PendingInstall, String> {
+    app.community_inspect_file(path).await
+}
+
+#[tauri::command]
+async fn community_install_file(
+    app: State<'_, App>,
+    path: String,
+    sha256: String,
+) -> Result<CommunityView, String> {
+    app.community_install_file(path, sha256).await
+}
+
+#[tauri::command]
+async fn community_install(app: State<'_, App>, id: String) -> Result<CommunityView, String> {
+    app.community_install(id).await
+}
+
+#[tauri::command]
+async fn community_remove(app: State<'_, App>, path: String) -> Result<CommunityView, String> {
+    app.community_remove(path).await
+}
+
+#[tauri::command]
+async fn community_show_after_dark(app: State<'_, App>, on: bool) -> Result<CommunityView, String> {
+    Ok(app.community_show_after_dark(on).await)
+}
+
+#[tauri::command]
+async fn is_world_file(app: State<'_, App>, path: String) -> Result<bool, String> {
+    Ok(app.is_world_file(path).await)
+}
+
 /// Called by the screens after they subscribe to `open-files`. Returns what arrived before.
 #[tauri::command]
 fn open_files_ready(open_files: State<'_, OpenFilesState>) -> Vec<String> {
@@ -404,6 +454,15 @@ fn main() {
             library_add_folder,
             library_remove_folder,
             library_rescan,
+            // community:
+            community,
+            community_retry,
+            community_inspect_file,
+            community_install_file,
+            community_install,
+            community_remove,
+            community_show_after_dark,
+            is_world_file,
         ])
         .setup(|app| {
             let data_dir = pallago_core::platform::default_app_data_dir()

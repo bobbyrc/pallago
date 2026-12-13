@@ -17,6 +17,8 @@
   import Chat from "./screens/Chat.svelte";
   // library:
   import Library from "./screens/Library.svelte";
+  // community:
+  import Community from "./screens/Community.svelte";
 
   let { connection, screen = "home" }: { connection: Connection; screen?: string } = $props();
   // svelte-ignore state_referenced_locally
@@ -30,6 +32,8 @@
     play: { kind: "play", path: SAMPLE_PATCH },
     // library:
     library: { kind: "library" },
+    // community:
+    community: { kind: "community", file: null },
   };
 
   let session = $state<SessionView | null>(null);
@@ -56,6 +60,8 @@
     const stopFiles = shell.onOpenFiles(async (paths) => {
       for (const path of paths) {
         if (await backend.isPatchFile(path)) { destination = { kind: "play", path }; return; }
+        // community: a game file opens the Community screen's confirmation.
+        if (await backend.isWorldFile(path)) { destination = { kind: "community", file: path }; return; }
       }
     });
     backend.session().then((s) => { session ??= s; });
@@ -96,7 +102,13 @@
       {:else if destination.kind === "host"}
         <Host {backend} {shell} {status} onDone={back} />
       {:else if destination.kind === "library"}
-        <Library {backend} {shell} onPlay={(path) => (destination = { kind: "play", path })} onDone={back} />
+        <Library {backend} {shell} onPlay={(path) => (destination = { kind: "play", path })} onDone={back}
+          onCommunity={() => (destination = { kind: "community", file: null })} />
+      {:else if destination.kind === "community"}
+        <!-- A new file opened while here asks again. -->
+        {#key destination}
+          <Community {backend} {shell} file={destination.file} onDone={() => (destination = { kind: "library" })} />
+        {/key}
       {:else}
         <Play {backend} {shell} path={destination.path} onDone={back} />
       {/if}
@@ -120,7 +132,8 @@
         onJoin={(resume) => (destination = { kind: "join", resume })}
         onPlayerFile={() => (destination = { kind: "playerFile" })}
         onHost={() => (destination = { kind: "host" })}
-        onLibrary={() => (destination = { kind: "library" })} />
+        onLibrary={() => (destination = { kind: "library" })}
+        onWorld={(file) => (destination = { kind: "community", file })} />
     {/if}
   </main>
 </div>

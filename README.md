@@ -32,6 +32,12 @@ Early, and not released yet.
   inside zips, with a SNES or iNES header, or in another N64 byte order, so Play's ROM step fills in
   by itself. It only reads the folders; a ROM that needed unzipping or fixing is copied into
   Pallago's own data folder. A Play button reopens the last patch for the game, or asks for one.
+- **Community games:** from the Library, install `.apworld` games other players made, from the
+  community list (github.com/silasary/apworlds, with search, an 18+ filter and updates) or from a file
+  you open or drop. Every install asks first, because a community game is Python code that runs on
+  this computer. Downloads come only from GitHub releases and must match the list's size and SHA-256.
+  The player file, the Library and hosting see a new game at once. A game that fails to load shows
+  Archipelago's error and leaves the others working.
 - **Tracker:** checks by region, Available / All / Done filters, an Activity list, light and dark
   appearance, reconnect with back-off. The window title shows the room.
 - **Items, Hints and Chat** beside the tracker: received items with counts and senders, hints for

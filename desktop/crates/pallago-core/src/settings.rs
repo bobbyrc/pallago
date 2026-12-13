@@ -26,6 +26,11 @@ pub(crate) struct Settings {
     pub recent_patches: BTreeMap<String, String>,
     /// Pallago's copies of zipped or fixed ROMs (in the data folder) -> where each came from.
     pub rom_copies: BTreeMap<String, crate::library::RomSource>,
+    // community:
+    /// Community worlds Pallago installed, keyed by file name in the worlds folder.
+    pub installed_worlds: BTreeMap<String, crate::community::InstalledRecord>,
+    /// Shows games the community list marks 18+ or unrated. Off unless the player turns it on.
+    pub show_after_dark: bool,
 }
 
 /// Missing, unreadable or corrupt settings all start from the defaults: a damaged file must not
@@ -96,6 +101,19 @@ mod tests {
                     fix: crate::library::Fix::Skip(512),
                 },
             )]),
+            installed_worlds: BTreeMap::from([(
+                "tiny.apworld".to_string(),
+                crate::community::InstalledRecord {
+                    game: "Tiny".into(),
+                    version: "1.0.0".into(),
+                    sha256: "ab".repeat(32),
+                    source: crate::community::WorldSource::List {
+                        id: "tiny".into(),
+                        repo: "o/tiny".into(),
+                    },
+                },
+            )]),
+            show_after_dark: true,
         };
         settings.save(&path).expect("save");
         assert!(!dir.join("nested").join("settings.json.tmp").exists());

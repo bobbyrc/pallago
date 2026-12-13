@@ -3,13 +3,15 @@
   import type { Backend, RecentRoom, Shell } from "../lib/api";
   import Icon from "../lib/Icon.svelte";
 
-  let { backend, shell, onPatch, onJoin, onPlayerFile, onHost, onLibrary }: {
+  let { backend, shell, onPatch, onJoin, onPlayerFile, onHost, onLibrary, onWorld }: {
     backend: Backend; shell: Shell;
     onPatch: (path: string) => void;
     onJoin: (resume: RecentRoom | null) => void;   // null starts a fresh join; a recent room resumes it
     onPlayerFile: () => void;
     onHost: () => void;
     onLibrary: () => void;
+    // community:
+    onWorld: (path: string) => void;   // an .apworld: confirm installing it
   } = $props();
 
   let recents = $state<RecentRoom[]>([]);
@@ -26,6 +28,7 @@
 
   async function open(path: string) {
     if (await backend.isPatchFile(path)) { note = ""; onPatch(path); return; }
+    if (await backend.isWorldFile(path)) { note = ""; onWorld(path); return; }
     const name = path.split(/[\\/]/).pop();
     note = `${name} isn't a patch file. Patch file names end in .ap and the game, like .apemerald.`;
   }

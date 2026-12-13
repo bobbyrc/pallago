@@ -1,0 +1,404 @@
+{
+ "index_version": 1,
+ "worlds": [
+  {
+   "world": "https://github.com/SephDB/SBURBelago/releases/download/v2.1.0/sburbelago.apworld",
+   "size": 4015,
+   "hash_sha256": "e3a972d2d167d23e8e5830b84010c227643fc82be182483ba0a4a8f2c32834f9",
+   "metadata": {
+    "game": "",
+    "id": "sburbelago",
+    "world_version": "2.1.0",
+    "tag_version": "2.1.0",
+    "created_at": "2026-02-21T10:32:10Z",
+    "minimum_ap_version": "0.6.6"
+   }
+  },
+  {
+   "world": "https://github.com/SephDB/SBURBelago/releases/download/v2.0.0/sburbelago.apworld",
+   "size": 3954,
+   "hash_sha256": "fb14bc1318a8020dc88ea9e87583ef71d0ba52edd791e80a37c5e64a28edee4e",
+   "metadata": {
+    "game": "",
+    "id": "sburbelago",
+    "world_version": "2.0.0",
+    "tag_version": "2.0.0",
+    "created_at": "2026-02-17T20:53:44Z",
+    "minimum_ap_version": "0.6.6"
+   }
+  },
+  {
+   "world": "https://github.com/SephDB/SBURBelago/releases/download/v1.2.0/sburbelago.apworld",
+   "size": 2653,
+   "hash_sha256": "fb6af7384d992342c378cbcfa4c30bf6e67b5bb594d868cbdd36cf31ff5c97de",
+   "metadata": {
+    "game": "",
+    "id": "sburbelago",
+    "world_version": "1.2.0",
+    "tag_version": "1.2.0",
+    "created_at": "2026-02-14T20:27:32Z",
+    "minimum_ap_version": "0.6.6"
+   }
+  },
+  {
+   "world": "https://github.com/SephDB/SBURBelago/releases/download/v1.1.0/sburbelago.apworld",
+   "size": 2317,
+   "hash_sha256": "77c5ff3f1881bfe1f4f1025760263b4c87516561d4aaeb9f32a4d24a37f74e08",
+   "metadata": {
+    "game": "",
+    "id": "sburbelago",
+    "world_version": "1.1.0",
+    "tag_version": "1.1.0",
+    "created_at": "2026-02-09T21:44:43Z",
+    "minimum_ap_version": "0.6.6"
+   }
+  },
+  {
+   "world": "https://github.com/SephDB/SBURBelago/releases/download/v1.0.0/sburbelago.apworld",
+   "size": 1154,
+   "hash_sha256": "92e76688fff6392f3de9b542ba080d5c46f8f7b568fc201cf1b944efc95874c3",
+   "metadata": {
+    "game": "",
+    "id": "sburbelago",
+    "world_version": "1.0.0",
+    "tag_version": "1.0.0",
+    "created_at": "2026-02-08T20:25:15Z",
+    "minimum_ap_version": "0.6.6"
+   }
+  },
+  {
+   "world": "https://github.com/johnny1754/TimeRifters-Archipelago/releases/download/v1.0.13/timerifters.apworld",
+   "size": 34020,
+   "hash_sha256": "17376df1cd151ec6520b10672b2c42847b0e5ed86636d88101bee51e0375a9df",
+   "metadata": {
+    "game": "",
+    "id": "timerifters",
+    "world_version": "1.0.13",
+    "tag_version": "1.0.13",
+    "created_at": "2026-09-29T18:47:16Z",
+    "minimum_ap_version": "0.6.7"
+   }
+  },
+  {
+   "world": "https://github.com/johnny1754/TimeRifters-Archipelago/releases/download/v1.0.8/timerifters-1.0.8.apworld",
+   "size": 8304,
+   "hash_sha256": "582e9d5f0a412f8dc580892a169c77c8c0dfb211f9af38f332ef6ab39dbd6a15",
+   "metadata": {
+    "game": "",
+    "id": "timerifters",
+    "world_version": "1.0.8",
+    "tag_version": "1.0.8",
+    "created_at": "2026-09-27T22:10:49Z",
+    "minimum_ap_version": "0.6.7"
+   }
+  },
+  {
+   "world": "https://github.com/johnny1754/TimeRifters-Archipelago/releases/download/v1.0.2/timerifters-1.0.2.apworld",
+   "size": 8193,
+   "hash_sha256": "1ed6d2814a70d67d26996a21d9c2419bc3a4c90dcae6a24f03fcf49df21fc7c0",
+   "metadata": {
+    "game": "",
+    "id": "timerifters",
+    "world_version": "1.0.2",
+    "tag_version": "1.0.2",
+    "created_at": "2026-09-26T23:58:30Z",
+    "minimum_ap_version": "0.6.7"
+   }
+  },
+  {
+   "world": "https://github.com/johnny1754/TimeRifters-Archipelago/releases/download/v0.8.0/timerifters.apworld",
+   "size": 4955,
+   "hash_sha256": "9203f66bd75f716406275a8b7c9f492d075bee80aacf24ee8ff44b80645aaee8",
+   "metadata": {
+    "game": "",
+    "id": "timerifters",
+    "world_version": "0.8.0",
+    "tag_version": "0.8.0",
+    "created_at": "2026-09-25T02:02:45Z",
+    "minimum_ap_version": "0.6.7",
+    "flags": [
+     "prerelease"
+    ]
+   }
+  },
+  {
+   "world": "https://github.com/Temperz87/SUPERHOT_MCD_Archipelago/releases/download/0.01/superhot_mcd.apworld",
+   "size": 10337,
+   "hash_sha256": "06ebb35cf15aaf6ed3f1036dfd1916b52d3ac250683c15e8670ddb5ada954e7b",
+   "metadata": {
+    "game": "",
+    "id": "superhot_mcd",
+    "world_version": "0.1",
+    "tag_version": "0.1",
+    "created_at": "2026-09-19T02:51:28Z",
+    "maximum_ap_version": "0.6.99",
+    "flags": [
+     "prerelease"
+    ]
+   }
+  },
+  {
+   "world": "https://github.com/Temperz87/SUPERHOT_MCD_Archipelago/releases/download/0.0.0.0.0.1/superhot_mcd.apworld",
+   "size": 10470,
+   "hash_sha256": "c6ae29d458f77c5e78d22e9925a7fd0b79e2464bd8abd5fcb5ab4673a976a67e",
+   "metadata": {
+    "game": "",
+    "id": "superhot_mcd",
+    "world_version": "0.0.0.0.0.1",
+    "tag_version": "0.0.0.0.0.1",
+    "created_at": "2026-09-07T05:00:12Z",
+    "maximum_ap_version": "0.6.99",
+    "flags": [
+     "prerelease"
+    ]
+   }
+  },
+  {
+   "world": "https://github.com/nicolasberube/Arzette_Randomizer/releases/download/1.0.0/arzette.apworld",
+   "size": 62743,
+   "hash_sha256": "025c72aa36b2d91d1312027cdf6f614603bbda4bfd770bf832edcb865ed3f7f1",
+   "metadata": {
+    "game": "",
+    "id": "arzette",
+    "world_version": "1.0.0",
+    "tag_version": "1.0.0",
+    "created_at": "2026-08-21T23:24:21Z",
+    "minimum_ap_version": "0.6.7",
+    "flags": [
+     "unready"
+    ]
+   }
+  },
+  {
+   "world": "https://github.com/Silvris/Archipelago/releases/download/yml_0.1.0/options_select.apworld",
+   "size": 10359,
+   "hash_sha256": "49f9ac311dabf5fa608f852ef73ea4f7fcb7780e55bd366fd1276a6dde119d59",
+   "metadata": {
+    "game": "",
+    "id": "options_select",
+    "world_version": "0.1.0",
+    "tag_version": "0.1.0",
+    "created_at": "2025-08-12T07:34:36Z",
+    "maximum_ap_version": "0.6.4"
+   }
+  },
+  {
+   "world": "https://github.com/Silvris/Archipelago/releases/download/yml_0.0.1/options_select.apworld",
+   "size": 17895,
+   "hash_sha256": "f3c8f15d2241f652d5e6276dc8842201b4e485ace2413dc3e8b7bc6fa28ccadc",
+   "metadata": {
+    "game": "",
+    "id": "options_select",
+    "world_version": "0.0.1",
+    "tag_version": "0.0.1",
+    "created_at": "2024-08-28T22:15:52Z",
+    "maximum_ap_version": "0.6.4"
+   }
+  },
+  {
+   "world": "https://codeberg.org/Partatio/SS2-Apworld/releases/download/0.5.2/ss2.apworld",
+   "size": 39684,
+   "hash_sha256": "60bb4a691850d5f87b8a7a26962b6dbe28a988fbbed64ad0b1e6d93423778d06",
+   "metadata": {
+    "game": "",
+    "id": "ss2",
+    "world_version": "0.5.2",
+    "tag_version": "0.5.2",
+    "created_at": "2026-07-28T21:39:32+02:00",
+    "maximum_ap_version": "0.6.99"
+   }
+  },
+  {
+   "world": "https://codeberg.org/Partatio/SS2-Apworld/releases/download/0.5.1/ss2.apworld",
+   "size": 39589,
+   "hash_sha256": "1ff093da92876b1c780668dfe13c301d3789a6b666d5dc911f1f7c4a7c3ad837",
+   "metadata": {
+    "game": "",
+    "id": "ss2",
+    "world_version": "0.5.1",
+    "tag_version": "0.5.1",
+    "created_at": "2026-07-16T09:44:11+02:00",
+    "minimum_ap_version": "0.5.1"
+   }
+  },
+  {
+   "world": "https://codeberg.org/Partatio/SS2-Apworld/releases/download/0.5.0/ss2.apworld",
+   "size": 36680,
+   "hash_sha256": "fcad7ff553135c9aa8da43eb1904d26dd5132fab91d3e8f02055dd4ebe1c21ea",
+   "metadata": {
+    "game": "",
+    "id": "ss2",
+    "world_version": "0.5.0.post2",
+    "tag_version": "0.5.0.post2",
+    "created_at": "2026-04-12T00:12:15+02:00",
+    "minimum_ap_version": "0.5.1"
+   }
+  },
+  {
+   "world": "https://codeberg.org/Partatio/SS2-Apworld/releases/download/0.5.0/ss2.apworld",
+   "size": 39222,
+   "hash_sha256": "50d0cc3fd81109ce6fbff96b907698ff3beca6db7813532141cceebfd1a699c7",
+   "metadata": {
+    "game": "",
+    "id": "ss2",
+    "world_version": "0.5.0",
+    "tag_version": "0.5.0",
+    "created_at": "2026-04-12T00:12:15+02:00",
+    "maximum_ap_version": "0.6.99"
+   }
+  },
+  {
+   "world": "https://codeberg.org/Partatio/SS2-Apworld/releases/download/0.4.1/ss2.apworld",
+   "size": 39067,
+   "hash_sha256": "43d848e1ed10b81a86509d04869b02230ef6857f8741bf17aead703f2dda352b",
+   "metadata": {
+    "game": "",
+    "id": "ss2",
+    "world_version": "0.4.1",
+    "tag_version": "0.4.1",
+    "created_at": "2025-08-30T02:27:19+02:00",
+    "maximum_ap_version": "0.6.99"
+   }
+  },
+  {
+   "world": "https://codeberg.org/Partatio/SS2-Apworld/releases/download/0.4.0/ss2.apworld",
+   "size": 39110,
+   "hash_sha256": "ebe353fbc77d7da2aa4499b8cdf1c8855a00559e6dd4126a71268da0b06c1c9e",
+   "metadata": {
+    "game": "",
+    "id": "ss2",
+    "world_version": "0.4.0",
+    "tag_version": "0.4.0",
+    "created_at": "2025-08-25T15:43:20+02:00",
+    "maximum_ap_version": "0.6.99"
+   }
+  },
+  {
+   "world": "https://github.com/Partatio/SS2-Apworld/releases/download/v0.3.1/ss2.apworld",
+   "size": 36147,
+   "hash_sha256": "b68ca076ce81c0ba4a7186a97216b516cdfc13fc93cbe6f4e54b3c73a9c478e9",
+   "metadata": {
+    "game": "",
+    "id": "ss2",
+    "world_version": "0.3.1b0",
+    "tag_version": "0.3.1b0",
+    "created_at": "2025-05-12T09:58:39Z",
+    "maximum_ap_version": "0.6.99"
+   }
+  },
+  {
+   "world": "https://github.com/Partatio/SS2-Apworld/releases/download/v0.3.0/ss2.apworld",
+   "size": 34332,
+   "hash_sha256": "742b014eab0597647cc5ec4a5ccec6ebbeef615df88588a47c2cd0d01c8de27d",
+   "metadata": {
+    "game": "",
+    "id": "ss2",
+    "world_version": "0.3.0b0",
+    "tag_version": "0.3.0b0",
+    "created_at": "2025-04-03T20:40:21Z",
+    "maximum_ap_version": "0.6.99"
+   }
+  },
+  {
+   "world": "https://github.com/Partatio/SS2-Apworld/releases/download/v0.2.0/ss2.apworld",
+   "size": 33819,
+   "hash_sha256": "3f5faf9555e3c6634a221e3486f6d4d4ee963fbd5a8d80e83ab297c3ac974cef",
+   "metadata": {
+    "game": "",
+    "id": "ss2",
+    "world_version": "0.2.0a0",
+    "tag_version": "0.2.0a0",
+    "created_at": "2025-03-26T17:26:38Z",
+    "maximum_ap_version": "0.6.99"
+   }
+  },
+  {
+   "world": "https://github.com/Partatio/SS2-Apworld/releases/download/0.1.1/ss2.apworld",
+   "size": 33766,
+   "hash_sha256": "1b663cf7c0c1c15d3984a378066985951186f8194bf9f1d0fcad59b89b942cb0",
+   "metadata": {
+    "game": "",
+    "id": "ss2",
+    "world_version": "0.1.1a0",
+    "tag_version": "0.1.1a0",
+    "created_at": "2025-03-24T14:08:29Z",
+    "maximum_ap_version": "0.6.99"
+   }
+  },
+  {
+   "world": "https://github.com/Partatio/SS2-Apworld/releases/download/alpha/ss2.apworld",
+   "size": 33744,
+   "hash_sha256": "ef3ad7c9e55f5c8fa5d0af9dccd2db8fac820925135bfed40b3022dd170a526d",
+   "metadata": {
+    "game": "",
+    "id": "ss2",
+    "world_version": "0.1.0a0",
+    "tag_version": "0.1.0a0",
+    "created_at": "2025-03-23T19:24:02Z",
+    "maximum_ap_version": "0.6.99"
+   }
+  },
+  {
+   "world": "https://github.com/SDMichaud/Archipelago-MGS/releases/download/v0.7.0/mgs.apworld",
+   "size": 89262,
+   "hash_sha256": "1c2dc4e79fe170f1e32343098c38957650cbcef12d866c936c81412f2bfd7718",
+   "metadata": {
+    "game": "",
+    "id": "mgs",
+    "world_version": "0.7.0",
+    "tag_version": "0.7.0",
+    "created_at": "2026-02-21T17:30:01Z",
+    "maximum_ap_version": "0.6.99",
+    "flags": [
+     "after_dark"
+    ]
+   }
+  }
+ ],
+ "meta": {
+  "sburbelago": {
+   "game": "SBURBelago",
+   "description": "Play your AP as a SBURB session, each player only has items for themselves and a single other person\nin a big circular chain.",
+   "authors": [
+    "SephDB"
+   ]
+  },
+  "timerifters": {
+   "game": "Time Rifters",
+   "description": "",
+   "authors": [
+    "Time Rifters Archipelago"
+   ]
+  },
+  "options_select": {
+   "game": "",
+   "description": "",
+   "authors": []
+  },
+  "superhot_mcd": {
+   "game": "SUPERHOT: MIND CONTROL DELETE",
+   "description": "SUPERHOT: MIND CONTROL DELETE is a 2020 rogue like first person shooter game that was developed as the successor to the original SUPERHOT game released in 2016. \nIt's the most innovative shooter released in years",
+   "authors": []
+  },
+  "mgs": {
+   "game": "Metal Gear Solid",
+   "description": "Metal Gear Solid: Stealth Espionage Action",
+   "authors": []
+  },
+  "arzette": {
+   "game": "Arzette: The Jewel of Faramore",
+   "description": "Arzette: The Jewel of Faramore is a platforming action adventure game which serves as a spiritual successor to a pair of infamous CD-i fantasy adventure titles.\nIt is a new interactive animated adventure, that features unique, hand-painted backgrounds,\nand dozens of fully-voiced, traditionally animated cutscenes, produced in a beloved style familiar to fans of the games Arzette was inspired by.",
+   "authors": [
+    "Dopply",
+    "Lightmopp"
+   ]
+  },
+  "ss2": {
+   "game": "System Shock 2",
+   "description": "System Shock 2 item, enemy, skill, stat, and psi randomizer.",
+   "authors": [
+    "Partatio"
+   ]
+  }
+ }
+}

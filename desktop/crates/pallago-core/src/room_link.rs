@@ -276,6 +276,13 @@ pub fn is_patch_file(path: &Path) -> bool {
     ext.starts_with("ap") && ext.chars().count() >= 4 && ext != "apworld"
 }
 
+// community:
+/// An `.apworld` file: a community game for Archipelago, which the Community screen installs.
+pub fn is_world_file(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("apworld"))
+}
+
 /// The key that makes two recent entries the same room (the former Swift `RecentRoom.id`).
 fn room_id(room: &RecentRoom) -> String {
     format!("{}\n{}", room.target, room.name)
@@ -489,6 +496,9 @@ mod tests {
         assert!(is_patch_file(Path::new("/tmp/AP_1_P1_Bridge.apemerald")));
         assert!(is_patch_file(Path::new("/tmp/x.APLTTP")));
         assert!(!is_patch_file(Path::new("/tmp/pokemon_emerald.apworld")));
+        assert!(is_world_file(Path::new("/tmp/pokemon_emerald.apworld")));
+        assert!(is_world_file(Path::new("/tmp/Tiny.APWORLD")));
+        assert!(!is_world_file(Path::new("/tmp/AP_1_P1_Bridge.apemerald")));
         assert!(!is_patch_file(Path::new("/tmp/notes.txt")));
         assert!(!is_patch_file(Path::new("/Applications/Safari.app")));
         assert!(!is_patch_file(Path::new("/tmp/game.apk")));

@@ -7,6 +7,7 @@ pub mod api;
 pub mod app;
 pub mod availability;
 pub mod catalog;
+pub mod community;
 pub mod helper;
 pub mod host;
 pub mod library;

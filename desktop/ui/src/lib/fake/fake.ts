@@ -4,6 +4,8 @@ import type {
   Backend, ChecklistItem, FileDrop, GameOption, HostPlayer, HostRoute, HostView, JsonValue, LaunchStepView,
   LibraryFile, LibraryGame, LibraryView, OptionsLayout, PallagoEvent, PatchInfo, PlayerFileDraft, PlayView, RecentRoom, RoomLookup,
   SessionView, Shell, TrackerFilter,
+  // community:
+  CommunityView, InstalledWorld, ListedWorld,
 } from "../api";
 import { emeraldActivity, emeraldChat, emeraldHints, emeraldItems, emeraldRegions, filterRegions } from "./sample";
 
@@ -39,6 +41,8 @@ export class Fake {
   private roomAddress = "";
   // library:
   private libraryView: LibraryView;
+  // community:
+  private communityView: CommunityView;
   private timers = new Set<ReturnType<typeof setTimeout>>();
   readonly scenario: string;
   private delayMs: number;
@@ -54,6 +58,7 @@ export class Fake {
     this.hold = config.hold ?? "";
     this.now = config.now ?? Date.now;
     this.libraryView = initialLibrary(this.scenario);
+    this.communityView = initialCommunity(this.scenario);
     this.backend = this.makeBackend();
     this.shell = this.makeShell();
   }
@@ -395,6 +400,55 @@ export class Fake {
         fake.libraryView = { ...fake.libraryView, scanning: false };
         fake.emit({ kind: "library", value: fake.libraryView });
       },
+      // community: the list loads in one step (hold=list keeps it loading); an install takes one (hold=install).
+      async community() {
+        fake.record("community", []);
+        if (fake.communityView.list.kind === "loading" && fake.scenario !== "communityOffline") {
+          void fake.wait(1, "list").then(() => {
+            fake.communityView = { ...fake.communityView, list: readyList(fake.communityView, fake.now()) };
+            fake.emit({ kind: "community", value: fake.communityView });
+          });
+        }
+        return structuredClone(fake.communityView);
+      },
+      async communityRetry() {
+        fake.record("communityRetry", []);
+        fake.communityView = { ...fake.communityView, list: { kind: "loading" } };
+        return this.community();
+      },
+      async communityInspectFile(path) {
+        fake.record("communityInspectFile", [path]);
+        if (!path.toLowerCase().endsWith(".apworld")) throw new Error("This isn't a valid game file.");
+        return { game: "SBURBelago", version: "2.1.0", file: path.split(/[\\/]/).pop() ?? path, replaces: null, sha256: "e3a972d2" };
+      },
+      async communityInstallFile(path, sha256) {
+        fake.record("communityInstallFile", [path, sha256]);
+        return fake.installWorld({ ...world("SBURBelago", "2.1.0"), fromFile: path.split(/[\\/]/).pop() ?? path });
+      },
+      async communityInstall(id) {
+        fake.record("communityInstall", [id]);
+        const listed = fake.communityView.list.kind === "ready" ? fake.communityView.list.worlds.find((w) => w.id === id) : undefined;
+        if (!listed) throw new Error("That game isn't on the community list any more. Reload the list.");
+        return fake.installWorld({ ...world(listed.game, listed.version), repo: listed.repo, listId: id });
+      },
+      async communityRemove(path) {
+        fake.record("communityRemove", [path]);
+        const installed = fake.communityView.installed.filter((w) => w.path !== path);
+        fake.communityView = { ...fake.communityView, installed };
+        fake.communityView.list = relist(fake.communityView);
+        fake.emit({ kind: "community", value: fake.communityView });
+        return structuredClone(fake.communityView);
+      },
+      async communityShowAfterDark(on) {
+        fake.record("communityShowAfterDark", [on]);
+        fake.communityView = { ...fake.communityView, showAfterDark: on };
+        fake.communityView.list = relist(fake.communityView);
+        fake.emit({ kind: "community", value: fake.communityView });
+        return structuredClone(fake.communityView);
+      },
+      async isWorldFile(path) {
+        return /\.apworld$/i.test(path);
+      },
 
       onEvent(handler) {
         fake.handlers.add(handler);
@@ -417,6 +471,8 @@ export class Fake {
       async pickFiles(title, extensions, multiple) {
         fake.record("pickFiles", [title, extensions, multiple]);
         if (s === "cancel") return null;
+        // community:
+        if (extensions.includes("apworld")) return ["/home/player/Downloads/sburbelago.apworld"];
         if (extensions.includes("yaml")) {
           if (s === "broken") return ["/home/player/Downloads/Bridge.yaml", "/home/player/Downloads/broken.yaml"];
           return ["/home/player/Downloads/Bridge.yaml", "/home/player/Downloads/Mara.yaml"].slice(0, multiple ? 2 : 1);
@@ -465,6 +521,19 @@ export class Fake {
         };
       },
     };
+  }
+
+  // community:
+  private async installWorld(added: InstalledWorld): Promise<CommunityView> {
+    this.communityView = { ...this.communityView, busy: added.game };
+    this.emit({ kind: "community", value: this.communityView });
+    await this.wait(1, "install");
+    const installed = [...this.communityView.installed.filter((w) => w.game !== added.game), added]
+      .sort((a, b) => a.game.localeCompare(b.game));
+    this.communityView = { ...this.communityView, busy: null, installed };
+    this.communityView.list = relist(this.communityView);
+    this.emit({ kind: "community", value: this.communityView });
+    return structuredClone(this.communityView);
   }
 
   /** Acts as if the file manager opened these files with Pallago. */
@@ -630,4 +699,58 @@ function initialLibrary(scenario: string): LibraryView {
   view.unrecognised = unrecognised.slice(0, 100);
   view.unrecognisedCount = unrecognised.length;
   return view;
+}
+
+// community: a few worlds from the community list (github.com/silasary/apworlds), as Pallago would offer them.
+const LISTED: ListedWorld[] = [
+  { id: "ahit", game: "A Hat in Time", description: "Collect Time Pieces across five chapters while the items you need are scattered across the multiworld.", authors: ["CookieCat"], version: "2.1.2", repo: "CookieCat45/Archipelago-ahit", size: 412_311, installedVersion: null },
+  { id: "celeste64", game: "Celeste 64", description: "Strawberries, dashes and the summit, shuffled with everyone else's items.", authors: ["PoryGone"], version: "1.3.1", repo: "PoryGone/Celeste64_AP", size: 39_120, installedVersion: null },
+  { id: "hylics2", game: "Hylics 2", description: "", authors: ["TRPG"], version: "1.0.4", repo: "TRPG0/Hylics2AP", size: 64_202, installedVersion: null },
+  { id: "mgs", game: "Metal Gear Solid", description: "Infiltrate Shadow Moses with your gear shuffled into the multiworld.", authors: ["SDMichaud"], version: "0.7.0", repo: "SDMichaud/Archipelago-MGS", size: 89_262, installedVersion: null },
+  { id: "sburbelago", game: "SBURBelago", description: "Play your AP as a SBURB session, each player only has items for themselves and a single other person in a big circular chain.", authors: ["SephDB"], version: "2.1.0", repo: "SephDB/SBURBelago", size: 4015, installedVersion: null },
+  { id: "timerifters", game: "Time Rifters", description: "", authors: ["Time Rifters Archipelago"], version: "1.0.13", repo: "johnny1754/TimeRifters-Archipelago", size: 34_020, installedVersion: null },
+];
+const AFTER_DARK = new Set(["mgs"]);
+
+const world = (game: string, version: string | null): InstalledWorld => ({
+  path: `/home/player/.local/share/Pallago/Archipelago/worlds/${game.toLowerCase().replace(/\W+/g, "_")}.apworld`,
+  game, version, repo: null, fromFile: null, update: null, listId: null, error: null,
+});
+
+function readyList(view: CommunityView, nowMs: number): CommunityView["list"] {
+  return { kind: "ready", worlds: listed(view), fetchedAt: Math.floor(nowMs / 1000), stale: false };
+}
+
+/** As the Rust side lists them: 18+ games only when the player asked for them. */
+function listed(view: CommunityView): ListedWorld[] {
+  return LISTED.filter((w) => view.showAfterDark || !AFTER_DARK.has(w.id))
+    .map((w) => ({ ...w, installedVersion: view.installed.find((i) => i.listId === w.id)?.version ?? null }));
+}
+
+function relist(view: CommunityView): CommunityView["list"] {
+  for (const w of view.installed) {
+    const newest = LISTED.find((l) => l.id === w.listId);
+    w.update = newest && newest.version !== w.version ? newest.version : null;
+  }
+  return view.list.kind === "ready" ? { ...view.list, worlds: listed(view) } : view.list;
+}
+
+/** Scenarios: `community` (nothing installed), `communityUpdate` (one with an update, one from a file),
+ *  `communityError` (one Archipelago couldn't load, one set aside), `communityOffline` (the list fails). */
+export function initialCommunity(scenario: string): CommunityView {
+  const installed: InstalledWorld[] = [];
+  if (scenario === "communityUpdate") {
+    installed.push({ ...world("Celeste 64", "1.2.0"), repo: "PoryGone/Celeste64_AP", listId: "celeste64", update: "1.3.1" });
+    installed.push({ ...world("Hylics 2", "1.0.4"), fromFile: "Hylics2.apworld" });
+  }
+  if (scenario === "communityError") {
+    installed.push({ ...world("Time Rifters", "1.0.2"), repo: "johnny1754/TimeRifters-Archipelago", listId: "timerifters", update: "1.0.13",
+      error: "Could not load world WorldSource(path='timerifters.apworld', is_zip=True, relative=False):\nTraceback (most recent call last):\n  File \"worlds/__init__.py\", line 63, in load\n    importlib.import_module(f\".{self.name}\", \"worlds\")\nModuleNotFoundError: No module named 'worlds.timerifters.Options'" });
+    installed.push({ ...world("broken", null), path: "/home/player/.local/share/Pallago/worlds-disabled/broken.apworld",
+      error: "This isn't a valid game file. Pallago moved it to /home/player/.local/share/Pallago/worlds-disabled/broken.apworld so your other games still load." });
+  }
+  const list: CommunityView["list"] = scenario === "communityOffline"
+    ? { kind: "failed", message: "Couldn't download the community list. Check your connection and try again." }
+    : { kind: "loading" };
+  return { installed, list: list, showAfterDark: false, busy: null, checking: false };
 }

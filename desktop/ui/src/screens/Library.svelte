@@ -7,10 +7,12 @@
   import Tile from "../lib/Tile.svelte";
 
   // Every game Archipelago patches a ROM for, and which ROMs Pallago found in the player's folders.
-  let { backend, shell, onPlay, onDone }: {
+  let { backend, shell, onPlay, onDone, onCommunity }: {
     backend: Backend; shell: Shell;
     onPlay: (patch: string) => void;   // opens Play with this patch file
     onDone: () => void;
+    // community:
+    onCommunity: () => void;   // opens Community games
   } = $props();
 
   let view = $state<LibraryView>({ folders: [], scanning: false, games: [], error: null, unrecognised: [], unrecognisedCount: 0 });
@@ -66,6 +68,7 @@
         <h1 class="rounded">Library</h1>
         <p class="subtitle">Every game Archipelago patches a ROM for, and whether you can play it.</p>
       </div>
+      <button class="plain community-link" onclick={onCommunity}>Community games…</button>
     </div>
 
     <div class="stack">
@@ -173,5 +176,6 @@
   .source-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .source-suffix { flex: none; white-space: nowrap; }
   .patch-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .community-link { margin-left: auto; flex: none; font-size: 12px; color: var(--accent-text); }
   .link { flex: none; font-size: 11px; color: var(--accent-text); padding: 0; }
 </style>
