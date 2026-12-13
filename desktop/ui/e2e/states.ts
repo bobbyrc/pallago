@@ -161,4 +161,28 @@ export const states: State[] = [
     reach: async (p) => { await p.getByRole("button", { name: "Play" }).click(); await expect(p.getByText("Pokemon Emerald is running")).toBeVisible(); } },
   { name: "play-launch-failed", query: "screen=play&scenario=launchFails",
     reach: async (p) => { await p.getByRole("button", { name: "Play" }).click(); await expect(p.getByRole("button", { name: "Try again" })).toBeVisible(); } },
+
+  // options:
+  { name: "player-file-set", query: "screen=playerFile",
+    reach: async (p) => {
+      await emerald(p);
+      await p.getByLabel("Player name").fill("Bridge");
+      await p.getByText(/More options/).click();
+      await p.getByRole("button", { name: /^Remove Roadblocks:/ }).click();
+      await p.getByRole("checkbox", { name: "Lilycove City Wailmer" }).check();
+      await p.getByRole("checkbox", { name: "Route 110 Aqua Grunts" }).check();
+      await p.getByRole("checkbox", { name: "Route 119 Aqua Grunts" }).scrollIntoViewIfNeeded();
+    } },
+  { name: "player-file-dict", query: "screen=playerFile",
+    reach: async (p) => {
+      await emerald(p);
+      await p.getByLabel("Player name").fill("Bridge");
+      await p.getByText(/More options/).click();
+      await p.getByRole("button", { name: /^Start Inventory:/ }).click();
+      await p.getByLabel("Search Start Inventory").fill("potion");
+      await p.getByLabel("Potion", { exact: true }).fill("3");
+      await p.getByLabel("Potion", { exact: true }).blur();
+      await expect(p.getByRole("button", { name: "Start Inventory: Potion ×3" })).toBeVisible();
+      await p.getByLabel("Search Start Inventory").scrollIntoViewIfNeeded();
+    } },
 ];

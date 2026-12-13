@@ -10,8 +10,11 @@ Run from the Archipelago directory (or with it on PYTHONPATH). Each command prin
         "toggle" (default: bool), "choice" ("choices": [{"value", "label"}], default: a value),
         "range" ("min", "max", "named": [{"label", "value"}] for values with a name, default: int, or a string
           such as "random" that is then also listed in "named"),
-        "text" ("choices" may suggest values; default: string).
-      Only options Archipelago shows on its simple options page are listed; the rest keep their defaults.
+        "text" ("choices" may suggest values; default: string),
+        "set" and "list" ("keys": the values allowed, default: a sorted list of some of them),
+        "dict" ("keys", optional "min" and "max": a count per key, default: {key: count} without zero counts).
+      Only options Archipelago shows on its simple options page are listed; the rest keep their defaults, and so do
+      lists, sets and dicts without a known set of keys (plando, item links).
   catalog.py write   (stdin: {"game": "...", "name": "...", "options": {"key": value, ...}})
       -> {"yaml": "<file text>"}, after Archipelago's own generator has loaded the file.
 Problems the user can fix reply {"error": "<plain sentence>"}; a crash exits non-zero with a traceback on stderr.
@@ -39,7 +42,25 @@ def list_games() -> dict:
     return {"version": __version__, "games": names}
 
 
-def describe(key: str, option) -> dict | None:
+def option_keys(option, world, groups: bool) -> list[str]:
+    """The values a list, set or dict option accepts, as Archipelago's own options page offers them."""
+    if option.valid_keys:
+        keys = option.valid_keys
+        return list(keys) if isinstance(keys, (list, tuple)) else sorted(keys)
+    if option.verify_item_name:
+        names, everything = world.item_names, "Everything"
+        named_groups = world.item_name_groups
+    elif option.verify_location_name:
+        names, everything = world.location_names, "Everywhere"
+        named_groups = world.location_name_groups
+    else:
+        return []
+    # Sets also take the game's named groups, such as "Badges"; counts take single items only.
+    extra = sorted(g for g in named_groups if g != everything) if groups and option.convert_name_groups else []
+    return extra + sorted(set(names) - set(extra))
+
+
+def describe(key: str, option, world) -> dict | None:
     import Options
 
     def choices(lookup: dict) -> list[dict]:
@@ -67,8 +88,13 @@ def describe(key: str, option) -> dict | None:
         out.update(type="range", min=option.range_start, max=option.range_end, named=listed, default=default)
     elif issubclass(option, Options.FreeText):
         out.update(type="text", choices=[], default=str(default))
+    elif issubclass(option, Options.OptionCounter) and (keys := option_keys(option, world, groups=False)):
+        out.update(type="dict", keys=keys, min=option.min, max=option.max,
+                   default={k: v for k, v in sorted(default.items()) if v})
+    elif issubclass(option, (Options.OptionSet, Options.OptionList)) and (keys := option_keys(option, world, groups=True)):
+        out.update(type="set" if issubclass(option, Options.OptionSet) else "list", keys=keys, default=sorted(default))
     else:
-        return None  # lists, sets and dicts: no simple control, so the default stands
+        return None  # free-form lists, sets and dicts: no simple control, so the default stands
     return out
 
 
@@ -80,7 +106,7 @@ def game_options(game: str) -> dict:
     collapsed = {g.name: g.start_collapsed for g in world.web.option_groups}
     groups = []
     for name, options in get_option_groups(world, Visibility.simple_ui).items():
-        described = [d for k, o in options.items() if (d := describe(k, o)) is not None]
+        described = [d for k, o in options.items() if (d := describe(k, o, world)) is not None]
         if described:
             groups.append({"name": name, "collapsed": collapsed.get(name, False), "options": described})
     return {"game": game, "groups": groups}

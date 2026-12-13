@@ -95,7 +95,9 @@ export interface RecentRoom {
 
 // ---------- Player file ----------
 
-export type OptionKind = "toggle" | "choice" | "range" | "text";
+export type OptionKind = "toggle" | "choice" | "range" | "text"
+  // options:
+  | "list" | "set" | "dict";
 
 export interface NamedValue {
   value: JsonValue;
@@ -114,6 +116,9 @@ export interface GameOption {
   max: number | null;
   /** Range: values with a name, such as "random". */
   named: NamedValue[] | null;
+  // options:
+  /** List, set and dict: the keys the game accepts. Dict also uses `min` and `max` for each count. */
+  keys?: string[] | null;
 }
 
 export interface GameOptionGroup {

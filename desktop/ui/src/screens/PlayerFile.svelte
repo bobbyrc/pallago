@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import type { Backend, GameOption, JsonValue, OptionsLayout, Shell } from "../lib/api";
   import Icon from "../lib/Icon.svelte";
+  import KeysOption from "../lib/KeysOption.svelte";
   import Spinner from "../lib/Spinner.svelte";
 
   // Makes a player settings file ("YAML") for a host: pick a game, choose a name, adjust options, save.
@@ -164,6 +165,8 @@
         placeholder={current >= 0 ? named[current].label : ""} onchange={(e) => clamp(o, e.currentTarget)} />
       <span class="bounds">{o.min ?? 0}–{Math.max(o.max ?? o.min ?? 0, o.min ?? 0)}</span>
     </div>
+  {:else if o.type === "list" || o.type === "set" || o.type === "dict"}
+    <KeysOption option={o} value={v} onchange={(next) => set(o, next)} />
   {:else}
     <input class="field text" aria-label={o.name} aria-describedby="summary-{o.key}" value={typeof v === "string" ? v : ""}
       list={o.choices?.length ? `suggest-${o.key}` : undefined} oninput={(e) => set(o, e.currentTarget.value)} />
@@ -287,7 +290,7 @@
   .tiny { font-size: 11px; }
   .row { display: flex; align-items: center; gap: 8px; }
   .strong { font-size: 12px; font-weight: 600; color: var(--accent-text); align-self: flex-start; }
-  .option { display: flex; align-items: center; gap: 12px; padding: 2px 0; }
+  .option { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 2px 0; }
   .option-text { flex: 1; min-width: 0; }
   .option-name { font-size: 13px; }
   .option-summary { font-size: 11px; color: var(--muted); margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
