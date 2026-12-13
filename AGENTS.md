@@ -51,14 +51,31 @@ re-litigate one.
   `PYTHONDONTWRITEBYTECODE=1`.
 - **A packaged app never falls back to the dev helper in `helper/.dev`.** Only debug builds
   (`mise run app`, `mise run dev`) do.
-- **Signing:** sign every Mach-O under the app's resources one by one, then the app. Never use
-  `codesign --deep`. `packaging/sign-macos.sh` does this. No entitlements are needed under the
+- **macOS signing:** sign every Mach-O under the app's resources one by one, then the app. Never
+  use `codesign --deep`. `packaging/sign-macos.sh` does this. No entitlements are needed under the
   hardened runtime, so add one only with evidence.
+- **Windows signing** runs only in `sign-windows.yml`, in the `release` environment (deployments
+  from `main` and `v*` tags), signing in to Azure Artifact Signing with GitHub OIDC. There is no
+  client secret; don't add one, and never let that job run on `pull_request`. GitHub's OIDC
+  subject names the owner and repository by numeric ID, and Azure's federated credential must
+  match it exactly. The setup is in `docs/superpowers/plans/2026-12-12-installers.md`.
+- **RetroArch needs the core's `.info` file as well as the core.** Without it, RetroArch 1.22.2
+  crashes on the `GET_STATUS` network command (fixed upstream in libretro/RetroArch#18585, not yet
+  released). Flatpak and distro builds ship their own read-only info files, so Pallago installs it
+  only for the other builds. The folders in `platform.rs` are measured on real installs by
+  `retroarch-paths.yml`; change them only with that workflow green.
+- **RetroArch ignores a single `QUIT`** while `quit_press_twice` is on, so Pallago sends it twice.
 - **Pins:** change versions in `helper/pins.env`. Editing pins, the helper or the runtime scripts
   makes the next installer build rebuild the runtime, which takes minutes.
 - **On macOS, RetroArch starts through LaunchServices (`open`), so macOS charges its file access to
   RetroArch, not Pallago (issue #7).**
 - **Tests write only to temp dirs and bind 127.0.0.1.**
+- **In Python tests, never call `readline()` on a child's stdout and then `communicate()`.**
+  `communicate()` reads the raw pipe and drops what `readline()` had buffered (issue #11). Use
+  `read_stdout()` in `helper/test_availability.py`.
+- **Real-game runs on the Mac** read the user's ROM and never copy or commit it. A run that must
+  change the user's RetroArch config needs the user's approval, a backup, and a byte-identical
+  restore checked by checksum afterwards.
 
 ## Conventions
 
@@ -71,5 +88,6 @@ re-litigate one.
   Developer ID certificate and the `pallago-notary` profile.
 - `build/`, `helper/.dev/`, `desktop/target/`, `desktop/ui/node_modules/` and `test-results/` are
   generated and gitignored.
-- CI runs on a self-hosted runner and the repository is public. Never add workflow triggers that
-  run untrusted code without approval, such as `pull_request_target`.
+- macOS jobs run on a self-hosted Mac; Windows and Linux jobs run on GitHub-hosted runners. The
+  repository is public, so never add workflow triggers that run untrusted code without approval,
+  such as `pull_request_target`.
