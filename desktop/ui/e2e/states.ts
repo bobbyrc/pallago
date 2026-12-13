@@ -218,4 +218,6 @@ export const states: State[] = [
     reach: async (p) => { await expect(p.getByText(/^Found 3 ROMs/)).toBeVisible(); await p.getByRole("button", { name: "Play Pokemon Emerald" }).scrollIntoViewIfNeeded(); } },
   { name: "library-unrecognised", query: "screen=library&scenario=libraryUnrecognised",
     reach: async (p) => { await expect(p.getByText(/^Found 3 ROMs/)).toBeVisible(); await p.getByText("and 20 more").scrollIntoViewIfNeeded(); } },
+  { name: "library-zip", query: "screen=library&scenario=libraryMixed",
+    reach: async (p) => { await expect(p.getByText(/^Found 3 ROMs/)).toBeVisible(); await p.getByText(/in SNES\.zip · header removed/).scrollIntoViewIfNeeded(); } },
 ];

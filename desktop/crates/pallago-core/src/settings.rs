@@ -24,6 +24,8 @@ pub(crate) struct Settings {
     pub rom_folders: Vec<String>,
     /// The last patch file opened per game, for the Library's Play button.
     pub recent_patches: BTreeMap<String, String>,
+    /// Pallago's copies of zipped or fixed ROMs (in the data folder) -> where each came from.
+    pub rom_copies: BTreeMap<String, crate::library::RomSource>,
 }
 
 /// Missing, unreadable or corrupt settings all start from the defaults: a damaged file must not
@@ -85,6 +87,14 @@ mod tests {
             recent_patches: BTreeMap::from([(
                 "Pokemon Emerald".to_string(),
                 "/p/Bridge.apemerald".to_string(),
+            )]),
+            rom_copies: BTreeMap::from([(
+                "/data/roms/abc.sfc".to_string(),
+                crate::library::RomSource {
+                    file: "/roms/SNES.zip".into(),
+                    entry: Some("Game.smc".into()),
+                    fix: crate::library::Fix::Skip(512),
+                },
             )]),
         };
         settings.save(&path).expect("save");

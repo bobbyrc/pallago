@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import type { Backend, LibraryGame, LibraryView, Shell } from "../lib/api";
+  import type { Backend, LibraryFile, LibraryGame, LibraryView, Shell } from "../lib/api";
   import Icon from "../lib/Icon.svelte";
   import Pill from "../lib/Pill.svelte";
   import Spinner from "../lib/Spinner.svelte";
@@ -36,11 +36,22 @@
 
   const play = (game: LibraryGame) => (game.patch ? onPlay(game.patch) : choosePatch(game));
   const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
+  /** The ROM's own name, then what to add: "in SNES.zip · header removed". */
+  const nameOf = (file: LibraryFile) => fileName(file.entry ?? file.path);
+  const suffixOf = (file: LibraryFile) =>
+    [file.entry ? `in ${fileName(file.path)}` : "", file.note ?? ""].filter(Boolean).join(" · ");
+  const where = (file: LibraryFile) => (file.entry ? `${file.path} › ${file.entry}` : file.path);
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
   const found = $derived(view.games.filter((g) => g.rom).length);
   const summary = $derived(
     `Found ${plural(found, "ROM")}` + (view.unrecognisedCount ? ` · ${plural(view.unrecognisedCount, "unrecognised file")}` : ""));
 </script>
+
+{#snippet source(file: LibraryFile, kind: string)}
+  <div class="source {kind}" title={where(file)}>
+    <span class="source-name">{nameOf(file)}</span>{#if suffixOf(file)}<span class="source-suffix">&nbsp;{suffixOf(file)}</span>{/if}
+  </div>
+{/snippet}
 
 <div class="scroll">
   <section class="library card">
@@ -90,7 +101,7 @@
             <li class="game">
               <div class="who">
                 <div class="name">{game.name}</div>
-                {#if game.rom}<div class="detail" title={game.rom}>{fileName(game.rom)}</div>{/if}
+                {#if game.rom}{@render source(game.rom, "detail")}{/if}
                 {#if game.playReady && game.patch}
                   <div class="detail patch">
                     <span class="patch-name" title={game.patch}>Patch: {fileName(game.patch)}</span>
@@ -114,10 +125,10 @@
     {#if view.unrecognisedCount > 0}
       <div class="stack">
         <h2 class="label caps">UNRECOGNISED FILES</h2>
-        <p class="note muted">These don't match any game's ROM. They may be a different version or region, or have a header.</p>
+        <p class="note muted">These don't match any game's ROM. They may be a different version, region or revision.</p>
         <ul class="list">
-          {#each view.unrecognised as file (file)}
-            <li class="row"><span class="path" title={file}>{fileName(file)}</span></li>
+          {#each view.unrecognised as file (where(file))}
+            <li class="row">{@render source(file, "path")}</li>
           {/each}
           {#if view.unrecognisedCount > view.unrecognised.length}
             <li class="row muted">and {view.unrecognisedCount - view.unrecognised.length} more</li>
@@ -153,6 +164,9 @@
   .detail { font-size: 11px; color: var(--muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pills { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
   .patch { display: flex; gap: 8px; }
+  .source { display: flex; min-width: 0; }
+  .source-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .source-suffix { flex: none; white-space: nowrap; }
   .patch-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .link { flex: none; font-size: 11px; color: var(--accent-text); padding: 0; }
 </style>

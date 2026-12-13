@@ -2,7 +2,7 @@
 // screen and state can be seen in a plain browser. `scenario` picks the script; see README.md.
 import type {
   Backend, ChecklistItem, FileDrop, GameOption, HostPlayer, HostRoute, HostView, JsonValue, LaunchStepView,
-  LibraryGame, LibraryView, OptionsLayout, PallagoEvent, PatchInfo, PlayerFileDraft, PlayView, RecentRoom, RoomLookup,
+  LibraryFile, LibraryGame, LibraryView, OptionsLayout, PallagoEvent, PatchInfo, PlayerFileDraft, PlayView, RecentRoom, RoomLookup,
   SessionView, Shell, TrackerFilter,
 } from "../api";
 import { emeraldActivity, emeraldChat, emeraldHints, emeraldItems, emeraldRegions, filterRegions } from "./sample";
@@ -377,7 +377,7 @@ export class Fake {
       async libraryRemoveFolder(path) {
         fake.record("libraryRemoveFolder", [path]);
         const folders = fake.libraryView.folders.filter((f) => f !== path);
-        const inside = (p: string | null) => p !== null && folders.every((f) => !p.startsWith(f));
+        const inside = (f: LibraryFile | null) => f !== null && folders.every((folder) => !f.path.startsWith(folder));
         fake.libraryView = {
           ...fake.libraryView, folders,
           games: fake.libraryView.games.map((g) => (inside(g.rom) ? { ...g, rom: null, playReady: false } : g)),
@@ -611,10 +611,11 @@ function initialLibrary(scenario: string): LibraryView {
   }));
   const view: LibraryView = { folders: [], scanning: false, games, error: null, unrecognised: [], unrecognisedCount: 0 };
   if (!scenario.startsWith("library")) return view;
-  const roms: Record<string, string> = {
-    "Pokemon Emerald": "/home/player/ROMs/GBA/Pokemon - Emerald Version (USA, Europe).gba",
-    "A Link to the Past": "/home/player/ROMs/SNES/Zelda no Densetsu - Kamigami no Triforce (Japan).sfc",
-    "Super Metroid": "/Volumes/Backup/Games/Super Metroid (Japan, USA) (En,Ja).sfc",
+  const file = (path: string, entry: string | null = null, note: string | null = null): LibraryFile => ({ path, entry, note });
+  const roms: Record<string, LibraryFile> = {
+    "Pokemon Emerald": file("/home/player/ROMs/GBA/Pokemon - Emerald Version (USA, Europe).gba"),
+    "A Link to the Past": file("/home/player/ROMs/SNES/Zelda no Densetsu - Kamigami no Triforce (Japan).sfc"),
+    "Super Metroid": file("/Volumes/Backup/Games/SNES.zip", "Super Metroid (Japan, USA) (En,Ja).smc", "header removed"),
   };
   view.folders = ["/home/player/ROMs", "/Volumes/Backup/Games"];
   for (const game of games) {
@@ -623,8 +624,8 @@ function initialLibrary(scenario: string): LibraryView {
     if (game.playReady && scenario === "libraryPlay") game.patch = "/home/player/Downloads/AP_12345_P1_Bridge.apemerald";
   }
   const unrecognised = scenario === "libraryUnrecognised"
-    ? Array.from({ length: 120 }, (_, i) => `/Volumes/Backup/Games/Unsorted/Homebrew ${String(i + 1).padStart(3, "0")}.gba`)
-    : ["/home/player/ROMs/SNES/Chrono Trigger (USA).sfc", "/home/player/ROMs/GBA/Pokemon - FireRed Version (USA).gba"];
+    ? Array.from({ length: 120 }, (_, i) => file(`/Volumes/Backup/Games/Unsorted/Homebrew ${String(i + 1).padStart(3, "0")}.gba`))
+    : [file("/home/player/ROMs/SNES/Chrono Trigger (USA).sfc"), file("/Volumes/Backup/Games/SNES.zip", "Chrono Trigger (Japan).sfc")];
   view.unrecognised = unrecognised.slice(0, 100);
   view.unrecognisedCount = unrecognised.length;
   return view;

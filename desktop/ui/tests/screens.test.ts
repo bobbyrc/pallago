@@ -331,3 +331,12 @@ describe("Library", () => {
     expect(await screen.findByText(/Found 3 ROMs · 120 unrecognised files/)).toBeTruthy();
   });
 });
+
+describe("Library sources", () => {
+  it("names a ROM found in a zip and what was fixed", async () => {
+    start("libraryMixed", "library");
+    const metroid = (await screen.findByText("Super Metroid (Japan, USA) (En,Ja).smc")).parentElement!;
+    expect(metroid.textContent).toBe("Super Metroid (Japan, USA) (En,Ja).smc\u00a0in SNES.zip · header removed");
+    expect(screen.getByText("Chrono Trigger (Japan).sfc").parentElement!.textContent).toBe("Chrono Trigger (Japan).sfc\u00a0in SNES.zip");
+  });
+});

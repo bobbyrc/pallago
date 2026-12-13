@@ -1005,7 +1005,11 @@ impl Backend for App {
     async fn library_remove_folder(&self, path: String) {
         self.inner.update_settings(|settings| {
             settings.rom_folders.retain(|folder| *folder != path);
-            library::forget_under(&mut settings.roms, Path::new(&path));
+            library::forget_under(
+                &mut settings.roms,
+                &mut settings.rom_copies,
+                Path::new(&path),
+            );
         });
         self.inner.library_rescan().await;
     }
@@ -1018,15 +1022,23 @@ impl Backend for App {
 // library:
 impl Inner {
     fn library_view(&self) -> api::LibraryView {
-        let (folders, roms, patches) = {
+        let (folders, roms, copies, patches) = {
             let settings = lock(&self.settings);
             (
                 settings.rom_folders.clone(),
                 settings.roms.clone(),
+                settings.rom_copies.clone(),
                 settings.recent_patches.clone(),
             )
         };
-        library::view(&lock(&self.library), &folders, &roms, &patches, self.os)
+        library::view(
+            &lock(&self.library),
+            &folders,
+            &roms,
+            &copies,
+            &patches,
+            self.os,
+        )
     }
 
     fn emit_library(&self) {
@@ -1056,30 +1068,32 @@ impl Inner {
             };
             match games {
                 Ok(games) => {
-                    let (endings, hashes) = library::targets(&games);
+                    let targets = library::targets(&games);
                     let folders: Vec<PathBuf> = lock(&self.settings)
                         .rom_folders
                         .iter()
                         .map(PathBuf::from)
                         .collect();
-                    let found = tokio::task::spawn_blocking(move || {
-                        library::scan(&folders, &endings, &hashes)
+                    let copies_dir = self.data_dir.join("roms");
+                    let (found, unrecognised) = tokio::task::spawn_blocking(move || {
+                        let scan = library::scan(&folders, &targets);
+                        let found = library::resolve(scan.found, &targets, &copies_dir);
+                        (found, scan.unrecognised)
                     })
                     .await
                     .unwrap_or_default();
                     self.update_settings(|settings| {
-                        {
-                            library::remember(
-                                &mut settings.roms,
-                                &found.found,
-                                &settings.rom_folders,
-                            )
-                        }
+                        library::remember(
+                            &mut settings.roms,
+                            &mut settings.rom_copies,
+                            &found,
+                            &settings.rom_folders,
+                        )
                     });
                     let mut state = lock(&self.library);
                     state.games = Some(games);
                     state.error = None;
-                    state.unrecognised = found.unrecognised;
+                    state.unrecognised = unrecognised;
                 }
                 Err(message) => lock(&self.library).error = Some(message),
             }
@@ -2237,13 +2251,20 @@ mod tests {
         assert!(!view.scanning);
         assert_eq!(view.folders, vec![roms.to_string_lossy().into_owned()]);
         let emerald = &view.games[0];
-        assert_eq!(emerald.rom.as_deref(), Some(&*rom.to_string_lossy()));
+        assert_eq!(
+            emerald.rom.as_ref().map(|r| r.path.clone()),
+            Some(rom.to_string_lossy().into_owned())
+        );
         assert!(emerald.play_ready);
         assert_eq!(emerald.patch, None);
         assert!(!view.games[1].checkable);
         assert_eq!(
             view.unrecognised,
-            vec![roms.join("hack.sfc").to_string_lossy().into_owned()]
+            vec![api::LibraryFile {
+                path: roms.join("hack.sfc").to_string_lossy().into_owned(),
+                entry: None,
+                note: None,
+            }]
         );
         assert_eq!(view.unrecognised_count, 1);
 

@@ -274,13 +274,23 @@ export interface PlayView {
 // library:
 // ---------- Library ----------
 
+/** A ROM file in one of the player's folders, or an entry in a zip there. */
+export interface LibraryFile {
+  /** The file in the folder: the zip itself for a zip entry. */
+  path: string;
+  /** The entry's name inside the zip; null for a plain file. */
+  entry: string | null;
+  /** "header removed" or "byte order fixed" when the ROM needed it. */
+  note: string | null;
+}
+
 /** One game Archipelago patches a ROM for. */
 export interface LibraryGame {
   name: string;
   /** False when Archipelago knows no checksum for its ROM, so no file can be matched. */
   checkable: boolean;
-  /** The matched ROM's path; null for no ROM. */
-  rom: string | null;
+  /** Where the matched ROM came from; null for no ROM. */
+  rom: LibraryFile | null;
   /** Play supports the game and its ROM is found. */
   playReady: boolean;
   /** The patch file last opened for this game, while it still exists. */
@@ -297,8 +307,8 @@ export interface LibraryView {
   games: LibraryGame[];
   /** Why the game list couldn't be had, shown in its place. */
   error: string | null;
-  /** Files with a ROM ending that match no game, at most 100. */
-  unrecognised: string[];
+  /** Files and zip entries with a ROM ending that match no game, at most 100. */
+  unrecognised: LibraryFile[];
   /** All of them, counting those past the first 100. */
   unrecognisedCount: number;
 }

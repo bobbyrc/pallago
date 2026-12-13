@@ -393,6 +393,18 @@ pub struct PlayView {
 // library:
 // ---------- Library ----------
 
+/// A ROM file in one of the player's folders, or an entry in a zip there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryFile {
+    /// The file in the folder: the zip itself for a zip entry.
+    pub path: String,
+    /// The entry's name inside the zip; None for a plain file.
+    pub entry: Option<String>,
+    /// "header removed" or "byte order fixed" when the ROM needed it.
+    pub note: Option<String>,
+}
+
 /// One game Archipelago patches a ROM for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -400,8 +412,8 @@ pub struct LibraryGame {
     pub name: String,
     /// False when Archipelago knows no checksum for its ROM, so no file can be matched.
     pub checkable: bool,
-    /// The matched ROM's path; None for no ROM.
-    pub rom: Option<String>,
+    /// Where the matched ROM came from; None for no ROM.
+    pub rom: Option<LibraryFile>,
     /// Play supports the game and its ROM is found.
     pub play_ready: bool,
     /// The patch file last opened for this game, while it still exists.
@@ -420,8 +432,8 @@ pub struct LibraryView {
     pub games: Vec<LibraryGame>,
     /// Why the game list couldn't be had, shown in its place.
     pub error: Option<String>,
-    /// Files with a ROM ending that match no game, at most 100.
-    pub unrecognised: Vec<String>,
+    /// Files and zip entries with a ROM ending that match no game, at most 100.
+    pub unrecognised: Vec<LibraryFile>,
     /// All of them, counting those past the first 100.
     pub unrecognised_count: usize,
 }

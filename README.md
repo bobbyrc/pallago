@@ -28,9 +28,10 @@ Early, and not released yet.
   arrive in game, and checks made in game show on the tracker. Closing RetroArch stops the link and
   brings Play back with Play again.
 - **Library:** every game Archipelago patches a ROM for, with whether your ROM is found and whether
-  Play supports it. Add ROM folders and Pallago finds the right base ROMs in them by checksum (read
-  only; zipped and headered ROMs aren't matched), so Play's ROM step fills in by itself. A Play
-  button reopens the last patch for the game, or asks for one.
+  Play supports it. Add ROM folders and Pallago finds the right base ROMs in them by checksum, also
+  inside zips, with a SNES or iNES header, or in another N64 byte order, so Play's ROM step fills in
+  by itself. It only reads the folders; a ROM that needed unzipping or fixing is copied into
+  Pallago's own data folder. A Play button reopens the last patch for the game, or asks for one.
 - **Tracker:** checks by region, Available / All / Done filters, an Activity list, light and dark
   appearance, reconnect with back-off. The window title shows the room.
 - **Items, Hints and Chat** beside the tracker: received items with counts and senders, hints for
