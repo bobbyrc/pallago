@@ -286,6 +286,12 @@ async fn play_set_password(app: State<'_, App>, password: String) -> Result<(), 
     Ok(())
 }
 
+// chat:
+#[tauri::command]
+async fn say(app: State<'_, App>, text: String) -> Result<(), String> {
+    app.say(text).await
+}
+
 /// Called by the screens after they subscribe to `open-files`. Returns what arrived before.
 #[tauri::command]
 fn open_files_ready(open_files: State<'_, OpenFilesState>) -> Vec<String> {
@@ -367,6 +373,8 @@ fn main() {
             open_files_ready,
             // play:
             play_set_password,
+            // chat:
+            say,
         ])
         .setup(|app| {
             let data_dir = pallago_core::platform::default_app_data_dir()

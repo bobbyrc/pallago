@@ -2,8 +2,14 @@
   import type { SessionView } from "../lib/api";
   import Pill from "../lib/Pill.svelte";
   import Tile from "../lib/Tile.svelte";
+  import type { Section } from "../lib/routing";
 
-  let { session, onDisconnect }: { session: SessionView; onDisconnect: () => void } = $props();
+  let { session, section, unread, onSection, onDisconnect }: {
+    session: SessionView; section: Section; unread: number; onSection: (s: Section) => void; onDisconnect: () => void;
+  } = $props();
+
+  const itemCount = $derived(session.items.reduce((n, i) => n + i.count, 0));
+  const openHints = $derived(session.hints.filter((h) => !h.found).length);
 
   const statusLabel = $derived(
     session.status.kind === "connected" ? "Connected"
@@ -22,11 +28,30 @@
       {#if session.slotName}<div class="as">Playing as {session.slotName}</div>{/if}
     </div>
   </div>
-  <div class="tracker" aria-current="page">
+  <button class="plain entry" class:on={section === "tracker"} aria-current={section === "tracker" ? "page" : undefined}
+    onclick={() => onSection("tracker")}>
     <span>Tracker</span>
     <span class="sr-only">, {session.doneCount} of {session.totalCount} done</span>
     <span aria-hidden="true"><Pill text="{session.doneCount} / {session.totalCount}" style="onDark" /></span>
-  </div>
+  </button>
+  <button class="plain entry" class:on={section === "items"} aria-current={section === "items" ? "page" : undefined}
+    onclick={() => onSection("items")}>
+    <span>Items</span><span class="sr-only">, {itemCount} received</span>
+    <span class="badge" aria-hidden="true">{itemCount}</span>
+  </button>
+  <button class="plain entry" class:on={section === "hints"} aria-current={section === "hints" ? "page" : undefined}
+    onclick={() => onSection("hints")}>
+    <span>Hints</span><span class="sr-only">, {openHints} not found</span>
+    <span class="badge" aria-hidden="true">{openHints}</span>
+  </button>
+  <button class="plain entry" class:on={section === "chat"} aria-current={section === "chat" ? "page" : undefined}
+    onclick={() => onSection("chat")}>
+    <span>Chat</span>
+    {#if unread > 0}
+      <span class="sr-only">, {unread} unread</span>
+      <span class="badge" aria-hidden="true"><span class="unread"></span>{unread}</span>
+    {/if}
+  </button>
   <div class="spacer"></div>
   <div class="status" role="status">
     <div class="state"><span class="dot" style:background={dot}></span>{statusLabel}</div>
@@ -42,10 +67,15 @@
   .game { display: flex; align-items: center; gap: 10px; padding: 0 8px 14px; }
   .name { font-size: 13px; }
   .as { font-size: 11px; color: var(--sidebar-muted); margin-top: 1px; }
-  .tracker {
+  .entry {
     display: flex; align-items: center; justify-content: space-between; padding: 7px 10px; border-radius: 12px;
-    background: var(--sidebar-selection); font-size: 13px; font-weight: 600;
+    font-size: 13px; color: var(--sidebar-text);
   }
+  .entry.on { background: var(--sidebar-selection); font-weight: 600; }
+  .entry:focus-visible { outline-color: var(--sidebar-text); }
+  .badge { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--sidebar-muted); font-variant-numeric: tabular-nums; }
+  .on .badge { color: var(--sidebar-text); }
+  .unread { width: 7px; height: 7px; border-radius: 50%; background: var(--sidebar-muted); }
   .spacer { flex: 1; min-height: 120px; }
   .status {
     font-size: 12px; padding: 10px; border-radius: 12px; background: var(--status-card);

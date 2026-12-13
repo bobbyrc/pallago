@@ -69,9 +69,22 @@ pub enum ServerPacket {
         data: Vec<MessagePart>,
         receiving: Option<i64>,
         item: Option<NetworkItem>,
+        /// Type Chat: who spoke (slot and team) and what they said, without the "Name: " prefix.
+        slot: Option<i64>,
+        team: Option<i64>,
+        message: Option<String>,
     },
     DataPackage {
         games: BTreeMap<String, GameData>,
+    },
+    /// The reply to `Get`: each asked key with its value (`Value::Null` when unset).
+    Retrieved {
+        keys: BTreeMap<String, Value>,
+    },
+    /// A key named in `SetNotify` changed.
+    SetReply {
+        key: String,
+        value: Value,
     },
     Unknown {
         cmd: String,
@@ -90,6 +103,15 @@ pub enum ClientPacket {
         uuid: String,
     },
     Sync,
+    Get {
+        keys: Vec<String>,
+    },
+    SetNotify {
+        keys: Vec<String>,
+    },
+    Say {
+        text: String,
+    },
 }
 
 /// Decodes one frame: a JSON array of packet objects. Each object is read by its "cmd" first,
@@ -151,6 +173,9 @@ struct PrintJsonWire {
     data: Vec<MessagePart>,
     receiving: Option<i64>,
     item: Option<NetworkItem>,
+    slot: Option<i64>,
+    team: Option<i64>,
+    message: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -161,6 +186,18 @@ struct DataPackageWire {
 #[derive(Deserialize)]
 struct DataPayloadWire {
     games: BTreeMap<String, GameData>,
+}
+
+#[derive(Deserialize)]
+struct RetrievedWire {
+    keys: BTreeMap<String, Value>,
+}
+
+#[derive(Deserialize)]
+struct SetReplyWire {
+    key: String,
+    #[serde(default)]
+    value: Value,
 }
 
 fn decode_packet(frame: &Value) -> Result<ServerPacket, serde_json::Error> {
@@ -215,11 +252,24 @@ fn decode_packet(frame: &Value) -> Result<ServerPacket, serde_json::Error> {
                 data: m.data,
                 receiving: m.receiving,
                 item: m.item,
+                slot: m.slot,
+                team: m.team,
+                message: m.message,
             }
         }
         "DataPackage" => ServerPacket::DataPackage {
             games: DataPackageWire::deserialize(frame)?.data.games,
         },
+        "Retrieved" => ServerPacket::Retrieved {
+            keys: RetrievedWire::deserialize(frame)?.keys,
+        },
+        "SetReply" => {
+            let m = SetReplyWire::deserialize(frame)?;
+            ServerPacket::SetReply {
+                key: m.key,
+                value: m.value,
+            }
+        }
         _ => ServerPacket::Unknown { cmd: cmd.clone() },
     };
     Ok(packet)
@@ -249,6 +299,9 @@ pub fn encode_packets(packets: &[ClientPacket]) -> String {
                 "version": {"major": 0, "minor": 6, "build": 9, "class": "Version"},
             }),
             ClientPacket::Sync => json!({"cmd": "Sync"}),
+            ClientPacket::Get { keys } => json!({"cmd": "Get", "keys": keys}),
+            ClientPacket::SetNotify { keys } => json!({"cmd": "SetNotify", "keys": keys}),
+            ClientPacket::Say { text } => json!({"cmd": "Say", "text": text}),
         })
         .collect();
     Value::Array(objects).to_string()
@@ -341,7 +394,28 @@ mod tests {
                     player: 2,
                     flags: 1
                 }),
+                slot: None,
+                team: None,
+                message: None,
             }]
+        );
+    }
+
+    #[test]
+    fn decodes_chat_speaker_fields() {
+        let json = r#"[{"cmd":"PrintJSON","type":"Chat","team":0,"slot":2,"message":"hi","data":[{"text":"Mara: hi"}]}]"#;
+        let ServerPacket::PrintJson {
+            slot,
+            team,
+            message,
+            ..
+        } = &decode_packets(json).unwrap()[0]
+        else {
+            panic!("not PrintJSON");
+        };
+        assert_eq!(
+            (*slot, *team, message.as_deref()),
+            (Some(2), Some(0), Some("hi"))
         );
     }
 
@@ -373,5 +447,49 @@ mod tests {
             json!({"a": 3, "b": 1.5, "c": [true, null, "s"], "d": {"HM02 Fly": 0}})
         );
         assert_eq!(Value::from(3).to_string(), "3");
+    }
+
+    #[test]
+    fn decodes_retrieved_and_set_reply() {
+        let json = r#"[{"cmd":"Retrieved","keys":{"_read_hints_0_1":[{"found":false}]}},{"cmd":"SetReply","key":"_read_hints_0_1","value":[],"original_value":[{"found":false}],"slot":1}]"#;
+        assert_eq!(
+            decode_packets(json).unwrap(),
+            vec![
+                ServerPacket::Retrieved {
+                    keys: BTreeMap::from([(
+                        "_read_hints_0_1".to_string(),
+                        json!([{"found": false}])
+                    )]),
+                },
+                ServerPacket::SetReply {
+                    key: "_read_hints_0_1".into(),
+                    value: json!([]),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn encodes_get_set_notify_and_say() {
+        let text = encode_packets(&[
+            ClientPacket::Get {
+                keys: vec!["k".into()],
+            },
+            ClientPacket::SetNotify {
+                keys: vec!["k".into()],
+            },
+            ClientPacket::Say {
+                text: "!hint".into(),
+            },
+        ]);
+        let obj: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            obj,
+            json!([
+                {"cmd": "Get", "keys": ["k"]},
+                {"cmd": "SetNotify", "keys": ["k"]},
+                {"cmd": "Say", "text": "!hint"},
+            ])
+        );
     }
 }

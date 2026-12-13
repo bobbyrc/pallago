@@ -5,7 +5,7 @@ import type {
   OptionsLayout, PallagoEvent, PatchInfo, PlayerFileDraft, PlayView, RecentRoom, RoomLookup,
   SessionView, Shell, TrackerFilter,
 } from "../api";
-import { emeraldActivity, emeraldRegions, filterRegions } from "./sample";
+import { emeraldActivity, emeraldChat, emeraldHints, emeraldItems, emeraldRegions, filterRegions } from "./sample";
 
 export interface FakeConfig {
   scenario?: string;
@@ -19,6 +19,7 @@ export interface FakeConfig {
 const idleSession = (): SessionView => ({
   status: { kind: "idle" }, room: "", game: "", slotName: "", doneCount: 0, totalCount: 0, finished: false,
   availability: { kind: "off", note: "" }, filter: "left", regions: [], activity: [],
+  chat: [], hints: [], items: [],
 });
 
 const NOT_A_LINK =
@@ -71,6 +72,9 @@ export class Fake {
       room, game, slotName, doneCount, totalCount, finished: doneCount === totalCount,
       availability, filter: this.sessionFilter,
       regions: [], activity: s === "quiet" ? [] : emeraldActivity(this.now()),
+      chat: s === "quiet" ? [] : emeraldChat(this.now()),
+      hints: s === "quiet" ? [] : emeraldHints(),
+      items: s === "quiet" ? [] : emeraldItems(),
     };
     // Checks are available only once availability is ready, as the core sends them.
     this.allRegions = availability.kind === "ready" ? regions
@@ -345,6 +349,19 @@ export class Fake {
       // play:
       async playSetPassword(password) {
         fake.record("playSetPassword", [password]);
+      },
+
+      // chat: the room echoes the line back, as Archipelago does.
+      async say(text) {
+        fake.record("say", [text]);
+        const line = text.trim();
+        if (!line) throw new Error("Type a message first.");
+        if (fake.session.status.kind !== "connected") throw new Error("You're not connected to the room.");
+        const chat = fake.session.chat;
+        const id = (chat.at(-1)?.id ?? 0) + 1;
+        const message = { id, kind: "Chat", parts: [{ text: fake.session.slotName, kind: "player" as const }, { text: `: ${line}`, kind: "text" as const }], atMs: fake.now() };
+        fake.session = { ...fake.session, chat: [...chat, message].slice(-200) };
+        fake.emit({ kind: "session", value: fake.session });
       },
 
       onEvent(handler) {

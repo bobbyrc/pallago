@@ -1,6 +1,6 @@
 // The sample Emerald session, ported from the former Swift app's sample data, plus the region
 // grouping, sorting and filtering the core does (Regions.swift), so the fake sends what the core would.
-import type { ActivityView, CheckView, RegionView, SessionView, TrackerFilter } from "../api";
+import type { ActivityView, ChatMessageView, CheckView, HintView, ItemGroupView, RegionView, SessionView, TrackerFilter } from "../api";
 
 const compare = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true, sensitivity: "base" });
 
@@ -36,7 +36,9 @@ export function emeraldRegions({ finished = false }: SampleOptions = {}): Region
     for (let i = 1; i <= total; i++) {
       const isDone = finished || i <= done;
       const available = !isDone && i - done <= (reachable[name] ?? 0);
-      checks.push({ id: id++, name: i === 1 ? first : `Item ${i}`, done: isDone, available });
+      // One unreachable check holds a hinted item, as the Hints sample says.
+      const hint = !isDone && name === "Route 102" && i === 13 ? "Mara's Hookshot" : null;
+      checks.push({ id: id++, name: i === 1 ? first : `Item ${i}`, done: isDone, available, hint });
     }
     checks.sort((a, b) =>
       a.done !== b.done ? (a.done ? 1 : -1)
@@ -96,5 +98,44 @@ export function emeraldSession(now: number, filter: TrackerFilter = "available",
     filter,
     regions: filterRegions(all, filter),
     activity: emeraldActivity(now),
+    chat: emeraldChat(now),
+    hints: emeraldHints(),
+    items: emeraldItems(),
   };
+}
+
+// chat:
+const t = (text: string) => ({ text, kind: "text" as const });
+const p = (text: string) => ({ text, kind: "player" as const });
+const i = (text: string) => ({ text, kind: "item" as const });
+const l = (text: string) => ({ text, kind: "location" as const });
+
+/** Oldest first, one minute apart, the newest a minute ago. */
+export function emeraldChat(now: number): ChatMessageView[] {
+  const lines: [string, ChatMessageView["parts"]][] = [
+    ["Join", [p("Mara"), t(" (Team #1) playing A Link to the Past has joined.")]],
+    ["Chat", [p("Mara"), t(": anyone seen my Hookshot?")]],
+    ["ItemSend", [p("Bridge"), t(" sent "), i("Hookshot"), t(" to "), p("Mara"), t(" ("), l("Route 102 - Item 4"), t(")")]],
+    ["Hint", [t("[Hint]: "), p("Mara"), t("'s "), i("Hookshot"), t(" is at "), l("Route 102 - Item 13"), t(" in "), p("Bridge"), t("'s World. (not found)")]],
+    ["Chat", [p("Bridge"), t(": on my way")]],
+  ];
+  return lines.map(([kind, parts], n) => ({ id: n + 1, kind, parts, atMs: now - (lines.length - n) * 60_000 }));
+}
+
+export function emeraldHints(): HintView[] {
+  return [
+    { item: "HM01 Cut", location: "Eastern Palace - Big Chest", receiver: "Bridge", finder: "Mara", entrance: "", found: false, mine: true },
+    { item: "Hookshot", location: "Route 102 - Item 13", receiver: "Mara", finder: "Bridge", entrance: "", found: false, mine: false },
+    { item: "Mach Bike", location: "Kakariko Well", receiver: "Bridge", finder: "Mara", entrance: "", found: true, mine: true },
+  ];
+}
+
+export function emeraldItems(): ItemGroupView[] {
+  return [
+    { name: "HM01 Cut", kind: "progression", count: 1, senders: ["Mara"] },
+    { name: "Stone Badge", kind: "progression", count: 1, senders: ["Bridge"] },
+    { name: "Rare Candy", kind: "useful", count: 3, senders: ["Mara", "Server"] },
+    { name: "Hyper Potion", kind: "other", count: 2, senders: ["Bridge"] },
+    { name: "Potion", kind: "other", count: 4, senders: ["Server", "Mara"] },
+  ];
 }

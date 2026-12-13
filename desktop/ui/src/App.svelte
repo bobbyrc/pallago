@@ -3,7 +3,7 @@
   import type { SessionView } from "./lib/api";
   import { inTauri, type Connection } from "./lib/backend";
   import { currentOs } from "./lib/os";
-  import { afterStatusChange, inRoom, screenFor, type Destination } from "./lib/routing";
+  import { afterStatusChange, inRoom, screenFor, type Destination, type Section } from "./lib/routing";
   import Home from "./screens/Home.svelte";
   import Join from "./screens/Join.svelte";
   import PlayerFile from "./screens/PlayerFile.svelte";
@@ -12,6 +12,9 @@
   import Sidebar from "./screens/Sidebar.svelte";
   import Tracker from "./screens/Tracker.svelte";
   import Activity from "./screens/Activity.svelte";
+  import Items from "./screens/Items.svelte";
+  import Hints from "./screens/Hints.svelte";
+  import Chat from "./screens/Chat.svelte";
 
   let { connection, screen = "home" }: { connection: Connection; screen?: string } = $props();
   // svelte-ignore state_referenced_locally
@@ -29,10 +32,19 @@
   // svelte-ignore state_referenced_locally
   let destination = $state<Destination | null>(initial[screen] ?? null);
 
+  // chat: the middle pane, and the last chat message seen there (lines from players since then count as unread).
+  let section = $state<Section>("tracker");
+  let seenChat = $state(-1);
+
   function apply(next: SessionView) {
     if (session) destination = afterStatusChange(destination, session.status, next.status);
+    if (!inRoom(next.status)) { section = "tracker"; seenChat = -1; }
     session = next;
   }
+
+  const lastChat = $derived(session?.chat.at(-1)?.id ?? -1);
+  $effect(() => { if (section === "chat") seenChat = lastChat; });
+  const unread = $derived(session ? session.chat.filter((m) => m.id > seenChat && m.kind === "Chat").length : 0);
 
   onMount(() => {
     const stopEvents = backend.onEvent((e) => { if (e.kind === "session") apply(e.value); });
@@ -84,8 +96,16 @@
       {/if}
     {:else if which === "tracker" && session}
       <div class="tracker-window">
-        <Sidebar {session} onDisconnect={() => backend.disconnect()} />
-        <Tracker {session} onFilter={(f) => backend.setTrackerFilter(f)} />
+        <Sidebar {session} {section} {unread} onSection={(s) => (section = s)} onDisconnect={() => backend.disconnect()} />
+        {#if section === "items"}
+          <Items items={session.items} />
+        {:else if section === "hints"}
+          <Hints hints={session.hints} slotName={session.slotName} />
+        {:else if section === "chat"}
+          <Chat chat={session.chat} {backend} />
+        {:else}
+          <Tracker {session} onFilter={(f) => backend.setTrackerFilter(f)} />
+        {/if}
         <Activity activity={session.activity} />
       </div>
     {:else}

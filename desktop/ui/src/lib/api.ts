@@ -34,6 +34,9 @@ export interface CheckView {
   name: string;
   done: boolean;
   available: boolean;
+  // chat:
+  /** "Mara's Hookshot" when a hint names this unfound check as holding someone's item. */
+  hint: string | null;
 }
 
 export interface RegionView {
@@ -69,6 +72,54 @@ export interface SessionView {
   regions: RegionView[];
   /** Newest first, at most 200. */
   activity: ActivityView[];
+  // chat:
+  /** Oldest first, the newest 200. */
+  chat: ChatMessageView[];
+  /** Not found first. */
+  hints: HintView[];
+  /** Received items grouped by name: progression first, then useful, other and traps. */
+  items: ItemGroupView[];
+}
+
+// chat:
+export type ChatPartKind = "text" | "player" | "item" | "location";
+
+export interface ChatPartView {
+  text: string;
+  kind: ChatPartKind;
+}
+
+export interface ChatMessageView {
+  id: number;
+  /** Archipelago's PrintJSON type ("Chat", "ItemSend", "Hint", ...), "" when absent. */
+  kind: string;
+  parts: ChatPartView[];
+  /** Unix time in milliseconds. */
+  atMs: number;
+}
+
+export interface HintView {
+  item: string;
+  location: string;
+  /** The player the item belongs to. */
+  receiver: string;
+  /** The player whose world holds it. */
+  finder: string;
+  /** "" when the location has no entrance to name. */
+  entrance: string;
+  found: boolean;
+  /** True when the item is this slot's; false when this slot holds it for someone else. */
+  mine: boolean;
+}
+
+export type ItemKind = "progression" | "useful" | "other" | "trap";
+
+export interface ItemGroupView {
+  name: string;
+  kind: ItemKind;
+  count: number;
+  /** Distinct senders, in the order they first sent it. */
+  senders: string[];
 }
 
 // ---------- Join and recent rooms ----------
@@ -268,6 +319,10 @@ export interface Backend {
   // play:
   /** The room's password for Play's client and join; "" for none. Kept in memory only. */
   playSetPassword(password: string): Promise<void>;
+
+  // chat:
+  /** Sends a chat line or a server command ("!hint ...") to the room. */
+  say(text: string): Promise<void>;
 
   /** Subscribe to snapshots; returns an unsubscribe function. */
   onEvent(handler: (event: PallagoEvent) => void): () => void;

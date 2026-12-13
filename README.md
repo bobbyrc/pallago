@@ -29,6 +29,9 @@ Early, and not released yet.
   brings Play back with Play again.
 - **Tracker:** checks by region, Available / All / Done filters, an Activity list, light and dark
   appearance, reconnect with back-off. The window title shows the room.
+- **Items, Hints and Chat** beside the tracker: received items with counts and senders, hints for
+  your items and the ones you hold for others (kept current as the room changes them), and the
+  room's messages with a field to chat or ask for a `!hint`.
 - **Availability** (which checks you can reach now) for Pokémon Emerald.
 
 **Not yet**
@@ -36,7 +39,7 @@ Early, and not released yet.
 - Play for other emulated games.
 - Availability for other games. They show a plain "can't work this out" note.
 - Free-form list, set and dict options in a player file (plando, item links). They keep their defaults.
-- Chat, hints, item lists and a compact mode.
+- A compact mode.
 - SNI (SNES games).
 - The archipelago.gg upload path is untested against the live site.
 

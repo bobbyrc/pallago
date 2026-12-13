@@ -191,4 +191,19 @@ export const states: State[] = [
     reach: async (p) => { await p.getByLabel("Room password, if your room has one").fill("hunter2"); await expect(p.getByLabel("Room password, if your room has one")).toHaveValue("hunter2"); } },
   { name: "play-retroarch-closed", query: "screen=play&scenario=retroarchClosed",
     reach: async (p) => { await p.getByRole("button", { name: "Play" }).click(); await expect(p.getByRole("button", { name: "Play again" })).toBeVisible(); } },
+
+  // chat:
+  { name: "tracker-items", query: "screen=tracker",
+    reach: async (p) => { await p.getByRole("button", { name: /^Items/ }).click(); await expect(p.getByText("PROGRESSION")).toBeVisible(); } },
+  { name: "tracker-hints", query: "screen=tracker",
+    reach: async (p) => { await p.getByRole("button", { name: /^Hints/ }).click(); await expect(p.getByText("FOR OTHERS")).toBeVisible(); } },
+  { name: "tracker-chat", query: "screen=tracker",
+    reach: async (p) => {
+      await p.getByRole("button", { name: /^Chat/ }).click();
+      await p.getByLabel("Message the room").fill("found it, thanks!");
+      await p.getByRole("button", { name: "Send" }).click();
+      await expect(p.getByText("Bridge: found it, thanks!")).toBeVisible();
+    } },
+  { name: "tracker-chat-quiet", query: "screen=tracker&scenario=quiet",
+    reach: async (p) => { await p.getByRole("button", { name: /^Chat/ }).click(); await expect(p.getByText("Messages from the room")).toBeVisible(); } },
 ];

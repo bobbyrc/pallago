@@ -78,8 +78,9 @@
                 <li class="check" class:done={check.done}>
                   <span class="mark" class:done={check.done} aria-hidden="true">{#if check.done}<Icon name="check" size={10} />{/if}</span>
                   <span class="check-name">{check.name}</span>
+                  {#if check.hint && !check.done}<Pill text="hinted: {check.hint}" style="hint" />{/if}
                   {#if check.available}<Pill text="available" />
-                  {:else if ready && !check.done}<Pill text="not yet reachable" style="muted" />
+                  {:else if ready && !check.done && !check.hint}<Pill text="not yet reachable" style="muted" />
                   {:else}<span class="sr-only">, {checkState(check.done, check.available)}</span>{/if}
                 </li>
               {/each}
