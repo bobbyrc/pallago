@@ -146,9 +146,17 @@ pub fn rom_key(md5: &str) -> String {
     format!("rom.{md5}")
 }
 
-/// Remembers each found ROM, unless a remembered ROM for that MD5 still exists.
-pub fn remember(roms: &mut BTreeMap<String, String>, found: &BTreeMap<String, PathBuf>) {
+/// Remembers each found ROM still inside one of `folders` (one may have been removed while the
+/// scan ran), unless a remembered ROM for that MD5 still exists.
+pub fn remember(
+    roms: &mut BTreeMap<String, String>,
+    found: &BTreeMap<String, PathBuf>,
+    folders: &[String],
+) {
     for (md5, path) in found {
+        if !folders.iter().any(|folder| path.starts_with(folder)) {
+            continue;
+        }
         let key = rom_key(md5);
         if !roms.get(&key).is_some_and(|p| Path::new(p).is_file()) {
             roms.insert(key, path.to_string_lossy().into_owned());
@@ -210,7 +218,10 @@ pub fn view(
             let rom = game
                 .hashes
                 .iter()
-                .find_map(|md5| roms.get(&rom_key(md5)).filter(|p| exists(p)))
+                .find_map(|md5| {
+                    roms.get(&rom_key(&md5.to_ascii_lowercase()))
+                        .filter(|p| exists(p))
+                })
                 .cloned();
             LibraryGame {
                 name: game.game.clone(),
@@ -360,12 +371,17 @@ mod tests {
         let found = BTreeMap::from([
             ("aa".to_string(), dir.join("new-a.gba")),
             ("bb".to_string(), dir.join("new-b.gba")),
+            ("cc".to_string(), PathBuf::from("/removed/c.gba")),
         ]);
         let mut roms = BTreeMap::from([
             ("rom.aa".to_string(), kept.to_string_lossy().into_owned()),
             ("rom.bb".to_string(), "/gone.gba".to_string()),
         ]);
-        remember(&mut roms, &found);
+        remember(&mut roms, &found, &[dir.to_string_lossy().into_owned()]);
+        assert!(
+            !roms.contains_key("rom.cc"),
+            "its folder was removed during the scan"
+        );
         assert_eq!(roms["rom.aa"], kept.to_string_lossy());
         assert_eq!(roms["rom.bb"], dir.join("new-b.gba").to_string_lossy());
         forget_under(&mut roms, &dir);

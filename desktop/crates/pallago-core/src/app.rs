@@ -1068,7 +1068,13 @@ impl Inner {
                     .await
                     .unwrap_or_default();
                     self.update_settings(|settings| {
-                        library::remember(&mut settings.roms, &found.found)
+                        {
+                            library::remember(
+                                &mut settings.roms,
+                                &found.found,
+                                &settings.rom_folders,
+                            )
+                        }
                     });
                     let mut state = lock(&self.library);
                     state.games = Some(games);
