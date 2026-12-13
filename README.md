@@ -4,40 +4,62 @@ A client and tracker for [Archipelago](https://archipelago.gg) multiworld random
 Windows and Linux.
 
 Archipelago ships no macOS build, and many of its games need BizHawk, which doesn't run on a Mac.
-Pallago's goal is one download: connect to a room, see what you've checked and what you can reach
-next, and patch your ROM and launch the emulator, without installing Python or building
-anything.
+Pallago aims to be one download: join a room, see what you've checked and what you can reach
+next, then patch your ROM and start the emulator, without installing Python or building anything.
 
 ## Status
 
 Early, and not released yet.
 
-| Works today | Not yet |
-|---|---|
-| **Home**: drop a patch file, or choose Join a game, Make my player file or Host a game; recent rooms with Resume | Compact mode |
-| **Join**: paste an archipelago.gg room link or an address, then pick your name from the room's players | Chat, hints, item lists |
-| **Make my player file**: for any game the bundled Archipelago ships; list, set and dict options keep their defaults | Editing list, set and dict options |
-| **Host a game**: on archipelago.gg (with a share link) or on this computer (same Wi-Fi or a forwarded port 38281, optional password; stops on quit) | The archipelago.gg upload path is unverified against the live site |
-| **Play** a **Pokémon Emerald** patch file: a checklist (RetroArch, the mGBA core, your ROM, plain or zipped, checked and remembered; the room address when the patch lacks it), then Play patches the game, opens RetroArch, links it through the bridge and joins the tracker | Other emulated games; a room password at Play; noticing RetroArch closing after launch |
-| Joining a room as a tracker, with reconnect and back-off | |
-| Tracker window: checks by region, Available / All / Done filters, Activity list, light and dark | |
-| Which checks are reachable now ("available") for **Pokémon Emerald** | Availability for other games (they show a plain "can't work this out" note) |
-| macOS: a universal, Developer ID signed, notarized app in a dmg that bundles its own Python and the RetroArch bridge, and opens `.apemerald` files. Windows (NSIS installer) and Linux (AppImage, .deb) builds are previews: unsigned, checked in CI only | SNI (SNES games) |
+**Works today**
+
+- **Home:** drop a patch file, or choose Join a game, Make my player file or Host a game. Recent
+  rooms come back with Resume.
+- **Join:** paste an archipelago.gg room link or an address, then pick your name from the room's
+  players.
+- **Make my player file** for any game the bundled Archipelago ships.
+- **Host a game** on archipelago.gg, with a share link, or on this computer: same Wi-Fi or a
+  forwarded port 38281, with an optional password. A game hosted here stops when Pallago quits.
+- **Play a Pokémon Emerald patch.** A checklist covers RetroArch, its mGBA core, your ROM (plain or
+  zipped, checked once and remembered) and the room address when the patch lacks one. Play then
+  patches the game, opens RetroArch, links it through the bridge and joins the tracker. Verified
+  end to end on macOS with a real game: items sent from the room arrive in game, and checks made in
+  game show on the tracker.
+- **Tracker:** checks by region, Available / All / Done filters, an Activity list, light and dark
+  appearance, reconnect with back-off. The window title shows the room.
+- **Availability** (which checks you can reach now) for Pokémon Emerald.
+
+**Not yet**
+
+- Play for other emulated games, a room password at Play, and noticing when RetroArch closes.
+- Availability for other games. They show a plain "can't work this out" note.
+- Editing list, set and dict options in a player file. They keep their defaults.
+- Chat, hints, item lists and a compact mode.
+- SNI (SNES games).
+- The archipelago.gg upload path is untested against the live site.
 
 The design is in [`docs/design.md`](docs/design.md) (architecture) and
 [`docs/superpowers/specs/`](docs/superpowers/specs/) (UI).
 
 ## Install
 
-Releases are not published yet. To get a build now, run `mise run installer` on the computer you
-want to install on (see [Building installers](#building-installers)).
+No release is published yet. To get a build now, run `mise run installer` on the computer you want
+to install it on (see [Building installers](#building-installers)), or download the signed Windows
+installer from a run of the [Windows signed build](.github/workflows/sign-windows.yml) workflow.
 
-- **macOS:** open `Pallago.dmg` and drag Pallago to Applications.
-- **Windows:** run the NSIS installer. It is unsigned for now, so SmartScreen warns. Signing with
-  Azure Artifact Signing comes later.
-- **Linux:** run the AppImage, or install the `.deb`. Both are unsigned.
+| OS | Package | Signing |
+|---|---|---|
+| macOS | `Pallago.dmg`: drag Pallago to Applications. A universal app | Developer ID, notarized |
+| Windows | NSIS installer, per user, no admin needed | Azure Artifact Signing from `sign-windows.yml`; local builds are unsigned |
+| Linux | AppImage or `.deb` (glibc 2.35+, WebKitGTK 4.1) | Unsigned |
 
-On every OS, install RetroArch yourself and bring your own ROM.
+Every package opens `.apemerald` patch files and bundles its own Python. Install
+[RetroArch](https://www.retroarch.com) yourself and bring your own ROM. Pallago installs the mGBA
+core for you. On Linux it finds the official RetroArch build, the Flatpak and distro packages. Play
+has been run with a real game on macOS only; Windows and Linux are checked in CI.
+
+A newly signed Windows app can still get a SmartScreen warning until Microsoft has seen enough
+downloads of it.
 
 ## How it works
 
@@ -48,7 +70,7 @@ Pallago (Tauri app: a native window that shows web-page screens)
 ├─ desktop/crates/pallago-core  the logic in Rust: protocol client, session state,
 │                               availability supervisor, Play; no UI code
 └─ bundled resources
-     ├─ python/                        Python 3.13 bundled for each OS
+     ├─ python/                        Python 3.13 for each OS
      ├─ Archipelago/                   pinned Archipelago source + Universal Tracker
      ├─ helper/availability_helper.py  newline-delimited JSON on stdin/stdout
      ├─ helper/play.py                 reads patch files, checks and patches the ROM, runs the game client
@@ -56,9 +78,10 @@ Pallago (Tauri app: a native window that shows web-page screens)
 ```
 
 The app sends the helper the room's slot data and every item received. The helper rebuilds the
-player's world with Archipelago and [Universal Tracker](https://github.com/FarisTheAncient/Archipelago)
-and replies with the locations reachable now. Per-game adapters in `helper/adapters.py` turn server
-slot data into game options, and only games with an adapter get availability.
+player's world with Archipelago and
+[Universal Tracker](https://github.com/FarisTheAncient/Archipelago), and replies with the
+locations reachable now. Per-game adapters in `helper/adapters.py` turn the server's slot data into
+game options. Only games with an adapter get availability.
 
 ## Development
 
@@ -68,12 +91,11 @@ Rust for the project. On Linux, also install the webkit2gtk and GTK development 
 
 ```sh
 mise run setup     # once: clones Archipelago + Universal Tracker into helper/.dev, builds a venv
-mise run app       # the Tauri app in dev, with the dev helper
 mise run dev       # the app plus a fresh local Pokémon Emerald room
-mise run test      # Rust, screens, helper and packaging tests
+mise run test      # everything CI runs
 ```
 
-`mise run dev` does not fill in the join form. Join `127.0.0.1:38281` as **Bridge**. The terminal
+`mise run dev` doesn't fill in the join form. Join `127.0.0.1:38281` as **Bridge**. The terminal
 becomes the room's server console:
 
 ```
@@ -83,10 +105,11 @@ becomes the room's server console:
 
 | Task | What it does |
 |---|---|
-| `mise run app` | The Tauri app in dev, with the dev helper (needs `mise run setup`) |
+| `mise run setup` | Clones Archipelago and Universal Tracker into `helper/.dev` and builds a venv. Once per checkout |
+| `mise run app` | The app in dev, with the dev helper |
 | `mise run dev` | The app plus a fresh local room on `127.0.0.1:38281` |
-| `mise run room [player]` | Just the local room, on `127.0.0.1:38281` |
-| `mise run test` | Rust fmt, clippy and tests, the screens' type check, component tests and Playwright, helper tests, packaging tests |
+| `mise run room [player]` | Only the local room, on `127.0.0.1:38281` |
+| `mise run test` | Rust fmt, clippy and tests; the screens' type check, component tests and Playwright; helper and packaging tests |
 | `mise run screenshots` | Rewrites the committed screenshots in `desktop/ui/screenshots/` |
 | `mise run installer` | Builds this OS's installer into `build/installers/` |
 | `mise run dmg` | macOS: builds `build/installers/Pallago.dmg` |
@@ -105,23 +128,34 @@ mise run installer   # this OS's installer: dmg, NSIS .exe, or AppImage and .deb
 mise run dmg         # macOS only: build/installers/Pallago.dmg
 ```
 
-`mise run dmg` signs and notarizes the build when `PALLAGO_SIGN_IDENTITY` is set, and uses an
-ad-hoc signature otherwise. Signing and notarization need, once per Mac:
+### macOS signing
 
-- a **Developer ID Application** certificate in the login keychain. Set
+`mise run dmg` signs and notarizes the build when `PALLAGO_SIGN_IDENTITY` is set, and uses an
+ad-hoc signature otherwise. Each Mac needs, once:
+
+- a **Developer ID Application** certificate in the login keychain, with
   `PALLAGO_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)"`;
 - a notarytool keychain profile named `pallago-notary`. Create it with
-  `xcrun notarytool store-credentials pallago-notary`, run in your own terminal so the
-  credentials never land in a file or a log.
+  `xcrun notarytool store-credentials pallago-notary` in your own terminal, so the credentials
+  never land in a file or a log.
 
-The scripts under `packaging/` do the work:
+### Windows signing
+
+The [Windows signed build](.github/workflows/sign-windows.yml) workflow signs with Azure Artifact
+Signing. It runs when started by hand on `main` or when a `v*` tag is pushed, never on pull
+requests. It signs in to Azure through GitHub OIDC, so no secret is stored. It signs the bundled
+Python, the app, the uninstaller and the installer, then installs the result to check every
+signature. The Azure and GitHub setup is in
+[`docs/superpowers/plans/2026-12-12-installers.md`](docs/superpowers/plans/2026-12-12-installers.md).
+
+### Packaging scripts
 
 | Script | What it does |
 |---|---|
 | `build-runtime.sh`, `build-runtime.ps1`, `build_runtime.py` | Build the portable Python runtime into `build/runtime`. They rerun only when the pins or the helper change |
 | `build-tauri-macos.sh` | Builds the universal `Pallago.app` and `build/installers/Pallago.dmg` |
-| `build-tauri-windows.ps1` | Builds the NSIS installer |
-| `build-tauri-linux.sh` | Builds the AppImage and `.deb` |
+| `build-tauri-windows.ps1` | Builds the NSIS installer, and signs it when the signing variables are set |
+| `build-tauri-linux.sh` | Builds the AppImage and `.deb` in an Ubuntu 22.04 container (Podman) |
 | `sign-macos.sh` | Signs each Mach-O under the app one by one, then the app. Never `--deep` |
 | `check-bundle.sh` | Runs the bundled helper on both architectures, checks the signature, that the binary is universal, and that the app launches |
 | `notarize.sh` | Submits, staples, and requires Gatekeeper to report `Notarized Developer ID` |
@@ -134,15 +168,27 @@ The scripts under `packaging/` do the work:
 | `helper/` | The Python availability helper, its adapters, tests and dev setup |
 | `packaging/` | Runtime build, installer scripts, signing, notarization |
 | `bridge/` | The RetroArch bridge for Archipelago's BizHawk clients, bundled into the app |
-| `docs/` | Design docs, UI spec and mockups, implementation plans, screenshots |
+| `docs/` | Design docs, UI spec and mockups, implementation plans, evidence screenshots |
 
 ## CI
 
-[`ci.yml`](.github/workflows/ci.yml) runs `mise run setup` and then `mise run test` on a
-self-hosted Apple Silicon Mac for every pull request and every push to `main`. It fails if the
-tests leave the working tree dirty.
+[`ci.yml`](.github/workflows/ci.yml) runs `mise run setup` and `mise run test` on a self-hosted
+Apple Silicon Mac for every pull request and every push to `main`, and fails if the tests leave the
+working tree dirty.
 
-Per-OS workflows cover Windows and Linux on GitHub-hosted runners: `core.yml` (Rust), `ui.yml`,
-`app.yml` (Tauri), `python-xplat.yml`, `runtime.yml` and `installers.yml`. Because the repository
-is public, pull requests from outside contributors need a maintainer's approval before any
-workflow runs.
+The other workflows run their Windows and Linux jobs on GitHub-hosted runners, and their macOS
+jobs on the same Mac:
+
+| Workflow | Checks |
+|---|---|
+| `core.yml` | The Rust core on all three OSes |
+| `ui.yml` | The screens: type check, component tests and Playwright |
+| `app.yml` | Builds the Tauri app on all three OSes |
+| `python-xplat.yml` | The Python suites on Windows and Linux (`ci.yml` covers macOS) |
+| `runtime.yml` | Builds the portable Python runtime, moves it, and smoke-tests the copy |
+| `installers.yml` | Builds, installs, smoke-tests and uninstalls the Windows and Linux installers |
+| `retroarch-paths.yml` | Where real RetroArch builds look for cores and core info files, against Pallago's paths |
+| `sign-windows.yml` | The signed Windows installer. Manual or `v*` tags only |
+
+The repository is public, so a pull request from an outside contributor runs no workflow until a
+maintainer approves it.
