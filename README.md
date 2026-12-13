@@ -1,4 +1,9 @@
-# Pallago
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/horizontal-light.png">
+    <img src="assets/logo/horizontal.png" alt="Pallago" width="360">
+  </picture>
+</h1>
 
 A client and tracker for [Archipelago](https://archipelago.gg) multiworld randomizers, for macOS,
 Windows and Linux.
