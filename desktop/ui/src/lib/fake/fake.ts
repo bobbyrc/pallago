@@ -502,6 +502,11 @@ const EMERALD: OptionsLayout = {
           "Petalburg Woods", "Rusturf Tunnel", "Granite Cave", "Meteor Falls", "Mt. Chimney", "Mirage Tower"] }),
     ] },
     { name: "Game Options", collapsed: true, options: [
+      option({ key: "progression_balancing", name: "Progression Balancing", type: "range", default: 50, min: 0, max: 99,
+        description: "A system that can move progression earlier, to try and prevent the player from getting stuck.",
+        named: [{ value: 0, label: "disabled" }, { value: 50, label: "normal" }, { value: 99, label: "extreme" }] }),
+      option({ key: "accessibility", name: "Accessibility", type: "choice", default: "full", description: "Set rules for reachability of your items/locations.",
+        choices: [{ value: "full", label: "Full" }, { value: "minimal", label: "Minimal" }] }),
       // options:
       option({ key: "remove_roadblocks", name: "Remove Roadblocks", type: "set", default: [],
         description: "Removes specific NPCs that normally stand in your way until certain events are completed.",
@@ -510,11 +515,6 @@ const EMERALD: OptionsLayout = {
       option({ key: "dexsanity_encounter_types", name: "Dexsanity Encounter Types", type: "set",
         default: ["Fishing", "Land", "Water"], description: "Determines which Dexsanity encounters are in logic.",
         keys: ["Land", "Water", "Fishing"] }),
-      option({ key: "progression_balancing", name: "Progression Balancing", type: "range", default: 50, min: 0, max: 99,
-        description: "A system that can move progression earlier, to try and prevent the player from getting stuck.",
-        named: [{ value: 0, label: "disabled" }, { value: 50, label: "normal" }, { value: 99, label: "extreme" }] }),
-      option({ key: "accessibility", name: "Accessibility", type: "choice", default: "full", description: "Set rules for reachability of your items/locations.",
-        choices: [{ value: "full", label: "Full" }, { value: "minimal", label: "Minimal" }] }),
     ] },
   ],
 };

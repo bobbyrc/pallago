@@ -32,7 +32,7 @@
   function count(key: string, input: HTMLInputElement) {
     const n = Math.round(Number(input.value));
     if (Number.isNaN(n)) return;
-    const v = Math.min(Math.max(n, low), option.max ?? n);
+    const v = Math.max(low, Math.min(n, option.max ?? Infinity));
     const next: Record<string, number> = { ...counts, [key]: v };
     if (v === 0) delete next[key];   // Archipelago's own options page leaves zero counts out too
     onchange(Object.fromEntries(Object.entries(next).sort(byKey)));
@@ -40,7 +40,7 @@
   }
 </script>
 
-<button class="field compact picker" aria-expanded={open} aria-controls="keys-{option.key}"
+<button class="field compact picker" aria-expanded={open} aria-controls={open ? `keys-${option.key}` : undefined}
   aria-label="{option.name}: {summary}" aria-describedby="summary-{option.key}" title={picked.join(", ")}
   onclick={() => (open = !open)}>
   <span class="picked">{summary}</span>
@@ -57,7 +57,7 @@
           {#if isDict}
             <label class="key">
               <span>{key}</span>
-              <input class="field count" type="number" min={low} max={option.max} step="1" value={counts[key] ?? 0}
+              <input class="field count" type="number" aria-label={key} min={low} max={option.max} step="1" value={counts[key] ?? 0}
                 onchange={(e) => count(key, e.currentTarget)} />
             </label>
           {:else}

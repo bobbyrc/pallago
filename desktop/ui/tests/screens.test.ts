@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import App from "../src/App.svelte";
+import KeysOption from "../src/lib/KeysOption.svelte";
 import { Fake } from "../src/lib/fake/fake";
 
 const fakes: Fake[] = [];
@@ -244,6 +245,15 @@ describe("Player file", () => {
     expect(values.dexsanity_encounter_types).toEqual(["Fishing", "Land"]);
     expect(values.start_inventory).toEqual({ Potion: 3 });
     expect(values.exclude_locations).toEqual([]);
+  });
+  it("keeps counts at or above the minimum when a dict has no maximum", async () => {
+    const reported: unknown[] = [];
+    render(KeysOption, { option: { key: "filler", name: "Filler", description: "", type: "dict", default: {}, choices: null,
+      min: null, max: null, named: null, keys: ["Gold", "Ruby"] }, value: {}, onchange: (v: unknown) => reported.push(v) });
+    await fireEvent.click(await button(/^Filler: None/));
+    await fireEvent.change(screen.getByLabelText("Ruby"), { target: { value: "-2" } });
+    await fireEvent.change(screen.getByLabelText("Gold"), { target: { value: "7" } });
+    expect(reported).toEqual([{}, { Gold: 7 }]);
   });
   it("copies the YAML for the host and says so", async () => {
     const fake = start("", "playerFile");
