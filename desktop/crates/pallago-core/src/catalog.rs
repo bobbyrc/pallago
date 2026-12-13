@@ -362,7 +362,11 @@ mod tests {
   {"key": "easter_egg", "name": "Easter Egg", "description": "", "type": "text", "choices": [], "default": "EMERALD SECRET"}]},
  {"name": "Item & Location Options", "collapsed": true, "options": [
   {"key": "seed", "name": "Seed", "description": "", "type": "range", "min": 1, "max": 9,
-   "named": [{"label": "Random", "value": "random"}], "default": "random"}]}]}"#;
+   "named": [{"label": "Random", "value": "random"}], "default": "random"},
+  {"key": "remove_roadblocks", "name": "Remove Roadblocks", "description": "", "type": "set",
+   "keys": ["Lilycove City Wailmer", "Route 110 Aqua Grunts"], "default": []},
+  {"key": "start_inventory", "name": "Start Inventory", "description": "", "type": "dict",
+   "keys": ["Potion", "Antidote"], "min": null, "max": 10000, "default": {}}]}]}"#;
 
     type Calls = Arc<Mutex<Vec<(Vec<String>, Option<Vec<u8>>)>>>;
 
@@ -393,6 +397,13 @@ mod tests {
         let named = seed.named.as_ref().unwrap();
         assert_eq!(named[0].label, "Random");
         assert_eq!(named[0].value, Value::String("random".into()));
+        let roadblocks = &options.groups[1].options[1];
+        assert!(roadblocks.kind == crate::api::OptionKind::Set);
+        assert_eq!(roadblocks.keys.as_ref().map(Vec::len), Some(2));
+        let start = &options.groups[1].options[2];
+        assert!(start.kind == crate::api::OptionKind::Dict);
+        assert_eq!((start.min, start.max), (None, Some(10000)));
+        assert_eq!(start.default, serde_json::json!({}));
     }
 
     #[tokio::test]
@@ -611,6 +622,7 @@ mod tests {
                     min: None,
                     max: None,
                     named: None,
+                    keys: None,
                 })
                 .collect(),
         };
@@ -627,10 +639,13 @@ mod tests {
         values.insert("death_link".into(), Value::Bool(false));
         values.insert("seed".into(), Value::from(3));
         values.insert("unknown".into(), Value::from(1));
+        values.insert("remove_roadblocks".into(), serde_json::json!([]));
+        values.insert("start_inventory".into(), serde_json::json!({"Potion": 3}));
         let changed = changed_options(&values, &groups.groups);
         let mut expected = Map::new();
         expected.insert("goal".into(), Value::String("norman".into()));
         expected.insert("seed".into(), Value::from(3));
+        expected.insert("start_inventory".into(), serde_json::json!({"Potion": 3}));
         assert_eq!(changed, expected);
     }
 
@@ -684,12 +699,21 @@ mod tests {
                 .flat_map(|g| &g.options)
                 .any(|o| { o.key == "goal" && o.kind == crate::api::OptionKind::Choice })
         );
-        let player = serde_json::json!({"goal": "norman"});
+        assert!(options.groups.iter().flat_map(|g| &g.options).any(|o| {
+            o.key == "start_inventory"
+                && o.kind == crate::api::OptionKind::Dict
+                && o.keys
+                    .as_ref()
+                    .is_some_and(|k| k.contains(&"Potion".to_string()))
+        }));
+        let player = serde_json::json!({"goal": "norman", "remove_roadblocks": ["Lilycove City Wailmer"],
+            "start_inventory": {"Potion": 3}});
         let yaml = catalog
             .player_file("Pokemon Emerald", "Bridge", player.as_object().unwrap())
             .await
             .unwrap();
         assert!(yaml.contains("goal: norman") && yaml.contains("name: Bridge"));
+        assert!(yaml.contains("- Lilycove City Wailmer") && yaml.contains("Potion: 3"));
         assert_eq!(
             catalog
                 .player_file("Pokemon Emerald", &"x".repeat(17), &Map::new())

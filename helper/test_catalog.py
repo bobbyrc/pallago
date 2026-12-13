@@ -41,6 +41,30 @@ class Options(unittest.TestCase):
         self.assertEqual((e4["type"], e4["min"], e4["max"], e4["default"]), ("range", 0, 8, 8))
         self.assertEqual(opts["easter_egg"]["type"], "text")
 
+    def test_emerald_sets_and_dicts(self):
+        opts = options_by_key("Pokemon Emerald")
+        roadblocks = opts["remove_roadblocks"]
+        self.assertEqual((roadblocks["type"], roadblocks["default"]), ("set", []))
+        self.assertIn("Lilycove City Wailmer", roadblocks["keys"])
+        fly = opts["free_fly_blacklist"]
+        self.assertEqual(fly["default"], sorted(fly["default"]))  # sorted, so the screen can compare it
+        self.assertIn("Littleroot Town", fly["default"])
+        start = opts["start_inventory"]
+        self.assertEqual((start["type"], start["default"], start["max"]), ("dict", {}, 10000))
+        self.assertIn("Potion", start["keys"])
+        self.assertNotIn("Badge", start["keys"])  # a count needs a single item, not a group
+        self.assertIn("Badge", opts["local_items"]["keys"])  # a set takes the game's item groups too
+        self.assertIn("Badges", opts["exclude_locations"]["keys"])
+
+    def test_list_with_known_keys(self):
+        traps = options_by_key("Timespinner")["traps"]
+        self.assertEqual(traps["type"], "list")
+        self.assertEqual(traps["default"], sorted(traps["keys"]))
+
+    def test_free_form_dicts_are_left_out(self):
+        self.assertNotIn("plando_items", options_by_key("Pokemon Emerald"))
+        self.assertNotIn("item_links", options_by_key("A Link to the Past"))
+
     def test_alttp_random_default_is_offered_as_a_choice(self):
         opts = options_by_key("A Link to the Past")
         self.assertEqual(opts["goal"]["default"], "ganon")
@@ -54,8 +78,9 @@ class Options(unittest.TestCase):
         groups = catalog.game_options("A Link to the Past")["groups"]
         self.assertEqual(groups[0]["name"], "Game Options")
         self.assertFalse(groups[0]["collapsed"])
-        # Item & Location Options starts collapsed, but holds only lists and sets, which have no simple control.
-        self.assertNotIn("Item & Location Options", [g["name"] for g in groups])
+        items = next(g for g in groups if g["name"] == "Item & Location Options")
+        self.assertTrue(items["collapsed"])
+        self.assertEqual({o["key"]: o["type"] for o in items["options"]}["start_inventory"], "dict")
 
     def test_unknown_game(self):
         self.assertIn("error", catalog.game_options("Not A Game"))
@@ -75,9 +100,30 @@ class Write(unittest.TestCase):
         reply = catalog.write({"game": "Pokemon Emerald", "name": "Bridge", "options": {"goal": "nonsense"}})
         self.assertIn("goal", reply["error"])
 
+    def test_rejects_unknown_set_keys_and_items(self):
+        reply = catalog.write({"game": "Pokemon Emerald", "name": "Bridge", "options": {"remove_roadblocks": ["Nope"]}})
+        self.assertIn("Nope", reply["error"])
+        reply = catalog.write({"game": "A Link to the Past", "name": "Bridge",
+                               "options": {"start_inventory": {"Not An Item": 1}}})
+        self.assertIn("Not An Item", reply["error"])
+
+    def test_writes_lists_sets_and_dicts_the_generator_accepts(self):
+        for game, options in [
+            ("A Link to the Past", {"start_inventory": {"Pegasus Boots": 1, "Rupees (300)": 2},
+                                    "local_items": ["Bottles", "Hookshot"], "exclude_locations": ["Desert Palace"]}),
+            ("Timespinner", {"traps": ["Bee Trap", "Poison Trap"], "start_inventory": {"Ether": 3}}),
+        ]:
+            with self.subTest(game):
+                reply = catalog.write({"game": game, "name": "Bridge", "options": options})
+                self.assertNotIn("error", reply)
+                for key in options:
+                    self.assertIn(f"  {key}:", reply["yaml"])
+
     def test_cli_writes_a_file_the_generator_accepts(self):
         request = {"game": "Pokemon Emerald", "name": "Bridge",
-                   "options": {"goal": "norman", "death_link": True, "elite_four_count": 4, "easter_egg": "HI"}}
+                   "options": {"goal": "norman", "death_link": True, "elite_four_count": 4, "easter_egg": "HI",
+                               "remove_roadblocks": ["Lilycove City Wailmer"], "free_fly_blacklist": [],
+                               "start_inventory": {"Potion": 3}, "exclude_locations": ["Badges"]}}
         env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
         env.update(SKIP_REQUIREMENTS_UPDATE="1", PYTHONPATH=os.getcwd())
         run = subprocess.run([sys.executable, os.path.join(HELPER, "catalog.py"), "write"], input=json.dumps(request),
@@ -87,6 +133,8 @@ class Write(unittest.TestCase):
         self.assertEqual(len(lines), 1, run.stdout)  # nothing Archipelago printed leaked onto stdout
         text = json.loads(lines[0])["yaml"]
         self.assertIn("goal: norman", text)
+        self.assertIn("  remove_roadblocks:\n  - Lilycove City Wailmer\n", text)
+        self.assertIn("  start_inventory:\n    Potion: 3\n", text)
         with tempfile.TemporaryDirectory() as d:
             os.mkdir(f"{d}/players")
             with open(f"{d}/players/Bridge.yaml", "w") as f:

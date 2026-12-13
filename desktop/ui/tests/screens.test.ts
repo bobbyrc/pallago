@@ -214,8 +214,36 @@ describe("Player file", () => {
     expect(fake.calls.find((c) => c.method === "showInFolder")?.args).toEqual(["/home/player/Documents/Bridge - Pokemon Emerald.yaml"]);
     const [game, name, values, path] = fake.calls.find((c) => c.method === "savePlayerFile")!.args as [string, string, Record<string, unknown>, string];
     expect([game, name, path]).toEqual(["Pokemon Emerald", "Bridge", "/home/player/Documents/Bridge - Pokemon Emerald.yaml"]);
-    expect(Object.keys(values)).toHaveLength(11);
+    expect(Object.keys(values)).toHaveLength(15);
     expect(values.goal).toBe(0);
+  });
+  // options:
+  it("edits set and dict options and saves them sorted", async () => {
+    const fake = start("", "playerFile");
+    await fireEvent.click(await button("Pokemon Emerald"));
+    await screen.findByText("Randomize Badges");
+    await fireEvent.input(screen.getByLabelText("Player name"), { target: { value: "Bridge" } });
+    await fireEvent.click(await button(/^Remove Roadblocks: None/));
+    await fireEvent.click(screen.getByLabelText("Route 110 Aqua Grunts"));
+    await fireEvent.click(screen.getByLabelText("Aqua Hideout Grunts"));
+    await button("Remove Roadblocks: Aqua Hideout Grunts, Route 110 Aqua Grunts");
+    await fireEvent.click(await button(/^Dexsanity Encounter Types: 3 chosen/));
+    await fireEvent.click(screen.getByLabelText("Water"));
+    await fireEvent.click(await button(/^Start Inventory: None/));
+    await fireEvent.input(screen.getByLabelText("Search Start Inventory"), { target: { value: "potion" } });
+    expect(screen.queryByLabelText("Repel")).toBeNull();
+    await fireEvent.change(screen.getByLabelText("Potion"), { target: { value: "3" } });
+    await fireEvent.change(screen.getByLabelText("Max Potion"), { target: { value: "-2" } });   // clamped to 0: left out
+    await button("Start Inventory: Potion ×3");
+    const save = await button("Save");
+    await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(false));
+    await fireEvent.click(save);
+    await screen.findByText(/Saved to/);
+    const values = fake.calls.find((c) => c.method === "savePlayerFile")!.args[2] as Record<string, unknown>;
+    expect(values.remove_roadblocks).toEqual(["Aqua Hideout Grunts", "Route 110 Aqua Grunts"]);
+    expect(values.dexsanity_encounter_types).toEqual(["Fishing", "Land"]);
+    expect(values.start_inventory).toEqual({ Potion: 3 });
+    expect(values.exclude_locations).toEqual([]);
   });
   it("copies the YAML for the host and says so", async () => {
     const fake = start("", "playerFile");
