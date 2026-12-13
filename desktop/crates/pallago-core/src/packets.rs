@@ -69,6 +69,10 @@ pub enum ServerPacket {
         data: Vec<MessagePart>,
         receiving: Option<i64>,
         item: Option<NetworkItem>,
+        /// Type Chat: who spoke (slot and team) and what they said, without the "Name: " prefix.
+        slot: Option<i64>,
+        team: Option<i64>,
+        message: Option<String>,
     },
     DataPackage {
         games: BTreeMap<String, GameData>,
@@ -169,6 +173,9 @@ struct PrintJsonWire {
     data: Vec<MessagePart>,
     receiving: Option<i64>,
     item: Option<NetworkItem>,
+    slot: Option<i64>,
+    team: Option<i64>,
+    message: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -245,6 +252,9 @@ fn decode_packet(frame: &Value) -> Result<ServerPacket, serde_json::Error> {
                 data: m.data,
                 receiving: m.receiving,
                 item: m.item,
+                slot: m.slot,
+                team: m.team,
+                message: m.message,
             }
         }
         "DataPackage" => ServerPacket::DataPackage {
@@ -384,7 +394,28 @@ mod tests {
                     player: 2,
                     flags: 1
                 }),
+                slot: None,
+                team: None,
+                message: None,
             }]
+        );
+    }
+
+    #[test]
+    fn decodes_chat_speaker_fields() {
+        let json = r#"[{"cmd":"PrintJSON","type":"Chat","team":0,"slot":2,"message":"hi","data":[{"text":"Mara: hi"}]}]"#;
+        let ServerPacket::PrintJson {
+            slot,
+            team,
+            message,
+            ..
+        } = &decode_packets(json).unwrap()[0]
+        else {
+            panic!("not PrintJSON");
+        };
+        assert_eq!(
+            (*slot, *team, message.as_deref()),
+            (Some(2), Some(0), Some("hi"))
         );
     }
 

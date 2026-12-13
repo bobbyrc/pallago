@@ -114,10 +114,10 @@ const l = (text: string) => ({ text, kind: "location" as const });
 export function emeraldChat(now: number): ChatMessageView[] {
   const lines: [string, ChatMessageView["parts"]][] = [
     ["Join", [p("Mara"), t(" (Team #1) playing A Link to the Past has joined.")]],
-    ["Chat", [t("Mara: anyone seen my Hookshot?")]],
+    ["Chat", [p("Mara"), t(": anyone seen my Hookshot?")]],
     ["ItemSend", [p("Bridge"), t(" sent "), i("Hookshot"), t(" to "), p("Mara"), t(" ("), l("Route 102 - Item 4"), t(")")]],
     ["Hint", [t("[Hint]: "), p("Mara"), t("'s "), i("Hookshot"), t(" is at "), l("Route 102 - Item 13"), t(" in "), p("Bridge"), t("'s World. (not found)")]],
-    ["Chat", [t("Bridge: on my way")]],
+    ["Chat", [p("Bridge"), t(": on my way")]],
   ];
   return lines.map(([kind, parts], n) => ({ id: n + 1, kind, parts, atMs: now - (lines.length - n) * 60_000 }));
 }

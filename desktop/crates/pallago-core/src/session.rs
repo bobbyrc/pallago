@@ -297,8 +297,20 @@ pub fn apply(packet: &ServerPacket, state: &mut SessionState, now_ms: i64) {
             data,
             receiving,
             item,
+            slot,
+            team,
+            message,
         } => {
-            add_chat(state, kind.as_deref().unwrap_or(""), data, now_ms);
+            let speaker = match (kind.as_deref(), slot, message) {
+                // Same team only: `players` holds this team's names, and slot numbers repeat across teams.
+                (Some("Chat"), Some(slot), Some(message))
+                    if team.is_none_or(|t| t == state.team) && state.players.contains_key(slot) =>
+                {
+                    Some((*slot, message.as_str()))
+                }
+                _ => None,
+            };
+            add_chat(state, kind.as_deref().unwrap_or(""), data, speaker, now_ms);
             if kind.as_deref() != Some("ItemSend") {
                 return;
             }
@@ -362,32 +374,54 @@ fn set_hints(state: &mut SessionState, value: &Value) {
 }
 
 /// Renders a PrintJSON to parts, with ids turned into names from the data package.
-fn add_chat(state: &mut SessionState, kind: &str, data: &[MessagePart], now_ms: i64) {
+/// `speaker` is a player's chat line, shown as their name then the message so the name gets
+/// their colour; otherwise the parts are rendered as sent.
+fn add_chat(
+    state: &mut SessionState,
+    kind: &str,
+    data: &[MessagePart],
+    speaker: Option<(i64, &str)>,
+    now_ms: i64,
+) {
     let game_of = |part: &MessagePart| part.player.and_then(|p| state.slot_games.get(&p));
-    let parts: Vec<ChatPartView> = data
-        .iter()
-        .map(|part| {
-            let id = part.text.parse::<i64>().ok();
-            let (text, kind) = match (part.kind.as_deref(), id) {
-                (Some("player_id"), Some(slot)) => (state.player_name(slot), ChatPartKind::Player),
-                (Some("item_id"), Some(id)) => (
-                    item_name(id, game_of(part).map(String::as_str), &state.data),
-                    ChatPartKind::Item,
-                ),
-                (Some("location_id"), Some(id)) => (
-                    location_name(id, game_of(part).map(String::as_str), &state.data),
-                    ChatPartKind::Location,
-                ),
-                (Some("player_name"), _) => (part.text.clone(), ChatPartKind::Player),
-                (Some("item_name"), _) => (part.text.clone(), ChatPartKind::Item),
-                (Some("location_name" | "entrance_name"), _) => {
-                    (part.text.clone(), ChatPartKind::Location)
-                }
-                _ => (part.text.clone(), ChatPartKind::Text),
-            };
-            ChatPartView { text, kind }
-        })
-        .collect();
+    let parts: Vec<ChatPartView> = if let Some((slot, message)) = speaker {
+        vec![
+            ChatPartView {
+                text: state.player_name(slot),
+                kind: ChatPartKind::Player,
+            },
+            ChatPartView {
+                text: format!(": {message}"),
+                kind: ChatPartKind::Text,
+            },
+        ]
+    } else {
+        data.iter()
+            .map(|part| {
+                let id = part.text.parse::<i64>().ok();
+                let (text, kind) = match (part.kind.as_deref(), id) {
+                    (Some("player_id"), Some(slot)) => {
+                        (state.player_name(slot), ChatPartKind::Player)
+                    }
+                    (Some("item_id"), Some(id)) => (
+                        item_name(id, game_of(part).map(String::as_str), &state.data),
+                        ChatPartKind::Item,
+                    ),
+                    (Some("location_id"), Some(id)) => (
+                        location_name(id, game_of(part).map(String::as_str), &state.data),
+                        ChatPartKind::Location,
+                    ),
+                    (Some("player_name"), _) => (part.text.clone(), ChatPartKind::Player),
+                    (Some("item_name"), _) => (part.text.clone(), ChatPartKind::Item),
+                    (Some("location_name" | "entrance_name"), _) => {
+                        (part.text.clone(), ChatPartKind::Location)
+                    }
+                    _ => (part.text.clone(), ChatPartKind::Text),
+                };
+                ChatPartView { text, kind }
+            })
+            .collect()
+    };
     if parts.iter().all(|p| p.text.trim().is_empty()) {
         return;
     }
@@ -664,6 +698,9 @@ mod tests {
             data: vec![],
             receiving: Some(receiving),
             item: Some(network),
+            slot: None,
+            team: None,
+            message: None,
         }
     }
 
@@ -828,6 +865,9 @@ mod tests {
                 data: vec![],
                 receiving: None,
                 item: None,
+                slot: None,
+                team: None,
+                message: None,
             },
             &mut state,
             0,
@@ -936,6 +976,9 @@ mod tests {
                 data: vec![],
                 receiving: Some(1),
                 item: Some(console()),
+                slot: None,
+                team: None,
+                message: None,
             },
             &mut state,
             0,
@@ -1105,6 +1148,9 @@ mod tests {
             ],
             receiving: Some(1),
             item: Some(item(5, 10, 2, 1)),
+            slot: None,
+            team: None,
+            message: None,
         };
         apply(&packet, &mut state, 42);
         let message = &session_view(&state, TrackerFilter::All).chat[0];
@@ -1135,6 +1181,9 @@ mod tests {
             data: vec![part(None, text, None)],
             receiving: None,
             item: None,
+            slot: None,
+            team: None,
+            message: None,
         };
         apply(&chat("Mara: hello"), &mut state, 0);
         apply(&chat("  "), &mut state, 0);
@@ -1147,6 +1196,37 @@ mod tests {
     }
 
     #[test]
+    fn a_players_chat_line_names_them_as_a_player_part() {
+        let mut state = make_base();
+        let said = |slot: Option<i64>, team: Option<i64>| ServerPacket::PrintJson {
+            kind: Some("Chat".into()),
+            data: vec![part(None, "Mara: anyone seen my Hookshot?", None)],
+            receiving: None,
+            item: None,
+            slot,
+            team,
+            message: Some("anyone seen my Hookshot?".into()),
+        };
+        apply(&said(Some(2), Some(0)), &mut state, 0);
+        // No slot, or a player on another team: the line as sent.
+        apply(&said(None, None), &mut state, 0);
+        apply(&said(Some(2), Some(1)), &mut state, 0);
+        assert_eq!(
+            texts(&state.chat[0]),
+            vec![
+                ("Mara".into(), ChatPartKind::Player),
+                (": anyone seen my Hookshot?".into(), ChatPartKind::Text),
+            ]
+        );
+        for line in &state.chat[1..] {
+            assert_eq!(
+                texts(line),
+                vec![("Mara: anyone seen my Hookshot?".into(), ChatPartKind::Text)]
+            );
+        }
+    }
+
+    #[test]
     fn chat_keeps_the_newest_two_hundred_with_unique_ids() {
         let mut state = make_base();
         for n in 0..205 {
@@ -1156,6 +1236,9 @@ mod tests {
                     data: vec![part(None, &format!("line {n}"), None)],
                     receiving: None,
                     item: None,
+                    slot: None,
+                    team: None,
+                    message: None,
                 },
                 &mut state,
                 0,

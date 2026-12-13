@@ -359,7 +359,7 @@ export class Fake {
         if (fake.session.status.kind !== "connected") throw new Error("You're not connected to the room.");
         const chat = fake.session.chat;
         const id = (chat.at(-1)?.id ?? 0) + 1;
-        const message = { id, kind: "Chat", parts: [{ text: `${fake.session.slotName}: ${line}`, kind: "text" as const }], atMs: fake.now() };
+        const message = { id, kind: "Chat", parts: [{ text: fake.session.slotName, kind: "player" as const }, { text: `: ${line}`, kind: "text" as const }], atMs: fake.now() };
         fake.session = { ...fake.session, chat: [...chat, message].slice(-200) };
         fake.emit({ kind: "session", value: fake.session });
       },
