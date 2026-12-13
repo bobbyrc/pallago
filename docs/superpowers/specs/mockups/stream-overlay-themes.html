@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pallago overlay: two directions</title>
+<style>
+  :root { --blue:#19a7f5; --deep:#0b4dff; --orange:#ff7a2f; --gold:#ffb52e; --green:#2fd47a; --lime:#8be04e; --ink:#0d1b2e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0e1116; color: #e9edf3; font-family: ui-rounded, "SF Pro Rounded", system-ui, sans-serif; padding: 28px 32px 60px; }
+  h1 { font-size: 22px; margin: 0 0 4px; } h2 { font-size: 18px; margin: 34px 0 4px; }
+  p.sub { color: #9aa4b2; margin: 0 0 14px; max-width: 900px; line-height: 1.45; }
+  .stage { position: relative; aspect-ratio: 16/9; width: 100%; max-width: 1180px; border-radius: 14px; overflow: hidden; border: 1px solid #2a303a;
+    background:
+      radial-gradient(ellipse at 70% 110%, #3d2a55 0%, transparent 55%),
+      radial-gradient(ellipse at 20% 0%, #23483c 0%, transparent 50%),
+      linear-gradient(160deg, #1a2330, #0f141c); }
+  .stage::after { content: "your game here"; position: absolute; inset: 0; display: grid; place-items: center; color: rgba(255,255,255,.07); font-size: 64px; font-weight: 800; letter-spacing: .04em; pointer-events: none; }
+  .abs { position: absolute; z-index: 2; }
+  .row { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 16px; max-width: 1180px; }
+  .note { color: #9aa4b2; font-size: 13px; margin-top: 8px; max-width: 900px; }
+
+  /* ───────── Direction A: The Archipelago ───────── */
+  .sea { border-radius: 18px; overflow: hidden; box-shadow: 0 10px 40px rgba(0,0,0,.5), inset 0 0 0 2px rgba(255,255,255,.08); }
+  .wake { stroke-dasharray: 3 9; animation: dash 1.4s linear infinite; }
+  @keyframes dash { to { stroke-dashoffset: -24; } }
+  @keyframes bob { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-3px) } }
+  @keyframes shine { 0% { transform: translateX(-120%) skewX(-20deg) } 60%,100% { transform: translateX(260%) skewX(-20deg) } }
+  @keyframes pop { 0% { transform: translateX(40px) scale(.9); opacity: 0 } 12%,88% { transform: none; opacity: 1 } 100% { transform: translateX(40px); opacity: 0 } }
+
+  .crate { position: relative; width: 380px; border-radius: 16px; padding: 14px 16px 14px 84px; margin-bottom: 12px; color: #2a1c08;
+    background: linear-gradient(180deg, #fff6df, #f3e2b8); box-shadow: 0 8px 24px rgba(0,0,0,.45); overflow: hidden; }
+  .crate .stamp { position: absolute; left: 14px; top: 12px; width: 56px; height: 56px; border-radius: 12px; display: grid; place-items: center; font-size: 28px;
+    background: #fff; box-shadow: inset 0 0 0 3px #e1c98c; animation: bob 2.4s ease-in-out infinite; }
+  .crate .from { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: #8a6b2f; font-weight: 700; }
+  .crate .item { font-size: 21px; font-weight: 800; line-height: 1.15; color: #1d1405; }
+  .crate .loc { font-size: 12px; color: #7a6436; margin-top: 2px; }
+  .crate .post { position: absolute; right: 10px; top: 8px; font-size: 9px; font-weight: 800; letter-spacing: .08em; color: #c0392b; border: 2px solid #c0392b; border-radius: 50%; width: 46px; height: 46px; display: grid; place-items: center; text-align: center; transform: rotate(14deg); opacity: .7; line-height: 1.05; }
+  .crate.key { background: linear-gradient(180deg, #fff3c4, #ffd766); box-shadow: 0 0 0 2px #ffb52e, 0 0 34px rgba(255,181,46,.65), 0 8px 24px rgba(0,0,0,.45); }
+  .crate.key::before { content: ""; position: absolute; top: 0; bottom: 0; width: 60px; background: linear-gradient(90deg, transparent, rgba(255,255,255,.85), transparent); animation: shine 2.6s ease-in-out infinite; }
+  .crate.small { padding: 8px 14px 8px 52px; width: 300px; opacity: .92; }
+  .crate.small .stamp { width: 30px; height: 30px; font-size: 16px; border-radius: 8px; left: 12px; top: 9px; animation: none; }
+  .crate.small .item { font-size: 14px; }
+
+  .becalmed { width: 330px; border-radius: 16px; overflow: hidden; background: #0a2c3a; box-shadow: 0 8px 24px rgba(0,0,0,.45), inset 0 0 0 2px rgba(255,255,255,.08); }
+  .becalmed .sky { position: relative; height: 74px; background: linear-gradient(180deg, #5d6f80, #8d9aa6); overflow: hidden; }
+  .becalmed .fog { position: absolute; inset: 0; background: radial-gradient(ellipse at 20% 60%, rgba(255,255,255,.6), transparent 40%), radial-gradient(ellipse at 75% 40%, rgba(255,255,255,.5), transparent 45%); animation: drift 9s ease-in-out infinite alternate; }
+  @keyframes drift { to { transform: translateX(24px) } }
+  .becalmed .ship { position: absolute; left: 44%; bottom: 2px; font-size: 34px; animation: bob 3.2s ease-in-out infinite; }
+  .becalmed .water { height: 10px; background: repeating-linear-gradient(90deg, #1b6f8c 0 14px, #17627c 14px 28px); }
+  .becalmed .txt { padding: 10px 14px 12px; }
+  .becalmed .big { font-size: 17px; font-weight: 800; } .becalmed .small { font-size: 13px; color: #b7d3de; margin-top: 3px; }
+  .becalmed b.gold { color: #ffd766; }
+
+  .log { width: 420px; border-radius: 10px; padding: 22px 26px; color: #2a1c08; background: linear-gradient(180deg, #fbf1d6, #efdcae); box-shadow: 0 12px 40px rgba(0,0,0,.55); position: relative; transform: rotate(-1.2deg); }
+  .log h3 { margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -.01em; } .log .date { font-size: 12px; color: #8a6b2f; margin-bottom: 12px; }
+  .log .line { display: flex; justify-content: space-between; align-items: baseline; padding: 7px 0; border-bottom: 1px dashed #cdb679; font-size: 15px; }
+  .log .line b { font-size: 17px; }
+  .log .seal { position: absolute; right: 18px; top: 16px; width: 64px; height: 64px; }
+
+  /* ───────── Direction B: Ribbons ───────── */
+  .glass { background: rgba(10,14,22,.72); backdrop-filter: blur(10px); border-radius: 18px; box-shadow: 0 10px 40px rgba(0,0,0,.5); position: relative; }
+  .glass::before { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 2px; background: linear-gradient(120deg, var(--blue), var(--orange), var(--green), var(--blue)); background-size: 300% 100%; animation: slide 6s linear infinite;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; pointer-events: none; }
+  @keyframes slide { to { background-position: 300% 0 } }
+  .rib { width: 400px; padding: 14px 18px 14px 20px; margin-bottom: 12px; overflow: hidden; }
+  .rib .swoosh { position: absolute; left: -30px; top: -30px; width: 150px; height: 150px; opacity: .9; }
+  .rib .body { position: relative; padding-left: 86px; }
+  .rib .k { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; font-weight: 800; background: linear-gradient(90deg, var(--blue), var(--green)); -webkit-background-clip: text; color: transparent; }
+  .rib .item { font-size: 24px; font-weight: 900; line-height: 1.1; color: #fff; }
+  .rib .loc { font-size: 12px; color: #9aa4b2; margin-top: 3px; }
+  .rib .glyph { position: absolute; left: 12px; top: 2px; font-size: 40px; filter: drop-shadow(0 4px 10px rgba(0,0,0,.5)); animation: bob 2.4s ease-in-out infinite; }
+  .rib.key { box-shadow: 0 0 40px rgba(255,181,46,.55), 0 10px 40px rgba(0,0,0,.5); }
+  .rib.key .k { background: linear-gradient(90deg, var(--gold), var(--orange)); -webkit-background-clip: text; }
+  .rib.mini { width: 300px; padding: 8px 14px; } .rib.mini .body { padding-left: 0; } .rib.mini .item { font-size: 14px; font-weight: 700; }
+  .gauge { width: 300px; padding: 14px 16px; display: flex; gap: 14px; align-items: center; }
+  .gauge .t1 { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--orange); font-weight: 800; }
+  .gauge .t2 { font-size: 20px; font-weight: 900; } .gauge .t3 { font-size: 12.5px; color: #b9c2cf; margin-top: 2px; }
+  .spin { transform-origin: 40px 40px; animation: pulse 2s ease-in-out infinite; } @keyframes pulse { 50% { opacity: .55 } }
+  .board { width: 460px; padding: 22px 24px; }
+  .board h3 { margin: 0 0 12px; font-size: 13px; letter-spacing: .16em; text-transform: uppercase; color: #9aa4b2; }
+  .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .tile { border-radius: 12px; padding: 12px 14px; background: rgba(255,255,255,.06); }
+  .tile .n { font-size: 30px; font-weight: 900; line-height: 1; background: linear-gradient(90deg, var(--blue), var(--green)); -webkit-background-clip: text; color: transparent; }
+  .tile.o .n { background: linear-gradient(90deg, var(--gold), var(--orange)); -webkit-background-clip: text; }
+  .tile .l { font-size: 12px; color: #b9c2cf; margin-top: 4px; }
+  .tile.wide { grid-column: span 2; display: flex; justify-content: space-between; align-items: center; } .tile.wide .n { font-size: 20px; }
+</style>
+</head>
+<body>
+
+<h1>Two directions for the overlay</h1>
+<p class="sub">Same four widgets, two personalities. Both are animated (boats sail, cards shimmer, borders flow). Tell me in the terminal which direction feels right, or what to steal from each.</p>
+
+<!-- ═════════════ DIRECTION A ═════════════ -->
+<h2>A · The Archipelago</h2>
+<p class="sub">Lean into the name. Every player's world is an <b>island</b> in a shared sea; items travel between them as little boats. Deliveries arrive as stamped parcels. Being stuck is being <b>becalmed</b> in fog. The recap is a page from the captain's log.</p>
+
+<div class="stage">
+  <!-- Sea map -->
+  <div class="abs sea" style="left:2.5%; bottom:4%; width:47%;">
+    <svg viewBox="0 0 560 320" style="display:block;width:100%">
+      <defs>
+        <radialGradient id="seaG" cx="50%" cy="40%" r="80%"><stop offset="0" stop-color="#1387a8"/><stop offset="1" stop-color="#083545"/></radialGradient>
+        <radialGradient id="glow"><stop offset="0" stop-color="#ffd766" stop-opacity=".9"/><stop offset="1" stop-color="#ffd766" stop-opacity="0"/></radialGradient>
+        <path id="r1" d="M150 210 C 220 120, 330 60, 410 96"/>
+        <path id="r2" d="M410 96 C 480 150, 470 220, 400 250"/>
+        <path id="r3" d="M235 268 C 280 290, 340 280, 400 250"/>
+      </defs>
+      <rect width="560" height="320" fill="url(#seaG)"/>
+      <g stroke="#ffffff" stroke-opacity=".10" fill="none" stroke-width="2">
+        <path d="M20 60 q 20 -10 40 0 t 40 0 t 40 0"/><path d="M300 180 q 20 -10 40 0 t 40 0"/><path d="M60 290 q 20 -10 40 0 t 40 0 t 40 0"/><path d="M440 30 q 20 -10 40 0 t 40 0"/><path d="M470 290 q 20 -10 40 0"/>
+      </g>
+      <!-- routes with wakes -->
+      <use href="#r1" class="wake" stroke="#bfefff" stroke-width="2.5" fill="none" opacity=".8"/>
+      <use href="#r2" class="wake" stroke="#ffd766" stroke-width="3.5" fill="none"/>
+      <use href="#r3" class="wake" stroke="#bfefff" stroke-width="2" fill="none" opacity=".45"/>
+
+      <!-- islands: sand, green, progress ring, flag -->
+      <g>
+        <ellipse cx="150" cy="218" rx="66" ry="40" fill="#0d5f78" opacity=".6"/>
+        <path d="M92 214 q 6 -34 54 -36 q 58 -2 62 34 q -4 30 -60 30 q -52 0 -56 -28z" fill="#f1dca0"/>
+        <path d="M108 208 q 8 -24 40 -25 q 42 -1 44 24 q -6 18 -44 18 q -36 0 -40 -17z" fill="#3fb568"/>
+        <path d="M120 200 q 10 -12 26 -12 q 20 0 26 12 q -8 8 -26 8 q -18 0 -26 -8z" fill="#2c9453"/>
+        <circle cx="150" cy="212" r="78" fill="none" stroke="#ffffff" stroke-opacity=".15" stroke-width="5"/>
+        <circle cx="150" cy="212" r="78" fill="none" stroke="#19a7f5" stroke-width="5" stroke-linecap="round" stroke-dasharray="201 490" transform="rotate(-90 150 212)"/>
+        <line x1="150" y1="196" x2="150" y2="166" stroke="#fff" stroke-width="2.5"/><path d="M150 166 l 22 7 l -22 7z" fill="#19a7f5"/>
+        <text x="150" y="286" text-anchor="middle" font-size="15" font-weight="800" fill="#fff">You · 41%</text>
+        <text x="150" y="302" text-anchor="middle" font-size="11" fill="#bfe3ee">Ocarina of Time</text>
+      </g>
+      <g>
+        <path d="M368 92 q 4 -26 42 -28 q 44 -1 48 26 q -4 24 -46 24 q -40 0 -44 -22z" fill="#f1dca0"/>
+        <path d="M382 88 q 6 -17 28 -18 q 30 0 32 17 q -5 13 -30 13 q -26 0 -30 -12z" fill="#3fb568"/>
+        <circle cx="412" cy="90" r="58" fill="none" stroke="#ffffff" stroke-opacity=".15" stroke-width="4"/>
+        <circle cx="412" cy="90" r="58" fill="none" stroke="#2fd47a" stroke-width="4" stroke-linecap="round" stroke-dasharray="230 365" transform="rotate(-90 412 90)"/>
+        <text x="412" y="24" text-anchor="middle" font-size="13" font-weight="800" fill="#fff">Alex · 63%</text>
+        <text x="496" y="94" font-size="10" fill="#bfe3ee">A Link to the Past</text>
+      </g>
+      <g>
+        <circle cx="400" cy="250" r="50" fill="url(#glow)"><animate attributeName="opacity" values=".3;.9;.3" dur="1.6s" repeatCount="indefinite"/></circle>
+        <path d="M362 252 q 4 -22 36 -24 q 38 -1 42 22 q -4 20 -40 20 q -34 0 -38 -18z" fill="#f1dca0"/>
+        <path d="M376 248 q 5 -13 22 -14 q 24 0 26 13 q -4 10 -24 10 q -20 0 -24 -9z" fill="#3fb568"/>
+        <text x="466" y="246" font-size="13" font-weight="800" fill="#fff">Sam · 22%</text>
+        <text x="466" y="261" font-size="10" fill="#bfe3ee">Pokémon Emerald</text>
+      </g>
+      <g>
+        <path d="M206 270 q 3 -16 26 -17 q 28 -1 30 16 q -3 14 -28 14 q -25 0 -28 -13z" fill="#f1dca0"/>
+        <path d="M216 267 q 4 -9 16 -10 q 17 0 18 9 q -3 7 -17 7 q -14 0 -17 -6z" fill="#3fb568"/>
+        <!-- lighthouse: finished -->
+        <rect x="229" y="236" width="8" height="22" fill="#fff"/><rect x="229" y="243" width="8" height="5" fill="#e74c3c"/><circle cx="233" cy="233" r="5" fill="#ffd766"><animate attributeName="r" values="4;8;4" dur="2s" repeatCount="indefinite"/></circle>
+        <text x="233" y="305" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">Jun · done ✓</text>
+      </g>
+      <!-- boats -->
+      <g><circle r="6" fill="#fff"/><path d="M-7 3 h14 l-3 5 h-8z" fill="#7a4b1f"/><path d="M0 -10 v12 l8 -3z" fill="#fff"/>
+        <animateMotion dur="5s" repeatCount="indefinite" rotate="0"><mpath href="#r1"/></animateMotion></g>
+      <g><circle r="12" fill="url(#glow)"/><path d="M-8 3 h16 l-3 6 h-10z" fill="#7a4b1f"/><path d="M0 -12 v14 l10 -4z" fill="#ffd766"/>
+        <animateMotion dur="4s" repeatCount="indefinite"><mpath href="#r2"/></animateMotion></g>
+      <rect x="170" y="8" rx="12" width="220" height="26" fill="#062833" opacity=".85"/>
+      <text x="280" y="26" text-anchor="middle" font-size="13" font-weight="700" fill="#ffd766">⛵ Alex → Sam · Surf ✦</text>
+    </svg>
+  </div>
+
+  <!-- Parcels -->
+  <div class="abs" style="right:2.5%; top:5%;">
+    <div class="crate key">
+      <div class="stamp">🪝</div><div class="post">KEY<br>ITEM</div>
+      <div class="from">Delivered from Alex's island</div>
+      <div class="item">Hookshot</div>
+      <div class="loc">A Link to the Past · Kakariko Well</div>
+    </div>
+    <div class="crate">
+      <div class="stamp">💎</div>
+      <div class="from">Washed up on your shore</div>
+      <div class="item">Rupees (50)</div>
+      <div class="loc">Ocarina of Time · Lost Woods</div>
+    </div>
+    <div class="crate small" style="margin-left:auto">
+      <div class="stamp">⛵</div>
+      <div class="item">You shipped <b>Surf</b> to Sam</div>
+    </div>
+  </div>
+
+  <!-- Becalmed -->
+  <div class="abs becalmed" style="left:2.5%; top:5%;">
+    <div class="sky"><div class="fog"></div><div class="ship">⛵</div></div>
+    <div class="water"></div>
+    <div class="txt">
+      <div class="big">Becalmed · 7 min</div>
+      <div class="small">No checks in reach. Waiting on <b class="gold">Surf</b> from Sam's island.</div>
+    </div>
+  </div>
+</div>
+
+<div class="row" style="align-items:center">
+  <div class="log">
+    <svg class="seal" viewBox="0 0 64 64"><circle cx="32" cy="32" r="30" fill="#c0392b"/><circle cx="32" cy="32" r="23" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="2" stroke-dasharray="3 4"/><text x="32" y="38" text-anchor="middle" font-size="20" font-weight="900" fill="#fff">+55</text></svg>
+    <h3>Captain's log</h3><div class="date">Tonight's voyage · 2 h 14 min</div>
+    <div class="line"><span>Checks</span><b>87 → 142</b></div>
+    <div class="line"><span>Best delivery</span><b>🪝 Hookshot, from Alex</b></div>
+    <div class="line"><span>Longest time becalmed</span><b>23 min</b></div>
+    <div class="line"><span>Most generous island</span><b>Alex · 14 parcels</b></div>
+    <div class="line" style="border:0"><span>You shipped out</span><b>19 items</b></div>
+  </div>
+  <p class="note" style="flex:1; min-width:260px">The map has room for flourishes: a <b>lighthouse lights up</b> when a player finishes (Jun, above); fog sits over a becalmed island; a trap could arrive as a <b>pirate ship</b>; chat rescues (later) could arrive by <b>rescue raft</b>. The parcel shimmer and the gold boat mark progression items.</p>
+</div>
+
+<!-- ═════════════ DIRECTION B ═════════════ -->
+<h2>B · Ribbons</h2>
+<p class="sub">Lean into the logo. Dark glass panels with the logo's blue → orange → green ribbon flowing around the edges; big confident type; items streak between players as coloured comets. Sleeker and more "broadcast", less playful.</p>
+
+<div class="stage">
+  <!-- Orbit map -->
+  <div class="abs glass" style="left:2.5%; bottom:4%; width:47%; padding:6px;">
+    <svg viewBox="0 0 560 320" style="display:block;width:100%">
+      <defs>
+        <linearGradient id="rb" x1="0" x2="1"><stop offset="0" stop-color="#19a7f5"/><stop offset=".5" stop-color="#ff7a2f"/><stop offset="1" stop-color="#2fd47a"/></linearGradient>
+        <linearGradient id="gd" x1="0" x2="1"><stop offset="0" stop-color="#ffb52e" stop-opacity="0"/><stop offset="1" stop-color="#ffb52e"/></linearGradient>
+        <radialGradient id="cg"><stop offset="0" stop-color="#fff"/><stop offset=".4" stop-color="#ffb52e"/><stop offset="1" stop-color="#ffb52e" stop-opacity="0"/></radialGradient>
+        <path id="b1" d="M150 180 C 230 60, 340 40, 420 86"/>
+        <path id="b2" d="M420 86 C 500 150, 480 220, 400 246"/>
+        <path id="b3" d="M225 262 C 280 300, 340 290, 400 246"/>
+      </defs>
+      <use href="#b1" stroke="url(#rb)" stroke-width="5" fill="none" opacity=".55" stroke-linecap="round"/>
+      <use href="#b2" stroke="url(#gd)" stroke-width="7" fill="none" stroke-linecap="round"/>
+      <use href="#b3" stroke="url(#rb)" stroke-width="3" fill="none" opacity=".3" stroke-linecap="round"/>
+      <circle r="14" fill="url(#cg)"><animateMotion dur="2.6s" repeatCount="indefinite"><mpath href="#b2"/></animateMotion></circle>
+      <circle r="7" fill="#fff"><animateMotion dur="3.4s" repeatCount="indefinite"><mpath href="#b1"/></animateMotion></circle>
+      <g font-weight="800" fill="#fff" text-anchor="middle">
+        <circle cx="150" cy="180" r="52" fill="#101826"/><circle cx="150" cy="180" r="52" fill="none" stroke="#263247" stroke-width="8"/>
+        <circle cx="150" cy="180" r="52" fill="none" stroke="url(#rb)" stroke-width="8" stroke-linecap="round" stroke-dasharray="134 327" transform="rotate(-90 150 180)"/>
+        <text x="150" y="176" font-size="17">You</text><text x="150" y="196" font-size="15" fill="#19a7f5">41%</text>
+        <text x="150" y="252" font-size="11" fill="#9aa4b2" font-weight="600">Ocarina of Time</text>
+
+        <circle cx="420" cy="86" r="40" fill="#101826"/><circle cx="420" cy="86" r="40" fill="none" stroke="#263247" stroke-width="6"/>
+        <circle cx="420" cy="86" r="40" fill="none" stroke="#2fd47a" stroke-width="6" stroke-linecap="round" stroke-dasharray="158 251" transform="rotate(-90 420 86)"/>
+        <text x="420" y="83" font-size="14">Alex</text><text x="420" y="100" font-size="12" fill="#2fd47a">63%</text>
+
+        <circle cx="400" cy="246" r="40" fill="#101826"/><circle cx="400" cy="246" r="40" fill="none" stroke="#263247" stroke-width="6"/>
+        <circle cx="400" cy="246" r="40" fill="none" stroke="#ffb52e" stroke-width="6" stroke-linecap="round" stroke-dasharray="55 251" transform="rotate(-90 400 246)"/>
+        <text x="400" y="243" font-size="14">Sam</text><text x="400" y="260" font-size="12" fill="#ffb52e">22%</text>
+
+        <circle cx="225" cy="262" r="30" fill="#101826"/><circle cx="225" cy="262" r="30" fill="none" stroke="#2fd47a" stroke-width="5"/>
+        <text x="225" y="259" font-size="12">Jun</text><text x="225" y="274" font-size="11" fill="#2fd47a">✓</text>
+      </g>
+      <text x="280" y="24" text-anchor="middle" font-size="13" font-weight="800" fill="#ffb52e" letter-spacing="1.5">ALEX → SAM · SURF ✦</text>
+    </svg>
+  </div>
+
+  <!-- Ribbon cards -->
+  <div class="abs" style="right:2.5%; top:5%;">
+    <div class="glass rib key">
+      <svg class="swoosh" viewBox="0 0 150 150"><path d="M10 120 C 40 20, 120 20, 140 60 C 110 40, 60 60, 40 140z" fill="#ffb52e"/><path d="M0 100 C 30 30, 100 10, 130 40 C 100 30, 50 50, 25 125z" fill="#ff7a2f" opacity=".85"/></svg>
+      <div class="glyph">🪝</div>
+      <div class="body"><div class="k">Key item · from Alex</div><div class="item">Hookshot</div><div class="loc">A Link to the Past · Kakariko Well</div></div>
+    </div>
+    <div class="glass rib">
+      <svg class="swoosh" viewBox="0 0 150 150"><path d="M10 120 C 40 20, 120 20, 140 60 C 110 40, 60 60, 40 140z" fill="#19a7f5"/><path d="M0 100 C 30 30, 100 10, 130 40 C 100 30, 50 50, 25 125z" fill="#2fd47a" opacity=".8"/></svg>
+      <div class="glyph">💎</div>
+      <div class="body"><div class="k">Found in your world</div><div class="item">Rupees (50)</div><div class="loc">Ocarina of Time · Lost Woods</div></div>
+    </div>
+    <div class="glass rib mini" style="margin-left:auto"><div class="body"><div class="item">↗ You sent <span style="color:#ffb52e">Surf</span> to Sam</div></div></div>
+  </div>
+
+  <!-- Ring gauge -->
+  <div class="abs glass gauge" style="left:2.5%; top:5%;">
+    <svg width="80" height="80" viewBox="0 0 80 80" style="flex:none">
+      <circle cx="40" cy="40" r="32" fill="none" stroke="#263247" stroke-width="8"/>
+      <circle class="spin" cx="40" cy="40" r="32" fill="none" stroke="#ff7a2f" stroke-width="8" stroke-linecap="round" stroke-dasharray="145 201" transform="rotate(-90 40 40)"/>
+      <text x="40" y="46" text-anchor="middle" font-size="18" font-weight="900" fill="#fff">7m</text>
+    </svg>
+    <div><div class="t1">Stuck</div><div class="t2">0 checks in logic</div><div class="t3">Needs <b style="color:#ffb52e">Surf</b> · held by Sam</div></div>
+  </div>
+</div>
+
+<div class="row" style="align-items:center">
+  <div class="glass board">
+    <h3>Session recap · 2 h 14 min</h3>
+    <div class="tiles">
+      <div class="tile"><div class="n">+55</div><div class="l">checks (87 → 142)</div></div>
+      <div class="tile o"><div class="n">23 min</div><div class="l">longest drought</div></div>
+      <div class="tile wide"><div><div class="l">Best gift</div><div class="n">🪝 Hookshot</div></div><div class="l">from Alex</div></div>
+      <div class="tile"><div class="n">14</div><div class="l">items from Alex, your MVP</div></div>
+      <div class="tile o"><div class="n">19</div><div class="l">items you sent out</div></div>
+    </div>
+  </div>
+  <p class="note" style="flex:1; min-width:260px">Item pictures: Archipelago doesn't supply artwork for items, so both directions use a small set of built-in symbols by item type (key item, useful, filler, trap). The emoji here are stand-ins. A mix is possible too, for example A's island map with B's cards.</p>
+</div>
+
+</body>
+</html>
