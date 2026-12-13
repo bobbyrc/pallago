@@ -32,9 +32,9 @@ pub const RETRY_DELAYS: [Duration; 5] = [
 /// Shown when the room was never reached.
 pub const UNREACHABLE: &str = "Couldn't reach that room. Check the address and try again.";
 
-/// How long one attempt may take to open the socket (TCP, TLS and the WebSocket upgrade) before
-/// it fails like a refused connection. The OS limit alone can leave a blackholed address at
-/// "connecting" for over a minute.
+/// How long one attempt may take to open the socket (TCP, TLS and the WebSocket upgrade), and then
+/// to get the room's first frame, before it fails like a refused connection. The OS limit alone can
+/// leave a blackholed address at "connecting" for over a minute.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The largest message or frame accepted: a full DataPackage exceeds the 1 MiB default.
@@ -130,7 +130,9 @@ impl ApClient {
                     transport.close();
                     return;
                 }
-                let text = transport.receive().await;
+                let text = tokio::time::timeout(CONNECT_TIMEOUT, transport.receive())
+                    .await
+                    .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()));
                 if !self.is_current(mine) {
                     transport.close();
                     return;
@@ -828,6 +830,39 @@ mod tests {
                 message: UNREACHABLE.to_string()
             }
         );
+        assert_eq!(connector.times().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn room_that_never_sends_its_first_frame_times_out_as_unreachable() {
+        let silent = FakeTransport::new(&[], false);
+        let store = new_store();
+        let (client, _) = make_client(&store, no_notify(), vec![silent.clone()], &[]);
+        let start = tokio::time::Instant::now();
+        client.connect("ws://x:1", "Bridge", None).await;
+        assert_eq!(start.elapsed(), CONNECT_TIMEOUT);
+        assert_eq!(
+            status(&store),
+            ConnectionStatus::Refused {
+                message: UNREACHABLE.to_string()
+            }
+        );
+        assert!(silent.sent().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn disconnect_during_a_hung_connect_stays_idle() {
+        let store = new_store();
+        let connector = HangingConnector::new(vec![]);
+        let client = hanging_client(&store, &connector);
+        let task = {
+            let client = client.clone();
+            tokio::spawn(async move { client.connect("ws://x:1", "Bridge", None).await })
+        };
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        client.disconnect();
+        task.await.unwrap();
+        assert_eq!(status(&store), ConnectionStatus::Idle);
         assert_eq!(connector.times().len(), 1);
     }
 
