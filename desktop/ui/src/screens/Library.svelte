@@ -43,6 +43,10 @@
   const where = (file: LibraryFile) => (file.entry ? `${file.path} › ${file.entry}` : file.path);
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
   const found = $derived(view.games.filter((g) => g.rom).length);
+  // Play ready first, then other found ROMs, then no ROM, then ROMs that can't be checked.
+  // The list arrives alphabetical and sort is stable, so each group stays alphabetical.
+  const rank = (g: LibraryGame) => (g.playReady ? 0 : g.rom ? 1 : g.checkable ? 2 : 3);
+  const games = $derived([...view.games].sort((a, b) => rank(a) - rank(b)));
   const summary = $derived(
     `Found ${plural(found, "ROM")}` + (view.unrecognisedCount ? ` · ${plural(view.unrecognisedCount, "unrecognised file")}` : ""));
 </script>
@@ -97,11 +101,12 @@
         <p class="note muted">{view.scanning ? "Getting the list of games…" : "No games yet."}</p>
       {:else}
         <ul class="list">
-          {#each view.games as game (game.name)}
+          {#each games as game (game.name)}
             <li class="game">
               <div class="who">
                 <div class="name">{game.name}</div>
                 {#if game.rom}{@render source(game.rom, "detail")}{/if}
+                {#if !game.playSupported}<div class="detail">Play not supported yet</div>{/if}
                 {#if game.playReady && game.patch}
                   <div class="detail patch">
                     <span class="patch-name" title={game.patch}>Patch: {fileName(game.patch)}</span>
@@ -111,7 +116,7 @@
               </div>
               <div class="pills">
                 <Pill text={game.rom ? "ROM found" : game.checkable ? "No ROM" : "ROM can't be checked"} style={game.rom ? "accent" : "muted"} />
-                <Pill text={game.playReady ? "Play ready" : "Play not supported yet"} style={game.playReady ? "accent" : "muted"} />
+                {#if game.playReady}<Pill text="Play ready" />{/if}
               </div>
               {#if game.playReady}
                 <button class="accent-button" onclick={() => play(game)} aria-label="Play {game.name}">Play</button>

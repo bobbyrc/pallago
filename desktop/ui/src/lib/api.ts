@@ -297,6 +297,8 @@ export interface LibraryGame {
   patch: string | null;
   /** Like ".apemerald", for the patch picker. */
   patchFileEndings: string[];
+  /** Play can start this game, ROM or not. */
+  playSupported: boolean;
 }
 
 export interface LibraryView {

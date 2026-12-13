@@ -620,10 +620,12 @@ pub fn view(
                         ..Default::default()
                     }),
                 });
+            let play_supported = supported_game(&game.game, os).is_some();
             LibraryGame {
                 name: game.game.clone(),
                 checkable: !game.hashes.is_empty(),
-                play_ready: rom.is_some() && supported_game(&game.game, os).is_some(),
+                play_ready: rom.is_some() && play_supported,
+                play_supported,
                 rom,
                 patch: patches.get(&game.game).filter(|p| exists(p)).cloned(),
                 patch_file_endings: game.patch_file_endings.clone(),
@@ -1132,7 +1134,11 @@ mod tests {
                 note: Some("header removed".into()),
             })
         );
-        assert!(!alttp.play_ready, "Play doesn't support ALttP yet");
+        assert!(
+            !alttp.play_ready && !alttp.play_supported,
+            "Play doesn't support ALttP yet"
+        );
+        assert!(emerald.play_supported);
         assert_eq!(
             alttp.patch, None,
             "a remembered patch that is gone is dropped"

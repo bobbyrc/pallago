@@ -340,3 +340,23 @@ describe("Library sources", () => {
     expect(screen.getByText("Chrono Trigger (Japan).sfc").parentElement!.textContent).toBe("Chrono Trigger (Japan).sfc\u00a0in SNES.zip");
   });
 });
+
+describe("Library order", () => {
+  const names = () => [...document.querySelectorAll(".game .name")].map((n) => n.textContent);
+
+  it("puts Play ready first, then found ROMs, then the rest, each alphabetical", async () => {
+    start("libraryMixed", "library");
+    await screen.findByText(/^Found 3 ROMs/);
+    expect(names().slice(0, 4)).toEqual(["Pokemon Emerald", "A Link to the Past", "Super Metroid", "Castlevania - Circle of the Moon"]);
+    expect(names().slice(3)).toEqual([...names().slice(3)].sort((a, b) => a!.localeCompare(b!)));
+  });
+
+  it("says Play isn't supported only for games Play can't start", async () => {
+    start("", "library");
+    const row = (name: string) => screen.getByText(name, { selector: ".name" }).closest("li")!;
+    await screen.findByText("Pokemon Emerald", { selector: ".name" });
+    expect(row("Pokemon Emerald").textContent).not.toContain("Play not supported yet");
+    expect(row("A Link to the Past").textContent).toContain("Play not supported yet");
+    expect(row("A Link to the Past").querySelectorAll(".pill")).toHaveLength(1);   // the ROM pill only
+  });
+});

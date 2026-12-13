@@ -420,6 +420,8 @@ pub struct LibraryGame {
     pub patch: Option<String>,
     /// Like ".apemerald", for the patch picker.
     pub patch_file_endings: Vec<String>,
+    /// Play can start this game (play_checklist `supported_game`), ROM or not.
+    pub play_supported: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

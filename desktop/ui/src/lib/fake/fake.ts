@@ -608,6 +608,7 @@ const LIBRARY_GAMES: [string, string][] = [
 function initialLibrary(scenario: string): LibraryView {
   const games: LibraryGame[] = LIBRARY_GAMES.map(([name, ending]) => ({
     name, checkable: true, rom: null, playReady: false, patch: null, patchFileEndings: [ending],
+    playSupported: name === "Pokemon Emerald",
   }));
   const view: LibraryView = { folders: [], scanning: false, games, error: null, unrecognised: [], unrecognisedCount: 0 };
   if (!scenario.startsWith("library")) return view;
