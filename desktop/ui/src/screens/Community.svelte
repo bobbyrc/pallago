@@ -44,7 +44,7 @@
     try {
       const pending = await backend.communityInspectFile(path);
       confirm = { game: pending.game, version: pending.version, from: `From the file ${pending.file}.`,
-        replaces: pending.replaces, install: () => backend.communityInstallFile(path) };
+        replaces: pending.replaces, install: () => backend.communityInstallFile(path, pending.sha256) };
     } catch (e) {
       problem = String(e instanceof Error ? e.message : e);
     }
@@ -172,13 +172,14 @@
         {:else}
           <ul class="list">
             {#each found.slice(0, SHOWN) as w (w.id)}
+              {@const update = view.installed.find((i) => i.listId === w.id)?.update}
               <li class="world">
                 <div class="who">
                   <div class="name">{w.game}<span class="version">&nbsp;{w.version}</span></div>
                   <div class="detail">{[w.authors.join(", "), w.repo].filter(Boolean).join(" · ")}</div>
                   {#if w.description}<div class="description">{w.description}</div>{/if}
                 </div>
-                {#if w.installedVersion === w.version}
+                {#if w.installedVersion !== null && !update}
                   <Pill text="Installed" style="muted" />
                 {:else}
                   <button class="accent-button" disabled={busy} aria-label="{w.installedVersion ? 'Update' : 'Install'} {w.game}"

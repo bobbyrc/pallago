@@ -299,6 +299,8 @@ pub struct WorldFile {
     pub version: Option<String>,
 }
 
+const MANIFEST_LIMIT: u64 = 64 * 1024;
+
 pub const NOT_A_WORLD: &str = "Couldn't load: not a valid game file.";
 
 /// Checks that `reader` is a zip with exactly one top-level folder, a Python package, as
@@ -330,7 +332,12 @@ pub fn inspect(reader: impl Read + Seek) -> Result<WorldFile, String> {
     let mut manifest = serde_json::Map::new();
     if let Ok(mut file) = zip.by_name(&format!("{package}/archipelago.json")) {
         let mut text = Vec::new();
-        if file.read_to_end(&mut text).is_ok() {
+        // A manifest is a few hundred bytes; the limit keeps a zip bomb from filling memory.
+        if (&mut file)
+            .take(MANIFEST_LIMIT)
+            .read_to_end(&mut text)
+            .is_ok()
+        {
             manifest = serde_json::from_slice(&text).unwrap_or_default();
         }
     }
@@ -723,6 +730,17 @@ mod tests {
         );
         assert_eq!(
             inspect(Cursor::new(world_zip("tiny", None))).unwrap().game,
+            None
+        );
+        // A manifest bigger than any real one (a zip bomb, say) is not read past the limit.
+        let huge = format!(
+            r#"{{"game": "Huge", "pad": "{}"}}"#,
+            " ".repeat(MANIFEST_LIMIT as usize)
+        );
+        assert_eq!(
+            inspect(Cursor::new(world_zip("tiny", Some(&huge))))
+                .unwrap()
+                .game,
             None
         );
         assert!(inspect(Cursor::new(b"not a zip".to_vec())).is_err());

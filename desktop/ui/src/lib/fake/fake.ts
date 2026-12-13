@@ -419,10 +419,10 @@ export class Fake {
       async communityInspectFile(path) {
         fake.record("communityInspectFile", [path]);
         if (!path.toLowerCase().endsWith(".apworld")) throw new Error("This isn't a valid game file.");
-        return { game: "SBURBelago", version: "2.1.0", file: path.split(/[\\/]/).pop() ?? path, replaces: null };
+        return { game: "SBURBelago", version: "2.1.0", file: path.split(/[\\/]/).pop() ?? path, replaces: null, sha256: "e3a972d2" };
       },
-      async communityInstallFile(path) {
-        fake.record("communityInstallFile", [path]);
+      async communityInstallFile(path, sha256) {
+        fake.record("communityInstallFile", [path, sha256]);
         return fake.installWorld({ ...world("SBURBelago", "2.1.0"), fromFile: path.split(/[\\/]/).pop() ?? path });
       },
       async communityInstall(id) {

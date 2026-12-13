@@ -421,5 +421,6 @@ describe("Community games", () => {
     expect(screen.getByText("From the file sburbelago.apworld.")).toBeTruthy();
     await fireEvent.click(await button("Install"));
     await waitFor(() => expect(installs(fake, "communityInstallFile")).toEqual(["/home/player/Downloads/sburbelago.apworld"]));
+    expect(fake.calls.find((c) => c.method === "communityInstallFile")?.args[1]).toBe("e3a972d2");
   });
 });

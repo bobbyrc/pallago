@@ -375,6 +375,8 @@ export interface PendingInstall {
   file: string;
   /** The installed version it replaces ("" when unknown), or null. */
   replaces: string | null;
+  /** The file's SHA-256, which communityInstallFile checks, so what is installed is what was confirmed. */
+  sha256: string;
 }
 
 // ---------- Commands ----------
@@ -448,8 +450,8 @@ export interface Backend {
   communityRetry(): Promise<CommunityView>;
   /** Reads an `.apworld` file for the confirmation; installs nothing. */
   communityInspectFile(path: string): Promise<PendingInstall>;
-  /** Installs the file once the player has confirmed. */
-  communityInstallFile(path: string): Promise<CommunityView>;
+  /** Installs the file once the player has confirmed; refused when it no longer has this SHA-256. */
+  communityInstallFile(path: string, sha256: string): Promise<CommunityView>;
   /** Downloads and installs the listed world (or its update) once the player has confirmed. */
   communityInstall(id: string): Promise<CommunityView>;
   /** Deletes an installed world, or one Pallago set aside. */

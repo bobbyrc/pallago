@@ -341,8 +341,9 @@ async fn community_inspect_file(
 async fn community_install_file(
     app: State<'_, App>,
     path: String,
+    sha256: String,
 ) -> Result<CommunityView, String> {
-    app.community_install_file(path).await
+    app.community_install_file(path, sha256).await
 }
 
 #[tauri::command]

@@ -1046,10 +1046,17 @@ impl Backend for App {
         self.inner.community_inspect_file(&path)
     }
 
-    async fn community_install_file(&self, path: String) -> Result<api::CommunityView, String> {
+    async fn community_install_file(
+        &self,
+        path: String,
+        sha256: String,
+    ) -> Result<api::CommunityView, String> {
         let inner = &self.inner;
         let worlds = inner.worlds()?;
         let bytes = read_world_file(Path::new(&path))?;
+        if crate::community::sha256_hex(&bytes) != sha256 {
+            return Err("That file changed after you chose it. Open it again.".to_string());
+        }
         let world = crate::community::inspect(std::io::Cursor::new(&bytes))?;
         let file = crate::community::install(&worlds, &bytes, &world).map_err(|e| {
             eprintln!("pallago: couldn't install {path}: {e}");
@@ -1309,7 +1316,15 @@ async fn community_install(inner: &Arc<Inner>, id: &str) -> Result<api::Communit
     .ok_or_else(|| {
         "That game isn't on the community list any more. Reload the list.".to_string()
     })?;
-    lock(&inner.community).busy = Some(release.game.clone());
+    {
+        let mut state = lock(&inner.community);
+        if let Some(game) = &state.busy {
+            return Err(format!(
+                "Pallago is still installing {game}. Try again when it's done."
+            ));
+        }
+        state.busy = Some(release.game.clone());
+    }
     inner.emit_community();
     let result = async {
         let bytes = crate::community::download(inner.community_fetch.as_ref(), &release).await?;
@@ -1342,7 +1357,10 @@ async fn community_install(inner: &Arc<Inner>, id: &str) -> Result<api::Communit
         .installed_worlds
         .iter()
         .filter(|(name, r)| {
+            // Only plain file names: settings.json is the player's to edit.
             **name != file
+                && Path::new(name.as_str()).file_name() == Some(std::ffi::OsStr::new(name.as_str()))
+                && room_link::is_world_file(Path::new(name.as_str()))
                 && matches!(&r.source, crate::community::WorldSource::List { id: i, .. } if i == id)
         })
         .map(|(name, _)| name.clone())
@@ -1471,6 +1489,7 @@ impl Inner {
                 .unwrap_or_default()
         });
         Ok(api::PendingInstall {
+            sha256: crate::community::sha256_hex(&bytes),
             game: world.game.unwrap_or(world.package),
             version: world.version,
             file: Path::new(path)
@@ -2970,8 +2989,15 @@ mod tests {
         assert_eq!(pending.game, "Tiny");
         assert_eq!(pending.version.as_deref(), Some("1.0.0"));
         assert_eq!(pending.replaces, None);
+        // A file that changed after the confirmation isn't installed.
+        assert!(
+            app.community_install_file(file.to_string_lossy().into(), "0".repeat(64))
+                .await
+                .unwrap_err()
+                .contains("changed")
+        );
         let view = app
-            .community_install_file(file.to_string_lossy().into())
+            .community_install_file(file.to_string_lossy().into(), pending.sha256.clone())
             .await
             .unwrap();
         assert_eq!(

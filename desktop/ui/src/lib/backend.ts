@@ -89,7 +89,7 @@ function tauriBackend(): Backend {
     community: () => c("community"),
     communityRetry: () => c("communityRetry"),
     communityInspectFile: (path) => c("communityInspectFile", { path }),
-    communityInstallFile: (path) => c("communityInstallFile", { path }),
+    communityInstallFile: (path, sha256) => c("communityInstallFile", { path, sha256 }),
     communityInstall: (id) => c("communityInstall", { id }),
     communityRemove: (path) => c("communityRemove", { path }),
     communityShowAfterDark: (on) => c("communityShowAfterDark", { on }),

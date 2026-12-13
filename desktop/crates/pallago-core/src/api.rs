@@ -511,6 +511,8 @@ pub struct PendingInstall {
     pub file: String,
     /// The installed version it replaces, if any.
     pub replaces: Option<String>,
+    /// The file's SHA-256, which `community_install_file` checks, so what is installed is what was confirmed.
+    pub sha256: String,
 }
 
 // ---------- Commands ----------
@@ -594,7 +596,7 @@ pub trait Backend {
     /// Reads an `.apworld` file for the confirmation; installs nothing.
     async fn community_inspect_file(&self, path: String) -> Result<PendingInstall, String>;
     /// Installs the file once the player has confirmed.
-    async fn community_install_file(&self, path: String) -> Result<CommunityView, String>;
+    async fn community_install_file(&self, path: String, sha256: String) -> Result<CommunityView, String>;
     /// Downloads and installs the listed world (or its update) once the player has confirmed.
     async fn community_install(&self, id: String) -> Result<CommunityView, String>;
     /// Deletes an installed world, or one Pallago set aside; `path` is `InstalledWorld::path`.
