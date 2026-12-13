@@ -161,4 +161,9 @@ export const states: State[] = [
     reach: async (p) => { await p.getByRole("button", { name: "Play" }).click(); await expect(p.getByText("Pokemon Emerald is running")).toBeVisible(); } },
   { name: "play-launch-failed", query: "screen=play&scenario=launchFails",
     reach: async (p) => { await p.getByRole("button", { name: "Play" }).click(); await expect(p.getByRole("button", { name: "Try again" })).toBeVisible(); } },
+  // play:
+  { name: "play-password", query: "screen=play&scenario=ready",
+    reach: async (p) => { await p.getByLabel("Room password, if your room has one").fill("hunter2"); await expect(p.getByLabel("Room password, if your room has one")).toHaveValue("hunter2"); } },
+  { name: "play-retroarch-closed", query: "screen=play&scenario=retroarchClosed",
+    reach: async (p) => { await p.getByRole("button", { name: "Play" }).click(); await expect(p.getByRole("button", { name: "Play again" })).toBeVisible(); } },
 ];

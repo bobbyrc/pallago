@@ -21,17 +21,19 @@ Early, and not released yet.
 - **Host a game** on archipelago.gg, with a share link, or on this computer: same Wi-Fi or a
   forwarded port 38281, with an optional password. A game hosted here stops when Pallago quits.
 - **Play a Pokémon Emerald patch.** A checklist covers RetroArch, its mGBA core, your ROM (plain or
-  zipped, checked once and remembered) and the room address when the patch lacks one. Play then
-  patches the game, opens RetroArch, links it through the bridge and joins the tracker. Verified
-  end to end on macOS with a real game: items sent from the room arrive in game, and checks made in
-  game show on the tracker.
+  zipped, checked once and remembered) and the room address when the patch lacks one, with an
+  optional room password. Play then patches the game, opens RetroArch, links it through the bridge
+  and joins the tracker. Verified end to end on macOS with a real game: items sent from the room
+  arrive in game, and checks made in game show on the tracker. Closing RetroArch stops the link and
+  brings Play back with Play again.
 - **Tracker:** checks by region, Available / All / Done filters, an Activity list, light and dark
   appearance, reconnect with back-off. The window title shows the room.
 - **Availability** (which checks you can reach now) for Pokémon Emerald.
 
 **Not yet**
 
-- Play for other emulated games, a room password at Play, and noticing when RetroArch closes.
+- Play for other emulated games. At Play, a room's password reaches the tracker but not yet the
+  game client, so a game in a passworded room can't send its checks.
 - Availability for other games. They show a plain "can't work this out" note.
 - Editing list, set and dict options in a player file. They keep their defaults.
 - Chat, hints, item lists and a compact mode.

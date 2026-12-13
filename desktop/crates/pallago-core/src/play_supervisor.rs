@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 
 /// How long RetroArch may take to answer the bridge before the link fails.
 pub const LINK_TIMEOUT: Duration = Duration::from_secs(90);
@@ -30,6 +31,14 @@ const CLIENT_CLOSED: &str = "The game client stopped unexpectedly.";
 const NO_ANSWER: &str =
     "RetroArch didn't answer. Check the game is running in RetroArch, then try again.";
 const STOPPED: &str = "Stopped.";
+
+/// How often Stop asks a RetroArch that is still open to quit: its command port may not listen yet.
+pub const QUIT_RETRY: Duration = Duration::from_secs(1);
+/// How long Stop keeps asking before it gives up and stops the process it holds.
+pub const QUIT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The BizHawk client reads the room's password from here, so it never shows on a command line.
+pub const PASSWORD_ENV: &str = "PALLAGO_ROOM_PASSWORD";
 
 /// The four steps of a Play press, in the order they run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,26 +81,42 @@ pub struct PlayPlan {
     pub play: HelperConfig,
     pub bridge: HelperConfig,
     pub os: Os,
+    /// The room's password; "" for none.
+    pub password: String,
 }
 
-/// Joins the room at (address, player name). `None` once joined, else the error to show.
-pub type JoinFn = Box<dyn FnOnce(String, String) -> BoxFuture<'static, Option<String>> + Send>;
+/// Joins the room at (address, player name, password). `None` once joined, else the error to show.
+pub type JoinFn =
+    Box<dyn FnOnce(String, String, Option<String>) -> BoxFuture<'static, Option<String>> + Send>;
 
 /// Asks RetroArch to quit. The real one is `platform::quit_retroarch`.
 pub type QuitRetroArch = Arc<dyn Fn() + Send + Sync>;
 
+/// The RetroArch a run started, until it ends.
+struct RetroArchRun {
+    channel: Arc<dyn HelperChannel>,
+    /// Resolves (as an error) once RetroArch's process has ended.
+    ended: oneshot::Receiver<()>,
+    /// On macOS the channel is `open -W`: stopping it leaves RetroArch running, so only QUIT works.
+    outlives_channel: bool,
+}
+
 #[derive(Default)]
 struct State {
     steps: Vec<StepState>,
-    /// Every child started by the current run, RetroArch and the link processes included.
+    /// The link processes started by the current run.
     running: Vec<Arc<dyn HelperChannel>>,
     patching: Option<Arc<dyn HelperChannel>>,
     /// Bumped by `stop`; readers and waits from an older run are ignored.
     generation: u64,
     /// The link step's wait: `Some(message)` is an error, `None` means linked.
     link_wait: Option<oneshot::Sender<Option<String>>>,
-    /// This run started RetroArch, so `stop` must ask it to quit: on macOS it is not our child.
-    retroarch_launched: bool,
+    /// This run started RetroArch and it is still open, so `stop` must ask it to quit.
+    retroarch: Option<RetroArchRun>,
+    /// The last Stop still asking a RetroArch to quit; the next one must not start until it ends.
+    quitting: Option<JoinHandle<()>>,
+    /// The player closed RetroArch after the game was linked, so the run ended.
+    retroarch_closed: bool,
 }
 
 pub struct PlaySupervisor {
@@ -147,7 +172,10 @@ impl PlaySupervisor {
     pub async fn play(self: &Arc<Self>, plan: PlayPlan, join: JoinFn) -> bool {
         self.stop();
         let mine = self.generation();
-        self.change(|s| s.steps = vec![StepState::Waiting; LaunchStep::ALL.len()]);
+        self.change(|s| {
+            s.steps = vec![StepState::Waiting; LaunchStep::ALL.len()];
+            s.retroarch_closed = false;
+        });
 
         self.set_step(LaunchStep::Patch, StepState::Running);
         let mut patch = plan.play.clone();
@@ -166,6 +194,14 @@ impl PlaySupervisor {
         self.set_step(LaunchStep::Patch, StepState::Done);
 
         self.set_step(LaunchStep::RetroArch, StepState::Running);
+        // A RetroArch an earlier Stop is still quitting would take this run's QUIT, or its port.
+        let quitting = lock(&self.state).quitting.take();
+        if let Some(quitting) = quitting {
+            let _ = quitting.await;
+        }
+        if self.generation() != mine {
+            return false;
+        }
         if let Err(error) = self.open_retroarch(&plan, mine) {
             return self.fail(
                 LaunchStep::RetroArch,
@@ -195,9 +231,15 @@ impl PlaySupervisor {
         client
             .environment
             .insert("PYTHONUNBUFFERED".into(), "1".into());
+        let password = Some(plan.password.clone()).filter(|p| !p.is_empty());
+        if let Some(password) = &password {
+            client
+                .environment
+                .insert(PASSWORD_ENV.into(), password.clone());
+        }
         let started = self
-            .start(&bridge, BRIDGE_CLOSED, mine, false, false)
-            .and_then(|()| self.start(&client, CLIENT_CLOSED, mine, true, false));
+            .start(&bridge, BRIDGE_CLOSED, mine, false, None)
+            .and_then(|()| self.start(&client, CLIENT_CLOSED, mine, true, None));
         if let Err(error) = started {
             return self.fail(
                 LaunchStep::Link,
@@ -224,7 +266,7 @@ impl PlaySupervisor {
         self.set_step(LaunchStep::Link, StepState::Done);
 
         self.set_step(LaunchStep::Join, StepState::Running);
-        let join_error = join(plan.address.clone(), plan.player_name.clone()).await;
+        let join_error = join(plan.address.clone(), plan.player_name.clone(), password).await;
         if self.generation() != mine {
             return false;
         }
@@ -243,16 +285,12 @@ impl PlaySupervisor {
 
     /// Stops every process this supervisor started. Safe to call more than once.
     pub fn stop(&self) {
-        let (wait, channels, quit) = {
+        let (wait, channels, retroarch) = {
             let mut s = lock(&self.state);
             s.generation += 1;
             let mut channels = std::mem::take(&mut s.running);
             channels.extend(s.patching.take());
-            (
-                s.link_wait.take(),
-                channels,
-                std::mem::take(&mut s.retroarch_launched),
-            )
+            (s.link_wait.take(), channels, s.retroarch.take())
         };
         if let Some(wait) = wait {
             let _ = wait.send(Some(STOPPED.to_string()));
@@ -260,10 +298,41 @@ impl PlaySupervisor {
         for channel in channels {
             channel.stop();
         }
-        if quit {
-            (self.quit_retroarch)();
+        if let Some(retroarch) = retroarch {
+            self.quit(retroarch);
         }
         (self.notify)();
+    }
+
+    /// Asks RetroArch to quit. Where stopping its process can't end it (macOS), asks again until it
+    /// ends: a QUIT sent before its command port listens is lost.
+    fn quit(&self, retroarch: RetroArchRun) {
+        let runtime = tokio::runtime::Handle::try_current();
+        let (Ok(runtime), true) = (runtime, retroarch.outlives_channel) else {
+            retroarch.channel.stop();
+            (self.quit_retroarch)();
+            return;
+        };
+        (self.quit_retroarch)();
+        let quit = self.quit_retroarch.clone();
+        let RetroArchRun {
+            channel, mut ended, ..
+        } = retroarch;
+        let task = runtime.spawn(async move {
+            let give_up = tokio::time::sleep(QUIT_TIMEOUT);
+            tokio::pin!(give_up);
+            loop {
+                tokio::select! {
+                    _ = &mut ended => break,
+                    _ = &mut give_up => break,
+                    _ = tokio::time::sleep(QUIT_RETRY) => quit(),
+                }
+            }
+            channel.stop();
+        });
+        if let Some(older) = lock(&self.state).quitting.replace(task) {
+            older.abort();
+        }
     }
 
     pub fn steps(&self) -> Vec<StepState> {
@@ -282,7 +351,13 @@ impl PlaySupervisor {
     }
 
     pub fn is_running(&self) -> bool {
-        !lock(&self.state).running.is_empty()
+        let s = lock(&self.state);
+        !s.running.is_empty() || s.retroarch.is_some()
+    }
+
+    /// The player closed RetroArch after the game was linked, and the run's link was stopped.
+    pub fn retroarch_closed(&self) -> bool {
+        lock(&self.state).retroarch_closed
     }
 
     fn generation(&self) -> u64 {
@@ -337,39 +412,59 @@ impl PlaySupervisor {
                 .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
                 .collect(),
         };
-        self.start(&config, RETROARCH_CLOSED, mine, false, true)
+        self.start(&config, RETROARCH_CLOSED, mine, false, Some(plan.os))
     }
 
     /// Launches one child and reports its end. With `watch_link`, a line with `LINKED_MARKER`
-    /// resolves the link wait as linked. With `retroarch`, the child is RetroArch, which `stop`
-    /// must quit. A child launched after `stop` is stopped at once and reported as an error.
+    /// resolves the link wait as linked. `retroarch` names the OS when the child is RetroArch,
+    /// which `stop` must quit. A child launched after `stop` is stopped at once and reported as an
+    /// error.
     fn start(
         self: &Arc<Self>,
         config: &HelperConfig,
         exit: &str,
         mine: u64,
         watch_link: bool,
-        retroarch: bool,
+        retroarch: Option<Os>,
     ) -> io::Result<()> {
         let (channel, mut lines) = self.launch.launch(config)?;
+        let (alive, ended) = oneshot::channel::<()>();
         {
             let mut s = lock(&self.state);
             if s.generation != mine {
                 drop(s);
-                channel.stop();
-                if retroarch {
-                    (self.quit_retroarch)();
+                match retroarch {
+                    // Just opened, so its port may not listen yet: quit it the way Stop does.
+                    Some(os) => {
+                        tokio::spawn(async move {
+                            let _alive = alive; // resolves `ended` once the process ends
+                            while lines.recv().await.is_some() {}
+                        });
+                        self.quit(RetroArchRun {
+                            channel,
+                            ended,
+                            outlives_channel: os == Os::MacOs,
+                        })
+                    }
+                    None => channel.stop(),
                 }
                 return Err(io::Error::other("stopped"));
             }
-            s.running.push(channel);
-            if retroarch {
-                s.retroarch_launched = true;
+            match retroarch {
+                Some(os) => {
+                    s.retroarch = Some(RetroArchRun {
+                        channel,
+                        ended,
+                        outlives_channel: os == Os::MacOs,
+                    })
+                }
+                None => s.running.push(channel),
             }
         }
         let weak: Weak<Self> = Arc::downgrade(self);
         let exit = exit.to_string();
         tokio::spawn(async move {
+            let _alive = alive; // dropped when the process ends, which resolves `ended`
             while let Some(line) = lines.recv().await {
                 if let Some(me) = weak
                     .upgrade()
@@ -380,17 +475,34 @@ impl PlaySupervisor {
             }
             // The process ended: an error while linking, ignored once linked or stopped.
             if let Some(me) = weak.upgrade() {
-                if retroarch {
-                    // RetroArch quit on its own, so a later Stop must not send QUIT to another one.
-                    let mut s = lock(&me.state);
-                    if s.generation == mine {
-                        s.retroarch_launched = false;
-                    }
+                if retroarch.is_some() {
+                    me.retroarch_ended(exit, mine);
+                } else {
+                    me.resume_link(Some(exit), mine);
                 }
-                me.resume_link(Some(exit), mine);
             }
         });
         Ok(())
+    }
+
+    /// RetroArch closed by itself (the player quit it). Before the link, that fails the link step;
+    /// after it, the run is over: stop the link processes and say so. The tracker stays in the room.
+    fn retroarch_ended(&self, exit: String, mine: u64) {
+        let linked = {
+            let mut s = lock(&self.state);
+            if s.generation != mine {
+                return;
+            }
+            // A later Stop must not send QUIT to another RetroArch.
+            s.retroarch = None;
+            s.steps[LaunchStep::Link as usize] == StepState::Done
+        };
+        if !linked {
+            self.fail(LaunchStep::Link, exit, mine);
+            return;
+        }
+        self.stop();
+        self.change(|s| s.retroarch_closed = true);
     }
 
     fn resume_link(&self, error: Option<String>, mine: u64) {
@@ -463,12 +575,13 @@ mod tests {
             play: config("/py", &["/h/play.py"]),
             bridge: config("/py", &["/b/bridge.py"]),
             os,
+            password: String::new(),
         }
     }
 
     fn joins(answer: Option<&'static str>) -> JoinFn {
         Box::new(
-            move |_: String, _: String| -> BoxFuture<'static, Option<String>> {
+            move |_: String, _: String, _: Option<String>| -> BoxFuture<'static, Option<String>> {
                 Box::pin(async move { answer.map(str::to_string) })
             },
         )
@@ -498,7 +611,8 @@ mod tests {
             path_string(&plan.output),
             path_string(&plan.network_config),
         );
-        let join: JoinFn = Box::new(move |address, player| {
+        let join: JoinFn = Box::new(move |address, player, password| {
+            assert_eq!(password, None);
             *seen.lock().unwrap() = Some((address, player));
             Box::pin(async { None })
         });
@@ -790,13 +904,183 @@ mod tests {
         assert_eq!(quits.load(Ordering::SeqCst), 0);
     }
 
+    /// Plays until the game is linked and joined; returns the run's task result.
+    async fn linked(supervisor: &Arc<PlaySupervisor>, launcher: &FakeLauncher, plan: PlayPlan) {
+        let run = tokio::spawn({
+            let s = supervisor.clone();
+            async move { s.play(plan, joins(None)).await }
+        });
+        let before = launcher.launches();
+        wait_for_launches(launcher, before + 4).await;
+        launcher.channels()[before + 3].push("Running handler for Pokemon Emerald");
+        assert!(run.await.unwrap());
+    }
+
+    async fn settle() {
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn retro_arch_closed_after_the_link_ends_the_run() {
+        let launcher = patching_launcher();
+        let quits = Arc::new(AtomicUsize::new(0));
+        let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
+        linked(&supervisor, &launcher, plan(Os::Linux)).await;
+        assert!(!supervisor.retroarch_closed());
+
+        launcher.channels()[1].finish(); // the player quits RetroArch
+        settle().await;
+        assert!(supervisor.retroarch_closed());
+        assert!(launcher.channels()[2..=3].iter().all(|c| c.is_stopped()));
+        assert!(!supervisor.is_running());
+        assert_eq!(quits.load(Ordering::SeqCst), 0);
+        // The steps stay as they were, so the screen can show the run that ended.
+        assert_eq!(supervisor.steps(), vec![StepState::Done; 4]);
+
+        // Playing again starts over.
+        linked(&supervisor, &launcher, plan(Os::Linux)).await;
+        assert!(!supervisor.retroarch_closed());
+    }
+
+    #[tokio::test]
+    async fn password_reaches_the_client_by_environment_and_the_join() {
+        let launcher = patching_launcher();
+        let quits = Arc::new(AtomicUsize::new(0));
+        let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
+        let mut plan = plan(Os::Linux);
+        plan.password = "hunter2".into();
+        let joined = Arc::new(Mutex::new(None));
+        let seen = joined.clone();
+        let join: JoinFn = Box::new(move |_, _, password| {
+            *seen.lock().unwrap() = Some(password);
+            Box::pin(async { None })
+        });
+        let run = tokio::spawn({
+            let s = supervisor.clone();
+            async move { s.play(plan, join).await }
+        });
+        wait_for_launches(&launcher, 4).await;
+        launcher.channels()[3].push("Running handler for Pokemon Emerald");
+        assert!(run.await.unwrap());
+        assert_eq!(*joined.lock().unwrap(), Some(Some("hunter2".to_string())));
+        let configs = launcher.configs();
+        assert_eq!(
+            configs[3].environment.get(PASSWORD_ENV).map(String::as_str),
+            Some("hunter2")
+        );
+        // Never on a command line, and only the client gets it.
+        assert!(
+            configs
+                .iter()
+                .all(|c| !c.arguments.iter().any(|a| a.contains("hunter2")))
+        );
+        assert!(
+            configs[..3]
+                .iter()
+                .all(|c| !c.environment.contains_key(PASSWORD_ENV))
+        );
+        supervisor.stop();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn macos_stop_asks_again_until_retro_arch_quits() {
+        let launcher = patching_launcher();
+        let quits = Arc::new(AtomicUsize::new(0));
+        let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
+        linked(&supervisor, &launcher, plan(Os::MacOs)).await;
+
+        supervisor.stop(); // before RetroArch's command port listens: this QUIT is lost
+        assert_eq!(quits.load(Ordering::SeqCst), 1);
+        // Stopping `open -W` would not stop RetroArch, so the handle stays until RetroArch ends.
+        assert!(!launcher.channels()[1].is_stopped());
+        tokio::time::sleep(QUIT_RETRY * 2 + Duration::from_millis(1)).await;
+        assert_eq!(quits.load(Ordering::SeqCst), 3);
+
+        launcher.channels()[1].finish(); // the port listened and RetroArch quit
+        settle().await;
+        tokio::time::sleep(QUIT_RETRY * 3).await;
+        assert_eq!(quits.load(Ordering::SeqCst), 3);
+        assert!(launcher.channels()[1].is_stopped());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn macos_stop_gives_up_after_the_bound() {
+        let launcher = patching_launcher();
+        let quits = Arc::new(AtomicUsize::new(0));
+        let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
+        linked(&supervisor, &launcher, plan(Os::MacOs)).await;
+
+        supervisor.stop();
+        tokio::time::sleep(QUIT_TIMEOUT + QUIT_RETRY).await;
+        assert!(launcher.channels()[1].is_stopped());
+        let sent = quits.load(Ordering::SeqCst);
+        assert!(sent > 1 && sent <= 1 + (QUIT_TIMEOUT.as_secs() as usize));
+        tokio::time::sleep(QUIT_TIMEOUT).await;
+        assert_eq!(quits.load(Ordering::SeqCst), sent);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn macos_play_again_waits_for_the_old_retro_arch_to_quit() {
+        let launcher = patching_launcher();
+        let quits = Arc::new(AtomicUsize::new(0));
+        let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
+        linked(&supervisor, &launcher, plan(Os::MacOs)).await;
+
+        let second = tokio::spawn({
+            let s = supervisor.clone();
+            async move { s.play(plan(Os::MacOs), joins(None)).await }
+        });
+        wait_for_launches(&launcher, 5).await; // the new patch run
+        tokio::time::sleep(QUIT_RETRY / 2).await;
+        assert_eq!(
+            launcher.launches(),
+            5,
+            "opened RetroArch while the old one was quitting"
+        );
+        launcher.channels()[1].finish();
+        wait_for_launches(&launcher, 8).await;
+        launcher.channels()[7].push("Running handler for Pokemon Emerald");
+        assert!(second.await.unwrap());
+        supervisor.stop();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn macos_retro_arch_opened_after_stop_is_still_asked_until_it_quits() {
+        let launcher = FakeLauncher::new();
+        let quits = Arc::new(AtomicUsize::new(0));
+        let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
+        supervisor.stop(); // the run that began at generation 0 is stale
+        let result = supervisor.start(
+            &config("/usr/bin/open", &[]),
+            RETROARCH_CLOSED,
+            0,
+            false,
+            Some(Os::MacOs),
+        );
+        assert!(result.is_err());
+        assert!(!launcher.channels()[0].is_stopped());
+        tokio::time::sleep(QUIT_RETRY + Duration::from_millis(1)).await;
+        assert_eq!(quits.load(Ordering::SeqCst), 2);
+        launcher.channels()[0].finish();
+        settle().await;
+        assert!(launcher.channels()[0].is_stopped());
+    }
+
     #[tokio::test]
     async fn child_launched_after_stop_is_stopped() {
         let launcher = FakeLauncher::new();
         let quits = Arc::new(AtomicUsize::new(0));
         let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
         supervisor.stop(); // generation is now 1, so a run that began at 0 is stale
-        let result = supervisor.start(&config("/retroarch", &[]), RETROARCH_CLOSED, 0, false, true);
+        let result = supervisor.start(
+            &config("/retroarch", &[]),
+            RETROARCH_CLOSED,
+            0,
+            false,
+            Some(Os::Linux),
+        );
         assert!(result.is_err());
         assert!(launcher.channels()[0].is_stopped());
         assert_eq!(quits.load(Ordering::SeqCst), 1);
