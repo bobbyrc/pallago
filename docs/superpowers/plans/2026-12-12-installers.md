@@ -86,10 +86,14 @@ the Visual C++ redistributable, all as Microsoft documents. `windows-latest` has
 
 Status (2026-12-13): identity validation is complete. The app registration `pallago-github-signing`
 holds the Artifact Signing Certificate Profile Signer role on the account `bcraig-code-signing`, and
-its federated credential trusts `repo:bobbyrc/pallago:environment:release`. The `release` environment
+its federated credential trusts `repo:bobbyrc@4584779/pallago@1490764216:environment:release`.
+GitHub sends this subject with the owner's and repository's numeric IDs; the name-only form
+`repo:bobbyrc/pallago:environment:release` was rejected (AADSTS700213). The `release` environment
 (deployments from `main` and `v*` tags only) holds the variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`
 and `PALLAGO_WIN_SIGN_PROFILE`. These are IDs, not secrets, and no client secret exists.
-`.github/workflows/sign-windows.yml` builds, signs and verifies the installer.
+`.github/workflows/sign-windows.yml` builds, signs and verifies the installer. Its first run
+(2026-12-13, run 49130996583) signed 71 runtime files, the app, the uninstaller and the installer, all
+verified Valid after a silent install.
 
 ## CI (`.github/workflows/installers.yml`)
 
