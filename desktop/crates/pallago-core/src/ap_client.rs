@@ -32,6 +32,11 @@ pub const RETRY_DELAYS: [Duration; 5] = [
 /// Shown when the room was never reached.
 pub const UNREACHABLE: &str = "Couldn't reach that room. Check the address and try again.";
 
+/// How long one attempt may take to open the socket (TCP, TLS and the WebSocket upgrade) before
+/// it fails like a refused connection. The OS limit alone can leave a blackholed address at
+/// "connecting" for over a minute.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// The largest message or frame accepted: a full DataPackage exceeds the 1 MiB default.
 const MAX_MESSAGE: usize = 64 * 1024 * 1024;
 
@@ -110,7 +115,10 @@ impl ApClient {
                 .clone()
                 .map_or_else(|| urls.clone(), |url| vec![url]);
             for url in candidates {
-                let opened = self.connector.connect(url.clone()).await;
+                let opened =
+                    tokio::time::timeout(CONNECT_TIMEOUT, self.connector.connect(url.clone()))
+                        .await
+                        .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()));
                 if !self.is_current(mine) {
                     if let Ok(transport) = opened {
                         transport.close();
@@ -765,6 +773,82 @@ mod tests {
         client.disconnect();
         t1.await.unwrap();
         t2.await.unwrap();
+    }
+
+    /// Hands out the given transports, then never completes a connect: a room that blackholes packets.
+    struct HangingConnector {
+        pending: Mutex<VecDeque<Arc<FakeTransport>>>,
+        asked: Mutex<Vec<tokio::time::Instant>>,
+    }
+
+    impl HangingConnector {
+        fn new(transports: Vec<Arc<FakeTransport>>) -> Arc<HangingConnector> {
+            Arc::new(HangingConnector {
+                pending: Mutex::new(transports.into()),
+                asked: Mutex::default(),
+            })
+        }
+
+        fn times(&self) -> Vec<tokio::time::Instant> {
+            self.asked.lock().unwrap().clone()
+        }
+    }
+
+    impl Connector for HangingConnector {
+        fn connect(&self, _url: String) -> BoxFuture<'static, io::Result<Arc<dyn Transport>>> {
+            self.asked.lock().unwrap().push(tokio::time::Instant::now());
+            match self.pending.lock().unwrap().pop_front() {
+                Some(t) => Box::pin(async move { Ok(t as Arc<dyn Transport>) }),
+                None => Box::pin(std::future::pending()),
+            }
+        }
+    }
+
+    fn hanging_client(store: &Store, connector: &Arc<HangingConnector>) -> Arc<ApClient> {
+        ApClient::new(
+            store.clone(),
+            no_notify(),
+            connector.clone(),
+            None,
+            UUID.to_string(),
+        )
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn connect_that_never_completes_times_out_as_unreachable() {
+        let store = new_store();
+        let connector = HangingConnector::new(vec![]);
+        let client = hanging_client(&store, &connector);
+        let start = tokio::time::Instant::now();
+        client.connect("ws://x:1", "Bridge", None).await;
+        assert_eq!(start.elapsed(), CONNECT_TIMEOUT);
+        assert_eq!(
+            status(&store),
+            ConnectionStatus::Refused {
+                message: UNREACHABLE.to_string()
+            }
+        );
+        assert_eq!(connector.times().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reconnect_that_never_completes_times_out_and_backs_off() {
+        let store = new_store();
+        let connector = HangingConnector::new(vec![FakeTransport::new(&HANDSHAKE, true)]);
+        let client = hanging_client(&store, &connector);
+        let task = {
+            let client = client.clone();
+            tokio::spawn(async move { client.connect("ws://x:1", "Bridge", None).await })
+        };
+        wait_until(|| connector.times().len() >= 3).await;
+        client.disconnect();
+        task.await.unwrap();
+        let times = connector.times();
+        // Drop, 1 s back-off, a hung attempt cut at the timeout, then the 2 s back-off.
+        assert_eq!(
+            times[2] - times[1],
+            CONNECT_TIMEOUT + Duration::from_secs(2)
+        );
     }
 
     #[tokio::test]
