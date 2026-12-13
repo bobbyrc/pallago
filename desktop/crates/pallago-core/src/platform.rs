@@ -177,15 +177,33 @@ impl RetroArchPaths {
         }
     }
 
-    /// The folder RetroArch reads core info files from. Checked against RetroArch's source (1.22.2
-    /// defaults for `libretro_info_path`); only macOS has been run:
-    /// - macOS, `frontend/drivers/platform_darwin.m`: `<Application Support>/RetroArch/info`.
-    /// - Windows, `frontend/drivers/platform_win32.c`: `info` beside RetroArch.exe (or the cores
-    ///   folder when `libretro_directory` is set).
-    /// - Linux, `frontend/drivers/platform_unix.c`: `$XDG_CONFIG_HOME/retroarch/cores` (base path
-    ///   plus `cores`), unless the build defines `CORE_INFO_DIR` (distro packages, which ship
-    ///   their own info files).
+    /// Whether this build reads core info from a read-only folder of its own, which already holds
+    /// mGBA's file, so Pallago neither can nor needs to install one. True for the Flatpak and for
+    /// distro packages (a Linux executable under `/usr/` but not `/usr/local/`).
+    pub fn ships_core_info(&self, retroarch: Option<&Path>) -> bool {
+        self.os == Os::Linux
+            && retroarch.is_some_and(|exe| {
+                is_flatpak(exe) || (exe.starts_with("/usr") && !exe.starts_with("/usr/local"))
+            })
+    }
+
+    /// The folder Pallago installs the core's info file into, or `None` for a build that ships its
+    /// own (see `ships_core_info`). Measured on real builds by the `RetroArch paths` workflow
+    /// (RetroArch 1.22.2, default config, the `libretro_info_path` it saved):
+    ///
+    /// | build                          | `libretro_info_path`                              |
+    /// |--------------------------------|---------------------------------------------------|
+    /// | macOS (run in a real game)     | `<Application Support>/RetroArch/info`            |
+    /// | Windows official zip           | `info` beside `retroarch.exe` (bundles mGBA's)    |
+    /// | Linux official AppImage        | `$XDG_CONFIG_HOME/retroarch/cores`                |
+    /// | Linux Flatpak                  | `/app/share/libretro/info`, in the sandbox, ships mGBA's |
+    /// | Linux Ubuntu apt package       | `/usr/share/libretro/info/`, read-only, ships mGBA's |
+    ///
+    /// The Windows and Linux rows are asserted in CI, not just read from source.
     pub fn info_dir(&self, retroarch: Option<&Path>) -> Option<PathBuf> {
+        if self.ships_core_info(retroarch) {
+            return None;
+        }
         let home = self.home.to_string_lossy();
         match self.os {
             Os::MacOs => Some(join(
@@ -200,17 +218,23 @@ impl RetroArchPaths {
         }
     }
 
-    /// The game's core, if it is installed with its info file (RetroArch needs both).
+    /// The game's core, if it is installed with its info file (RetroArch needs both, but a build
+    /// that ships its own info needs only the core file).
     pub fn core(&self, game: &PlayGame, retroarch: Option<&Path>) -> Option<PathBuf> {
         let dir = self.cores_dir(retroarch)?;
         let file = join(self.os, &dir.to_string_lossy(), &[game.core_file.as_str()]);
-        let info_dir = self.info_dir(retroarch)?;
+        if !(self.file_exists)(&file) {
+            return None;
+        }
+        let Some(info_dir) = self.info_dir(retroarch) else {
+            return Some(file);
+        };
         let info = join(
             self.os,
             &info_dir.to_string_lossy(),
             &[core_info_file(&game.core_file).as_str()],
         );
-        ((self.file_exists)(&file) && (self.file_exists)(&info)).then_some(file)
+        (self.file_exists)(&info).then_some(file)
     }
 }
 
@@ -714,19 +738,62 @@ mod tests {
     }
 
     #[test]
-    fn info_dir_linux_is_the_cores_folder() {
+    fn info_dir_linux_official_is_the_cores_folder() {
         let p = paths(Os::Linux, "/home/p", env(&[]), &[]);
         assert_eq!(
             p.info_dir(None),
             Some(PathBuf::from("/home/p/.config/retroarch/cores"))
         );
-        let flatpak = Path::new("/var/lib/flatpak/exports/bin/org.libretro.RetroArch");
-        assert_eq!(
-            p.info_dir(Some(flatpak)),
-            Some(PathBuf::from(
-                "/home/p/.var/app/org.libretro.RetroArch/config/retroarch/cores"
-            )),
-        );
+    }
+
+    #[test]
+    fn builds_that_ship_their_own_core_info() {
+        let linux = paths(Os::Linux, "/home/p", env(&[]), &[]);
+        // The flatpak and distro packages read a read-only info folder that already has mGBA's file.
+        for shipped in [
+            "/var/lib/flatpak/exports/bin/org.libretro.RetroArch",
+            "/usr/bin/retroarch",
+            "/usr/games/retroarch",
+        ] {
+            assert!(linux.ships_core_info(Some(Path::new(shipped))), "{shipped}");
+            assert_eq!(linux.info_dir(Some(Path::new(shipped))), None, "{shipped}");
+        }
+        // The official AppImage, source builds and anything in the home folder get Pallago's file.
+        for official in [
+            "/home/p/Downloads/RetroArch-Linux-x86_64.AppImage",
+            "/usr/local/bin/retroarch",
+            "/opt/retroarch/retroarch",
+            "/usrx/bin/retroarch",
+        ] {
+            assert!(
+                !linux.ships_core_info(Some(Path::new(official))),
+                "{official}"
+            );
+            assert!(
+                linux.info_dir(Some(Path::new(official))).is_some(),
+                "{official}"
+            );
+        }
+        assert!(!linux.ships_core_info(None));
+        let mac = paths(Os::MacOs, "/Users/p", env(&[]), &[]);
+        assert!(!mac.ships_core_info(Some(Path::new("/usr/bin/retroarch"))));
+        let win = paths(Os::Windows, r"C:\Users\p", env(&[]), &[]);
+        assert!(!win.ships_core_info(Some(Path::new("/usr/bin/retroarch"))));
+    }
+
+    #[test]
+    fn core_of_a_build_that_ships_its_info_needs_only_the_core_file() {
+        let game = PlayGame {
+            core_file: "mgba_libretro.so".into(),
+            core_name: "mGBA".into(),
+        };
+        let core = "/home/p/.config/retroarch/cores/mgba_libretro.so";
+        let p = paths(Os::Linux, "/home/p", env(&[]), &[core]);
+        let apt = Path::new("/usr/bin/retroarch");
+        assert_eq!(p.core(&game, Some(apt)), Some(PathBuf::from(core)));
+        // The official build still needs the info file next to the core.
+        let appimage = Path::new("/home/p/RetroArch.AppImage");
+        assert_eq!(p.core(&game, Some(appimage)), None);
     }
 
     #[test]
