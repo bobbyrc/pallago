@@ -2,7 +2,8 @@
   import type { HintView } from "../lib/api";
   import Pill from "../lib/Pill.svelte";
 
-  let { hints }: { hints: HintView[] } = $props();
+  let { hints, slotName }: { hints: HintView[]; slotName: string } = $props();
+  const world = (finder: string) => (finder === slotName ? "your world" : `${finder}'s world`);
 
   const groups = $derived([
     { id: "mine", label: "YOUR ITEMS", empty: "No hints for your items yet. Ask for one in Chat with !hint.", hints: hints.filter((h) => h.mine) },
@@ -31,7 +32,7 @@
                 </div>
                 <div class="where">
                   at {hint.location}{#if hint.entrance} (via {hint.entrance}){/if}
-                  · {hint.mine ? `${hint.finder}'s world` : "your world"}
+                  · {world(hint.finder)}
                 </div>
               </div>
               {#if hint.found}<Pill text="found" style="muted" />{:else}<Pill text="not found" style="hint" />{/if}

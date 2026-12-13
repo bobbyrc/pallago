@@ -93,7 +93,7 @@
         {#if section === "items"}
           <Items items={session.items} />
         {:else if section === "hints"}
-          <Hints hints={session.hints} />
+          <Hints hints={session.hints} slotName={session.slotName} />
         {:else if section === "chat"}
           <Chat chat={session.chat} {backend} />
         {:else}

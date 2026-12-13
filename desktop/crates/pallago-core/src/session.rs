@@ -176,11 +176,13 @@ impl SessionState {
         format!("_read_hints_{}_{}", self.team, self.slot)
     }
 
+    /// Slot 0 is the server itself, as received items call it.
     fn player_name(&self, slot: i64) -> String {
-        self.players
-            .get(&slot)
-            .cloned()
-            .unwrap_or_else(|| format!("Player {slot}"))
+        match self.players.get(&slot) {
+            Some(name) => name.clone(),
+            None if slot == 0 => "Server".to_string(),
+            None => format!("Player {slot}"),
+        }
     }
 }
 
@@ -346,9 +348,17 @@ pub fn refusal_message(errors: &[String]) -> String {
     }
 }
 
-/// A value that isn't a hint list (null before any hint) leaves no hints.
+/// A value that isn't a hint list (null before any hint) leaves no hints; an entry that doesn't
+/// read as a hint is skipped, so one odd entry can't hide the rest.
 fn set_hints(state: &mut SessionState, value: &Value) {
-    state.hints = Vec::<Hint>::deserialize(value).unwrap_or_default();
+    state.hints = value
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(|entry| Hint::deserialize(entry).ok())
+                .collect()
+        })
+        .unwrap_or_default();
 }
 
 /// Renders a PrintJSON to parts, with ids turned into names from the data package.
@@ -1238,6 +1248,28 @@ mod tests {
             (hints[1].item.as_str(), hints[1].found),
             ("Rare Candy", true)
         );
+    }
+
+    #[test]
+    fn a_bad_hint_entry_is_skipped_and_slot_zero_is_the_server() {
+        let mut state = make_base();
+        let mut value = hints_value(false);
+        value
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"found": "maybe"}));
+        value[0]["finding_player"] = serde_json::json!(0);
+        apply(
+            &ServerPacket::SetReply {
+                key: state.hints_key(),
+                value,
+            },
+            &mut state,
+            0,
+        );
+        let hints = session_view(&state, TrackerFilter::All).hints;
+        assert_eq!(hints.len(), 2);
+        assert_eq!(hints[0].finder, "Server");
     }
 
     #[test]

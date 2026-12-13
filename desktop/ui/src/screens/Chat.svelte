@@ -17,10 +17,16 @@
     return `player-${Math.abs(h) % COLOURS}`;
   }
 
-  // Keep the newest line in view as messages arrive.
+  // Follow new lines only while the reader is at the bottom, so scrolling back to read isn't undone
+  // by the snapshots every tracker change sends.
+  let atBottom = true;
+  let newest: number | undefined;
+  const onScroll = () => { if (log) atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 24; };
   $effect(() => {
-    void chat.length;
-    void tick().then(() => log?.scrollTo({ top: log.scrollHeight }));
+    const id = chat.at(-1)?.id;
+    if (id === newest) return;
+    newest = id;
+    if (atBottom) void tick().then(() => log?.scrollTo({ top: log.scrollHeight }));
   });
 
   async function send(e: SubmitEvent) {
@@ -29,6 +35,7 @@
     sending = true;
     try {
       await backend.say(text);
+      atBottom = true;
       text = "";
       error = "";
     } catch (err) {
@@ -46,7 +53,7 @@
 
 <section class="pane" aria-labelledby="chat-heading">
   <div class="header"><h1 id="chat-heading" class="rounded">Chat</h1></div>
-  <div class="log" role="log" aria-live="polite" bind:this={log} tabindex="-1">
+  <div class="log" role="log" aria-live="polite" bind:this={log} onscroll={onScroll} tabindex="-1">
     {#if chat.length === 0}
       <p class="empty">Messages from the room will show up here.</p>
     {:else}
