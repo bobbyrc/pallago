@@ -185,4 +185,19 @@ export const states: State[] = [
       await expect(p.getByRole("button", { name: "Start Inventory: Potion ×3" })).toBeVisible();
       await p.getByLabel("Search Start Inventory").scrollIntoViewIfNeeded();
     } },
+
+  // chat:
+  { name: "tracker-items", query: "screen=tracker",
+    reach: async (p) => { await p.getByRole("button", { name: /^Items/ }).click(); await expect(p.getByText("PROGRESSION")).toBeVisible(); } },
+  { name: "tracker-hints", query: "screen=tracker",
+    reach: async (p) => { await p.getByRole("button", { name: /^Hints/ }).click(); await expect(p.getByText("FOR OTHERS")).toBeVisible(); } },
+  { name: "tracker-chat", query: "screen=tracker",
+    reach: async (p) => {
+      await p.getByRole("button", { name: /^Chat/ }).click();
+      await p.getByLabel("Message the room").fill("found it, thanks!");
+      await p.getByRole("button", { name: "Send" }).click();
+      await expect(p.getByText("Bridge: found it, thanks!")).toBeVisible();
+    } },
+  { name: "tracker-chat-quiet", query: "screen=tracker&scenario=quiet",
+    reach: async (p) => { await p.getByRole("button", { name: /^Chat/ }).click(); await expect(p.getByText("Messages from the room")).toBeVisible(); } },
 ];

@@ -8,6 +8,10 @@ export type Destination =
   | { kind: "host" }
   | { kind: "play"; path: string };
 
+// chat:
+/** The tracker window's middle pane, picked in the sidebar. */
+export type Section = "tracker" | "items" | "hints" | "chat";
+
 export const inRoom = (status: ConnectionStatus) => status.kind === "connected" || status.kind === "reconnecting";
 
 /** An open destination first; otherwise the tracker while in a room, and Home the rest of the time. */
