@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import type { Backend, RecentRoom, Shell } from "../lib/api";
   import Icon from "../lib/Icon.svelte";
+  import mark from "../assets/mark.png";
 
   let { backend, shell, onPatch, onJoin, onPlayerFile, onHost, onLibrary, onWorld }: {
     backend: Backend; shell: Shell;
@@ -63,7 +64,10 @@
 </script>
 
 <div class="home">
-  <h1 class="rounded">Ready to play?</h1>
+  <div class="title">
+    <img src={mark} alt="" width="48" height="48" />
+    <h1 class="rounded">Ready to play?</h1>
+  </div>
   <button class="drop" class:targeted={dropTargeted} onclick={choose}
     ondragover={(e) => { e.preventDefault(); dropTargeted = true; }}
     ondragleave={() => (dropTargeted = false)} ondrop={drop}>
@@ -102,6 +106,7 @@
 
 <style>
   .home { width: 100%; max-width: 620px; margin: 0 auto; padding: 28px; display: flex; flex-direction: column; gap: 16px; }
+  .title { display: flex; align-items: center; gap: 12px; }
   h1 { font-size: 22px; }
   .drop {
     display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 28px 12px; cursor: pointer;
