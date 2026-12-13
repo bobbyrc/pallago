@@ -55,7 +55,14 @@
       }
     });
     backend.session().then((s) => { session ??= s; });
-    return () => { stopEvents(); stopFiles(); };
+    // play: when the player closes RetroArch, Play comes back so they can start the game again.
+    let closed = false;
+    const stopPlay = backend.onEvent((e) => {
+      if (e.kind !== "play") return;
+      if (e.value.retroarchClosed && !closed && !destination) destination = { kind: "play", path: e.value.patch.path };
+      closed = e.value.retroarchClosed;
+    });
+    return () => { stopEvents(); stopFiles(); stopPlay(); };
   });
 
   const status = $derived(session?.status ?? { kind: "idle" as const });

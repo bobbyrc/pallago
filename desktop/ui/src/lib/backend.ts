@@ -76,6 +76,8 @@ function tauriBackend(): Backend {
     playSetRoomAddress: (address) => c("playSetRoomAddress", { address }),
     playStart: () => c("playStart"),
     playStop: () => c("playStop"),
+    // play:
+    playSetPassword: (password) => c("playSetPassword", { password }),
     // chat:
     say: (text) => c("say", { text }),
     onEvent(handler) {

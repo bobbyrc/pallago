@@ -279,6 +279,13 @@ async fn play_stop(app: State<'_, App>) -> Result<(), String> {
     Ok(())
 }
 
+// play:
+#[tauri::command]
+async fn play_set_password(app: State<'_, App>, password: String) -> Result<(), String> {
+    app.play_set_password(password).await;
+    Ok(())
+}
+
 // chat:
 #[tauri::command]
 async fn say(app: State<'_, App>, text: String) -> Result<(), String> {
@@ -364,6 +371,8 @@ fn main() {
             play_start,
             play_stop,
             open_files_ready,
+            // play:
+            play_set_password,
             // chat:
             say,
         ])

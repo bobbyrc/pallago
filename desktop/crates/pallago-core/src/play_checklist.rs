@@ -58,6 +58,8 @@ pub struct PlaySetup {
     pub rom: RomCheck,
     /// Only asked for when the patch file names no server.
     pub room_address: String,
+    /// The room's password, "" for none. Kept in memory only, never saved.
+    pub password: String,
 }
 
 /// Only what this game needs, in the order the player fixes them.
@@ -217,6 +219,7 @@ mod tests {
             retroarch: Some(PathBuf::from("/Applications/RetroArch.app")),
             core: Some(PathBuf::from("/cores/mgba_libretro.dylib")),
             rom: RomCheck::Checking,
+            password: String::new(),
         };
         assert!(!can_play(&play_checklist(&emerald(), &setup, Os::MacOs)));
         setup.rom = RomCheck::Wrong("That ROM isn't the version Pokemon Emerald needs.".into());

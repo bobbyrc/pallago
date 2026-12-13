@@ -186,6 +186,12 @@ export const states: State[] = [
       await p.getByLabel("Search Start Inventory").scrollIntoViewIfNeeded();
     } },
 
+  // play:
+  { name: "play-password", query: "screen=play&scenario=ready",
+    reach: async (p) => { await p.getByLabel("Room password, if your room has one").fill("hunter2"); await expect(p.getByLabel("Room password, if your room has one")).toHaveValue("hunter2"); } },
+  { name: "play-retroarch-closed", query: "screen=play&scenario=retroarchClosed",
+    reach: async (p) => { await p.getByRole("button", { name: "Play" }).click(); await expect(p.getByRole("button", { name: "Play again" })).toBeVisible(); } },
+
   // chat:
   { name: "tracker-items", query: "screen=tracker",
     reach: async (p) => { await p.getByRole("button", { name: /^Items/ }).click(); await expect(p.getByText("PROGRESSION")).toBeVisible(); } },

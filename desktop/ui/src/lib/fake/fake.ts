@@ -274,7 +274,9 @@ export class Fake {
         fake.record("playOpen", [path]);
         await fake.wait(1, "open");
         if (s === "openError") throw new Error("This file isn't a patch Pallago can read.");
-        fake.playView = initialPlay(s, path);
+        // As the app does, reopening the same file keeps the run's state (Play comes back when RetroArch closes).
+        const kept = fake.playView?.patch.path === path ? fake.playView : null;
+        fake.playView = { ...initialPlay(s, path), ...(kept && { steps: kept.steps, running: kept.running, retroarchClosed: kept.retroarchClosed }) };
         return structuredClone(fake.playView);
       },
       async playOpenRetroarch() {
@@ -317,7 +319,7 @@ export class Fake {
         const titles = ["Game patched", "RetroArch opened", "Game linked", "Joining the room"];
         const steps: LaunchStepView[] = titles.map((title) => ({ title, state: { kind: "waiting" } }));
         const show = () => fake.setPlay({ steps: structuredClone(steps) });
-        fake.setPlay({ running: true });
+        fake.setPlay({ running: true, retroarchClosed: false });
         for (let i = 0; i < steps.length; i++) {
           steps[i].state = { kind: "running" };
           show();
@@ -332,11 +334,21 @@ export class Fake {
         fake.setPlay({ steps: structuredClone(steps), running: true });
         const patch = fake.playView!.patch;
         fake.connect(patch.game, patch.playerName, patch.server || fake.roomAddress);
+        if (s === "retroarchClosed") {
+          // The player quits RetroArch while the tracker is open.
+          await fake.wait(4, "closed");
+          fake.setPlay({ running: false, retroarchClosed: true });
+        }
       },
       async playStop() {
         fake.record("playStop", []);
         fake.dispose();
         fake.setPlay({ running: false, steps: [] });
+      },
+
+      // play:
+      async playSetPassword(password) {
+        fake.record("playSetPassword", [password]);
       },
 
       // chat: the room echoes the line back, as Archipelago does.
@@ -460,7 +472,7 @@ function initialPlay(scenario: string, path: string): PlayView {
     playerName: "Bridge",
     server: scenario === "noServer" ? "" : "archipelago.gg:38281",
   };
-  const ready = scenario === "ready" || scenario === "launchFails" || scenario === "launch";
+  const ready = ["ready", "launchFails", "launch", "retroarchClosed"].includes(scenario);
   const checklist: ChecklistItem[] = unsupported
     ? [{ row: "unsupported", done: false, title: `Pallago can't start ${patch.game} yet`, detail: "You can still join the room to follow your checks." }]
     : [
@@ -469,7 +481,7 @@ function initialPlay(scenario: string, path: string): PlayView {
       { row: "core", done: ready, title: "mGBA for RetroArch", detail: ready ? "Installed" : "The part of RetroArch that plays Game Boy Advance games." },
       { row: "rom", done: ready, title: `Your ${patch.game} ROM`, detail: ready ? "Pokemon - Emerald Version (USA, Europe).gba" : "Your own copy of the game. Pallago asks once and remembers it." },
     ];
-  return { patch, checklist, canPlay: checklist.every((i) => i.done), steps: [], running: false };
+  return { patch, checklist, canPlay: checklist.every((i) => i.done), steps: [], running: false, retroarchClosed: false };
 }
 
 const GAMES = [

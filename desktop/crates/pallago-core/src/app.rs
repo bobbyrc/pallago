@@ -522,6 +522,7 @@ impl Inner {
             can_play: can,
             steps: self.supervisor.step_views(),
             running: self.supervisor.is_running(),
+            retroarch_closed: self.supervisor.retroarch_closed(),
         })
     }
 
@@ -566,11 +567,17 @@ impl Inner {
             return Err(play_script_error(&lines).unwrap_or_else(|| GENERIC_PLAY_ERROR.to_string()));
         };
         let remembered = lock(&self.settings).roms.get(&rom_key(&info)).cloned();
-        *lock(&self.open_patch) = Some(PlayOpen {
-            path: PathBuf::from(&path),
-            info,
-            setup: PlaySetup::default(),
-        });
+        let path = PathBuf::from(&path);
+        {
+            let mut open_patch = lock(&self.open_patch);
+            // Reopening the same file (after RetroArch closed) keeps what the player typed.
+            let setup = open_patch
+                .take()
+                .filter(|open| open.path == path)
+                .map(|open| open.setup)
+                .unwrap_or_default();
+            *open_patch = Some(PlayOpen { path, info, setup });
+        }
         self.refresh_setup();
         if let Some(rom) = remembered.filter(|rom| Path::new(rom).exists()) {
             self.check_rom(PathBuf::from(rom)).await;
@@ -748,6 +755,7 @@ impl Inner {
                 play: helper.running("play.py"),
                 bridge: helper.running("../bridge/ra_bizhawk_bridge.py"),
                 os: self.os,
+                password: open.setup.password.clone(),
             }
         };
         self.supervisor.play(plan, self.join_fn()).await;
@@ -759,10 +767,17 @@ impl Inner {
         let store = self.store.clone();
         let timeout = self.join_timeout;
         Box::new(
-            move |address: String, player: String| -> BoxFuture<'static, Option<String>> {
+            move |address: String,
+                  player: String,
+                  password: Option<String>|
+                  -> BoxFuture<'static, Option<String>> {
                 Box::pin(async move {
                     let connecting = client.clone();
-                    tokio::spawn(async move { connecting.connect(&address, &player, None).await });
+                    tokio::spawn(async move {
+                        connecting
+                            .connect(&address, &player, password.as_deref())
+                            .await
+                    });
                     let mut waited = Duration::ZERO;
                     while waited < timeout {
                         tokio::time::sleep(JOIN_POLL).await;
@@ -922,6 +937,11 @@ impl Backend for App {
 
     async fn play_stop(&self) {
         self.inner.supervisor.stop();
+    }
+
+    // play:
+    async fn play_set_password(&self, password: String) {
+        self.inner.edit_play(|open| open.setup.password = password);
     }
 
     // chat:
@@ -1985,12 +2005,21 @@ mod tests {
         app.play_choose_retroarch(RETROARCH.into()).await;
         app.play_choose_rom(good.to_string_lossy().into_owned())
             .await;
+        app.play_set_password("hunter2".into()).await;
         app.play_start().await;
 
         wait_for_play(&sink, |v| {
             v.steps.iter().all(|s| s.state == StepState::Done)
         })
         .await;
+        let connect = connector.handed_out()[0].sent_commands();
+        assert!(
+            connector.handed_out()[0]
+                .sent()
+                .iter()
+                .any(|frame| frame.contains(r#""password":"hunter2""#)),
+            "the tracker joins with the password: {connect:?}"
+        );
         let view = sink.last_play().unwrap();
         let titles: Vec<&str> = view.steps.iter().map(|s| s.title.as_str()).collect();
         assert_eq!(titles, LaunchStep::ALL.map(LaunchStep::title));
@@ -2005,6 +2034,14 @@ mod tests {
         let stopped = sink.last_play().unwrap();
         assert!(!stopped.running);
         assert_eq!(*lock(&parts.quits), 1, "RetroArch was asked to quit");
+        assert!(!stopped.retroarch_closed);
+
+        // Reopening the same file (Play comes back after RetroArch closed) keeps the password.
+        app.play_open("/patches/linked.apemerald".into())
+            .await
+            .unwrap();
+        let setup = lock(&app.inner.open_patch).as_ref().unwrap().setup.clone();
+        assert_eq!(setup.password, "hunter2");
         app.shutdown();
     }
 }
