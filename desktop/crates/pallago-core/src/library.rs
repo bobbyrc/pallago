@@ -437,6 +437,8 @@ pub fn ensure_copy(source: &RomSource, md5: &str, ending: &str, dir: &Path) -> i
     result.map(|()| path)
 }
 
+/// Writes the source's fixed bytes to `to` and returns their MD5. The zip crate keeps one entry per
+/// name, so looking the entry up by name finds the same one the scan hashed.
 fn write_copy(source: &RomSource, to: &Path) -> io::Result<String> {
     let mut out = io::BufWriter::new(fs::File::create(to)?);
     let mut hasher = Md5::new();
@@ -510,6 +512,11 @@ pub fn remember(
 ) {
     for (md5, (path, source)) in found {
         if !folders.iter().any(|folder| source.file.starts_with(folder)) {
+            // Its folder was removed during the scan: drop a copy the scan made, unless in use.
+            let in_use = roms.values().any(|p| Path::new(p) == path);
+            if source.needs_copy() && !in_use {
+                let _ = fs::remove_file(path);
+            }
             continue;
         }
         let key = rom_key(md5);
@@ -1006,12 +1013,30 @@ mod tests {
             ("rom.bb".to_string(), "/gone.gba".to_string()),
             ("rom.ee".to_string(), "/unmounted/e.gba".to_string()),
         ]);
+        let orphan = dir.join("data/ff.gba");
+        fs::write(&orphan, "x").unwrap();
+        let mut found = found;
+        found.insert(
+            "ff".to_string(),
+            (
+                orphan.clone(),
+                RomSource {
+                    file: "/removed/f.zip".into(),
+                    entry: Some("f.gba".into()),
+                    fix: Fix::None,
+                },
+            ),
+        );
         let mut copies = BTreeMap::new();
         remember(
             &mut roms,
             &mut copies,
             &found,
             &[roms_dir.to_string_lossy().into_owned()],
+        );
+        assert!(
+            !orphan.exists(),
+            "a copy made for a folder removed mid-scan is deleted"
         );
         assert!(
             !roms.contains_key("rom.dd"),

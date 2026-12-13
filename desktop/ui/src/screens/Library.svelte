@@ -37,7 +37,7 @@
   const play = (game: LibraryGame) => (game.patch ? onPlay(game.patch) : choosePatch(game));
   const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
   /** The ROM's own name, then what to add: "in SNES.zip · header removed". */
-  const nameOf = (file: LibraryFile) => fileName(file.entry ?? file.path);
+  const nameOf = (file: LibraryFile) => file.entry ?? fileName(file.path);
   const suffixOf = (file: LibraryFile) =>
     [file.entry ? `in ${fileName(file.path)}` : "", file.note ?? ""].filter(Boolean).join(" · ");
   const where = (file: LibraryFile) => (file.entry ? `${file.path} › ${file.entry}` : file.path);
@@ -127,7 +127,7 @@
         <h2 class="label caps">UNRECOGNISED FILES</h2>
         <p class="note muted">These don't match any game's ROM. They may be a different version, region or revision.</p>
         <ul class="list">
-          {#each view.unrecognised as file (where(file))}
+          {#each view.unrecognised as file, i (i)}
             <li class="row">{@render source(file, "path")}</li>
           {/each}
           {#if view.unrecognisedCount > view.unrecognised.length}
