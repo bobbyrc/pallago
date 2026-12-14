@@ -57,6 +57,7 @@ pub(crate) fn recipe_text(edit: impl FnOnce(&mut serde_json::Value)) -> String {
             { "do": "write", "part": "mod", "to": "game:Mods/Archi/room.txt", "text": "{address} {slot}" }
         ],
         "undo_run": { "program": "data:tool/setup", "args": ["--uninstall", "--game-path", "{game}"] },
+        "protect": ["Launcher", "steam_appid.txt"],
         "launch": { "program": "game:Loader", "args": ["--name", "{slot}"] },
         "connect": { "how": "file" }
     });
@@ -87,6 +88,7 @@ fn setup(name: &str) -> (PathBuf, Folders) {
     fs::write(game.join("Game.dll"), "game").unwrap();
     fs::write(game.join("Game.deps.json"), "{\"deps\": 1}").unwrap();
     fs::write(game.join("Launcher"), "#!original launcher").unwrap();
+    fs::write(game.join("steam_appid.txt"), "480").unwrap();
     let folders = Folders {
         game,
         data: home.join("data/recipes/fake"),
@@ -96,12 +98,16 @@ fn setup(name: &str) -> (PathBuf, Folders) {
     (home, folders)
 }
 
-/// The fake loader installer: --install adds Loader, Loader.dll and Mods/, and replaces the
-/// launcher, as SMAPI's does; --uninstall takes them away again but leaves Mods/ (as SMAPI
-/// does) unless `tidy`.
+/// The fake loader installer, behaving as SMAPI 4.5.2's did on the real macOS run: --install
+/// replaces the launcher (keeping it as Launcher-original), rewrites steam_appid.txt, and adds
+/// Loader, Loader.dll and Mods/ with its bundled mods; --uninstall puts the launcher back,
+/// deletes steam_appid.txt and leaves Mods/ as it is, unless `tidy`. A failing --install has
+/// already rewritten steam_appid.txt.
 pub(crate) struct FakeInstaller {
     calls: Mutex<Vec<RunSpec>>,
     tidy: bool,
+    /// A file --install creates that --uninstall leaves.
+    leave: Option<&'static str>,
     exit: i32,
     /// --uninstall's exit code.
     undo_exit: i32,
@@ -112,6 +118,7 @@ impl FakeInstaller {
         FakeInstaller {
             calls: Mutex::new(Vec::new()),
             tidy,
+            leave: None,
             exit: 0,
             undo_exit: 0,
         }
@@ -126,17 +133,30 @@ impl Runner for FakeInstaller {
     fn run(&self, spec: RunSpec) -> BoxFuture<'_, io::Result<RunResult>> {
         self.calls.lock().unwrap().push(spec.clone());
         let game = PathBuf::from(&spec.args[2]);
+        if spec.args[0] == "--install" {
+            fs::write(game.join("steam_appid.txt"), "413150").unwrap();
+        }
         if spec.args[0] == "--install" && self.exit == 0 {
             fs::write(game.join("Loader"), "loader").unwrap();
             fs::write(game.join("Loader.dll"), product_version_dll("4.5.2+abc")).unwrap();
-            fs::create_dir_all(game.join("Mods")).unwrap();
+            for bundled in ["ConsoleCommands", "SaveBackup"] {
+                fs::create_dir_all(game.join("Mods").join(bundled)).unwrap();
+                fs::write(game.join("Mods").join(bundled).join("x.dll"), bundled).unwrap();
+            }
             fs::rename(game.join("Launcher"), game.join("Launcher-original")).unwrap();
             fs::write(game.join("Launcher"), "#!loader script").unwrap();
+            if let Some(leave) = self.leave {
+                fs::write(game.join(leave), "the installer's").unwrap();
+            }
         } else if spec.args[0] == "--uninstall" {
             let _ = fs::remove_file(game.join("Loader"));
             let _ = fs::remove_file(game.join("Loader.dll"));
             let _ = fs::rename(game.join("Launcher-original"), game.join("Launcher"));
+            let _ = fs::remove_file(game.join("steam_appid.txt"));
             if self.tidy {
+                for bundled in ["ConsoleCommands", "SaveBackup"] {
+                    let _ = fs::remove_dir_all(game.join("Mods").join(bundled));
+                }
                 let _ = fs::remove_dir(game.join("Mods"));
             }
         }
@@ -269,13 +289,23 @@ async fn remove_names_what_the_uninstaller_left_behind() {
         .await
         .unwrap();
     let removal = remove(&recipe, &folders, &downloads(), &runner).await;
+    let left: Vec<(&str, &str)> = removal
+        .left
+        .iter()
+        .map(|l| (l.path.as_str(), l.why.as_str()))
+        .collect();
+    let over = "left over from setup";
     assert_eq!(
-        removal.left,
-        [Left {
-            path: "Mods/".into(),
-            why: "left over from setup".into()
-        }]
+        left,
+        [
+            ("Mods/", over),
+            ("Mods/ConsoleCommands/", over),
+            ("Mods/ConsoleCommands/x.dll", over),
+            ("Mods/SaveBackup/", over),
+            ("Mods/SaveBackup/x.dll", over)
+        ]
     );
+    assert!(!removal.matches);
     fs::remove_dir_all(&home).unwrap();
 }
 
@@ -326,11 +356,14 @@ async fn remove_leaves_a_file_the_player_changed_and_restores_replaced_ones() {
         path: "Mods/Archi/Archi.dll".into(),
         why: "changed since pallago added it".into()
     }));
-    assert!(
+    assert_eq!(
         removal
             .left
             .iter()
-            .any(|l| l.path == "Mods/Archi/Archi.dll" && l.why == "left over from setup")
+            .filter(|l| l.path == "Mods/Archi/Archi.dll")
+            .count(),
+        1,
+        "each path is named once, with the most specific reason"
     );
     let _ = before;
     fs::remove_dir_all(&home).unwrap();
@@ -881,5 +914,268 @@ async fn an_unreadable_journal_changes_nothing() {
     );
     assert_eq!(fingerprint(&folders.game), set_up);
     assert!(folders.data.join("backup").exists() || folders.data.join("journal.json").exists());
+    fs::remove_dir_all(&home).unwrap();
+}
+
+#[tokio::test]
+async fn protected_files_are_kept_before_the_installer_and_put_back_exactly() {
+    let (home, folders) = setup("recipe-protect");
+    let text = recipe_text(|v| {
+        v["protect"] = serde_json::json!(["Launcher", "steam_appid.txt", "installer.log"])
+    });
+    let recipe = parse(&text, Os::Linux).unwrap();
+    let before = fingerprint(&folders.game);
+    let runner = FakeInstaller {
+        leave: Some("installer.log"),
+        ..FakeInstaller::new(true)
+    };
+    install(&recipe, "h", &folders, &downloads(), &runner)
+        .await
+        .unwrap();
+    let game = &folders.game;
+    assert_eq!(fs::read(game.join("steam_appid.txt")).unwrap(), b"413150");
+    let journal = load_journal(&folders.data).unwrap();
+    let protected: Vec<(&str, bool)> = journal
+        .protected
+        .iter()
+        .map(|p| (p.path.as_str(), p.sha256.is_some()))
+        .collect();
+    assert_eq!(
+        protected,
+        [
+            ("Launcher", true),
+            ("steam_appid.txt", true),
+            ("installer.log", false)
+        ]
+    );
+
+    // The uninstaller deletes steam_appid.txt and leaves installer.log.
+    let removal = remove(&recipe, &folders, &downloads(), &runner).await;
+    assert_eq!((removal.left, removal.problem), (vec![], None));
+    assert!(removal.matches);
+    assert!(removal.restored.contains(&"steam_appid.txt".to_string()));
+    assert!(removal.removed.contains(&"installer.log".to_string()));
+    assert_eq!(fs::read(game.join("steam_appid.txt")).unwrap(), b"480");
+    assert_eq!(fingerprint(game), before);
+    assert!(!folders.data.exists());
+    fs::remove_dir_all(&home).unwrap();
+}
+
+#[tokio::test]
+async fn without_protect_the_comparison_names_what_the_uninstaller_deleted() {
+    let (home, folders) = setup("recipe-unprotected");
+    let text = recipe_text(|v| v["protect"] = serde_json::json!([]));
+    let recipe = parse(&text, Os::Linux).unwrap();
+    let runner = FakeInstaller::new(true);
+    install(&recipe, "h", &folders, &downloads(), &runner)
+        .await
+        .unwrap();
+    let removal = remove(&recipe, &folders, &downloads(), &runner).await;
+    assert_eq!(
+        removal.left,
+        [Left {
+            path: "steam_appid.txt".into(),
+            why: "missing since setup".into()
+        }]
+    );
+    assert!(!removal.matches);
+    assert!(
+        pending_leftovers(&folders.data).is_none(),
+        "nothing to delete"
+    );
+    assert!(!folders.data.exists());
+    fs::remove_dir_all(&home).unwrap();
+}
+
+/// What the game itself writes while it runs: the mod's config and SMAPI's save backup.
+fn play_for_a_while(game: &Path) {
+    fs::write(
+        game.join("Mods/Archi/settings.json"),
+        "{\"written\": \"by the mod\"}",
+    )
+    .unwrap();
+    fs::create_dir_all(game.join("save-backups")).unwrap();
+    fs::write(
+        game.join("save-backups/2026-12-13 - SMAPI 4.5.2.zip"),
+        "the player's saves",
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn remove_then_delete_these_too_leaves_the_folder_byte_identical() {
+    let (home, folders) = setup("recipe-delete-leftovers");
+    let (recipe, hash) = recipe();
+    let before = fingerprint(&folders.game);
+    let runner = FakeInstaller::new(false);
+    install(&recipe, &hash, &folders, &downloads(), &runner)
+        .await
+        .unwrap();
+    play_for_a_while(&folders.game);
+
+    let removal = remove(&recipe, &folders, &downloads(), &runner).await;
+    assert_eq!(removal.problem, None);
+    assert!(!removal.matches);
+    let named: Vec<&str> = removal.left.iter().map(|l| l.path.as_str()).collect();
+    for path in [
+        "Mods/",
+        "Mods/Archi/",
+        "Mods/Archi/settings.json",
+        "Mods/SaveBackup/x.dll",
+        "save-backups/2026-12-13 - SMAPI 4.5.2.zip",
+    ] {
+        assert!(named.contains(&path), "{path} in {named:?}");
+    }
+    // The record outlives the app: it is a file, the only one left in the data folder.
+    let names: Vec<String> = fs::read_dir(&folders.data)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["leftovers.json"]);
+    let pending = pending_leftovers(&folders.data).unwrap();
+    assert_eq!(pending.game, folders.game);
+    assert_eq!(pending.paths.len(), removal.left.len());
+    assert!(!check(&recipe, &hash, &folders).complete);
+
+    let deleted = delete_leftovers(&folders.data).unwrap();
+    assert_eq!((deleted.left, deleted.problem), (vec![], None));
+    assert!(deleted.matches);
+    assert_eq!(deleted.removed.len(), pending.paths.len());
+    assert_eq!(fingerprint(&folders.game), before);
+    assert!(!folders.data.exists());
+    assert!(pending_leftovers(&folders.data).is_none());
+    fs::remove_dir_all(&home).unwrap();
+}
+
+#[tokio::test]
+async fn keeping_the_leftovers_or_setting_up_again_drops_only_the_record() {
+    let (home, folders) = setup("recipe-keep-leftovers");
+    let (recipe, hash) = recipe();
+    let runner = FakeInstaller::new(false);
+    install(&recipe, &hash, &folders, &downloads(), &runner)
+        .await
+        .unwrap();
+    play_for_a_while(&folders.game);
+    remove(&recipe, &folders, &downloads(), &runner).await;
+    let left = fingerprint(&folders.game);
+    keep_leftovers(&folders.data);
+    assert!(pending_leftovers(&folders.data).is_none());
+    assert!(!folders.data.exists());
+    assert_eq!(fingerprint(&folders.game), left);
+    assert!(delete_leftovers(&folders.data).is_err());
+
+    // Remove again leaves a new record; setting up again is the answer to it.
+    install(&recipe, &hash, &folders, &downloads(), &runner)
+        .await
+        .unwrap();
+    fs::write(folders.game.join("Mods/Archi/new.json"), "{}").unwrap();
+    remove(&recipe, &folders, &downloads(), &runner).await;
+    assert!(pending_leftovers(&folders.data).is_some());
+    install(&recipe, &hash, &folders, &downloads(), &runner)
+        .await
+        .unwrap();
+    assert!(pending_leftovers(&folders.data).is_none());
+    assert!(!folders.data.join("leftovers.json").exists());
+    fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn delete_these_too_never_touches_what_was_there_before_or_outside() {
+    let (home, folders) = setup("recipe-leftovers-safe");
+    let game = &folders.game;
+    let before = fingerprint(game);
+    let outside = home.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("keep.txt"), "not the game's").unwrap();
+    fs::create_dir_all(game.join("Mods")).unwrap();
+    fs::write(game.join("Mods/x"), "left over").unwrap();
+    fs::write(game.join("Mods/y"), "left over too").unwrap();
+    // Only the Unix-only link case below adds to it.
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut paths: Vec<String> = [
+        "Mods/",
+        "Mods/x",
+        // Changed after Remove: someone's now.
+        "Mods/y",
+        // Was there before: never deleted, whatever the record says.
+        "Game.deps.json",
+        // The same name in another case: one file on a case-insensitive disk.
+        "game.DLL",
+        "../outside/keep.txt",
+        "",
+    ]
+    .map(String::from)
+    .to_vec();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside, game.join("link")).unwrap();
+        paths.extend(["link".to_string(), "link/keep.txt".to_string()]);
+    }
+    save_record(
+        &folders.data,
+        LEFTOVERS,
+        &Leftovers {
+            game: game.clone(),
+            before: before.clone(),
+            seen: fingerprint(game),
+            paths,
+        },
+    )
+    .unwrap();
+    // Added after Remove, so not in the list the player confirmed.
+    fs::write(game.join("Mods/mine.txt"), "made later").unwrap();
+    fs::write(game.join("Mods/y"), "the player's now").unwrap();
+    fs::write(game.join("Game.deps.json"), "changed after Remove").unwrap();
+
+    let deleted = delete_leftovers(&folders.data).unwrap();
+    assert_eq!(deleted.removed, ["Mods/x"]);
+    assert!(!deleted.matches);
+    assert_eq!(fs::read(game.join("Game.dll")).unwrap(), b"game");
+    assert_eq!(
+        fs::read(game.join("Game.deps.json")).unwrap(),
+        b"changed after Remove"
+    );
+    assert_eq!(fs::read(game.join("Mods/mine.txt")).unwrap(), b"made later");
+    assert_eq!(fs::read(game.join("Mods/y")).unwrap(), b"the player's now");
+    assert_eq!(
+        fs::read(outside.join("keep.txt")).unwrap(),
+        b"not the game's"
+    );
+    let named: Vec<&str> = deleted.left.iter().map(|l| l.path.as_str()).collect();
+    assert!(named.contains(&"Mods/mine.txt") && named.contains(&"Game.deps.json"));
+    assert!(
+        !folders.data.exists(),
+        "the player decided, so the record goes"
+    );
+    fs::remove_dir_all(&home).unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_leftover_that_cant_be_deleted_stays_on_offer() {
+    use std::os::unix::fs::PermissionsExt;
+    let (home, folders) = setup("recipe-leftovers-retry");
+    let (recipe, hash) = recipe();
+    let before = fingerprint(&folders.game);
+    let runner = FakeInstaller::new(false);
+    install(&recipe, &hash, &folders, &downloads(), &runner)
+        .await
+        .unwrap();
+    play_for_a_while(&folders.game);
+    remove(&recipe, &folders, &downloads(), &runner).await;
+    let stuck = folders.game.join("save-backups");
+    fs::set_permissions(&stuck, fs::Permissions::from_mode(0o555)).unwrap();
+    let deleted = delete_leftovers(&folders.data).unwrap();
+    fs::set_permissions(&stuck, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(!deleted.matches);
+    let pending = pending_leftovers(&folders.data).unwrap();
+    assert_eq!(
+        pending.paths,
+        ["save-backups/", "save-backups/2026-12-13 - SMAPI 4.5.2.zip"]
+    );
+    let deleted = delete_leftovers(&folders.data).unwrap();
+    assert!(deleted.matches);
+    assert_eq!(fingerprint(&folders.game), before);
+    assert!(!folders.data.exists());
     fs::remove_dir_all(&home).unwrap();
 }

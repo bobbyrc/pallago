@@ -503,6 +503,8 @@ impl Inner {
         };
         *lock(&self.pending) = Some((room, name.clone()));
         let password = password.filter(|p| !p.is_empty());
+        // recipes:
+        self.remember_join_password(password.clone());
         self.client
             .connect(&address, &name, password.as_deref())
             .await;
@@ -1251,6 +1253,14 @@ impl Backend for App {
         password: String,
     ) -> Result<RecipeView, String> {
         self.recipe_start(id, address, slot, password).await
+    }
+
+    async fn recipe_delete_leftovers(&self, id: String) -> Result<RecipeRemoval, String> {
+        self.recipe_tidy(id).await
+    }
+
+    async fn recipe_keep_leftovers(&self, id: String) -> Result<RecipeView, String> {
+        self.recipe_keep(id).await
     }
 }
 

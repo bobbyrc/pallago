@@ -566,12 +566,29 @@ export class Fake {
         known(id);
         fake.setRecipe({ busy: "Removing…" });
         await fake.wait(1, "remove");
-        fake.setRecipe(foundView(fake.recipeView.folder ?? FOLDER));
+        fake.setRecipe({ ...foundView(fake.recipeView.folder ?? FOLDER), leftovers: [...LEFTOVERS] });
         const removal: RecipeRemoval = {
-          removed: [...MOD_FILES], restored: [],
-          left: [{ path: "Contents/MacOS/Mods/", why: "left over from setup" }], problem: null,
+          removed: [...MOD_FILES], restored: ["Contents/MacOS/steam_appid.txt"],
+          left: LEFTOVERS.map((path) => ({ path, why: "left over from setup" })), problem: null, matches: false,
         };
         return removal;
+      },
+      async recipeDeleteLeftovers(id) {
+        fake.record("recipeDeleteLeftovers", [id]);
+        known(id);
+        const removed = fake.recipeView.leftovers;
+        if (removed.length === 0) throw new Error("Nothing is left over from setup.");
+        fake.setRecipe({ busy: "Deleting…" });
+        await fake.wait(1, "deleteLeftovers");
+        fake.setRecipe({ busy: null, leftovers: [] });
+        const removal: RecipeRemoval = { removed, restored: [], left: [], problem: null, matches: true };
+        return removal;
+      },
+      async recipeKeepLeftovers(id) {
+        fake.record("recipeKeepLeftovers", [id]);
+        known(id);
+        fake.setRecipe({ leftovers: [] });
+        return structuredClone(fake.recipeView);
       },
       async recipePlay(id, address, slot, password) {
         fake.record("recipePlay", [id, address, slot, password]);
@@ -927,6 +944,20 @@ const MOD_FILES = [
   "Contents/MacOS/Mods/StardewArchipelago/i18n/default.json",
   "Contents/MacOS/Mods/StardewArchipelago/IdTables/stardew_valley_location_table.json",
 ];
+/** What SMAPI's uninstaller and the game left on the real run (2026-12-13). */
+const LEFTOVERS = [
+  "Contents/MacOS/Mods/",
+  "Contents/MacOS/Mods/ConsoleCommands/",
+  "Contents/MacOS/Mods/ConsoleCommands/ConsoleCommands.dll",
+  "Contents/MacOS/Mods/ConsoleCommands/manifest.json",
+  "Contents/MacOS/Mods/SaveBackup/",
+  "Contents/MacOS/Mods/SaveBackup/SaveBackup.dll",
+  "Contents/MacOS/Mods/SaveBackup/manifest.json",
+  "Contents/MacOS/Mods/StardewArchipelago/",
+  "Contents/MacOS/Mods/StardewArchipelago/config.json",
+  "Contents/MacOS/save-backups/",
+  "Contents/MacOS/save-backups/2026-12-13 - SMAPI 4.5.2 with Stardew Valley 1.6.15.zip",
+];
 const SMAPI_RUN = {
   program: "SMAPI.Installer", release: "SMAPI 4.5.2 (SMAPI-4.5.2-installer.zip)",
   args: ["--install", "--game-path", FOLDER + "/Contents/MacOS", "--no-prompt"],
@@ -939,7 +970,8 @@ const known = (id: string) => {
 
 const baseRecipe = (): RecipeView => ({
   id: RECIPE_ID, game: "Stardew Valley", status: { kind: "found" }, folder: FOLDER, rows: [],
-  address: "", slot: "", note: NOTE, manual: true, busy: null, error: null, running: false, setUp: false,
+  address: "", slot: "", password: "", note: NOTE, manual: true, busy: null, error: null, running: false, setUp: false,
+  leftovers: [],
 });
 
 /** Found, not set up: the default. `folder` is the game folder the player chose, if any. */
@@ -964,7 +996,11 @@ function readyView(): RecipeView {
   };
 }
 
-/** Scenarios: `recipeNotFound`, `recipeReady`, `recipeMismatch` and `recipeLoaderTooOld`; otherwise found. */
+/**
+ * Scenarios: `recipeNotFound`, `recipeReady`, `recipeNoRoom` (ready, no room known), `recipeHosted` (ready, in a room
+ * this computer hosts), `recipeLeftovers` (opened again after a Remove that left files), `recipeMismatch` and
+ * `recipeLoaderTooOld`; otherwise found.
+ */
 function initialRecipe(scenario: string): RecipeView {
   if (scenario === "recipeNotFound") {
     return {
@@ -973,6 +1009,9 @@ function initialRecipe(scenario: string): RecipeView {
     };
   }
   if (scenario === "recipeReady") return readyView();
+  if (scenario === "recipeNoRoom") return { ...readyView(), address: "", slot: "" };
+  if (scenario === "recipeHosted") return { ...readyView(), address: "localhost:38281", slot: "Farmer", password: "turnip" };
+  if (scenario === "recipeLeftovers") return { ...foundView(), leftovers: [...LEFTOVERS] };
   if (scenario === "recipeMismatch") {
     return {
       ...baseRecipe(), folder: null, rows: [],

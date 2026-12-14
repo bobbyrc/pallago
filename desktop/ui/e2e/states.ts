@@ -293,5 +293,38 @@ export const states: State[] = [
       await p.getByRole("button", { name: "Remove setup…" }).click();
       await p.getByRole("button", { name: "Remove setup", exact: true }).click();
       await expect(p.getByRole("heading", { name: "Setup removed" })).toBeVisible();
+      await expect(p.getByRole("button", { name: "Delete these too…" })).toBeVisible();
+    } },
+  { name: "recipe-delete-leftovers-confirm", query: "screen=recipe&scenario=recipeReady",
+    reach: async (p) => {
+      await p.getByRole("button", { name: "Remove setup…" }).click();
+      await p.getByRole("button", { name: "Remove setup", exact: true }).click();
+      await p.getByRole("button", { name: "Delete these too…" }).click();
+      await expect(p.getByRole("heading", { name: "Delete these too?" })).toBeVisible();
+      await expect(p.getByLabel("Files and folders to delete")).toContainText("save-backups/");
+    } },
+  { name: "recipe-leftovers-deleted", query: "screen=recipe&scenario=recipeReady",
+    reach: async (p) => {
+      await p.getByRole("button", { name: "Remove setup…" }).click();
+      await p.getByRole("button", { name: "Remove setup", exact: true }).click();
+      await p.getByRole("button", { name: "Delete these too…" }).click();
+      await p.getByRole("button", { name: "Delete", exact: true }).click();
+      await expect(p.getByText("The game folder matches how it was before setup.")).toBeVisible();
+    } },
+  { name: "recipe-leftovers", query: "screen=recipe&scenario=recipeLeftovers",
+    reach: async (p) => {
+      await expect(p.getByRole("heading", { name: "Left over from setup" })).toBeVisible();
+      await expect(p.getByRole("button", { name: "Keep them" })).toBeVisible();
+    } },
+  { name: "recipe-play-needs-room", query: "screen=recipe&scenario=recipeNoRoom",
+    reach: async (p) => {
+      await expect(p.getByRole("button", { name: "Play", exact: true })).toBeDisabled();
+      await p.getByRole("button", { name: "Play", exact: true }).scrollIntoViewIfNeeded();
+      await expect(p.getByText("Enter the room's address and slot name first.")).toBeVisible();
+    } },
+  { name: "recipe-hosted-room", query: "screen=recipe&scenario=recipeHosted",
+    reach: async (p) => {
+      await expect(p.getByLabel("Address", { exact: true })).toHaveValue("localhost:38281");
+      await expect(p.getByLabel("Password", { exact: true })).toHaveValue("turnip");
     } },
 ];

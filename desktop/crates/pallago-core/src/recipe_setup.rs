@@ -5,7 +5,10 @@
 //! before it is written, with a backup of anything replaced, so Remove can put it back even after
 //! a crash. A `run` step's program changes the folder in ways Pallago can't list in advance, so
 //! before the first run Pallago records a fingerprint of the whole folder (each path's size and
-//! SHA-256) and, after Remove, names every path that differs from it.
+//! SHA-256) and, after Remove, names every path that differs from it. The files a recipe lists in
+//! `protect` (ones its installer is known to replace or delete) are copied first and put back
+//! exactly after the undo program. What is still left over is kept on record until the player
+//! decides whether Pallago deletes it too.
 
 use crate::community::{DownloadError, download_checked, sha256_hex, version_key};
 use crate::recipe::{
@@ -22,6 +25,8 @@ use std::time::Duration;
 
 const JOURNAL: &str = "journal.json";
 const FINGERPRINT: &str = "fingerprint.json";
+/// What Remove found left over, kept after Remove until the player decides.
+const LEFTOVERS: &str = "leftovers.json";
 /// The most an archive may unpack to: SMAPI's installer is 200 MB unpacked, the mod 37 MB.
 const MAX_UNPACKED: u64 = 1024 * 1024 * 1024;
 /// The most of a program's output kept in its log.
@@ -369,6 +374,20 @@ pub struct Journal {
     /// The mod loader was already installed by the player; its version when known.
     pub existing_loader: Option<Option<String>>,
     pub kept: Vec<Kept>,
+    /// The recipe's `protect` files as they were before the first run.
+    pub protected: Vec<Protected>,
+}
+
+/// A game-folder file the recipe's installer is known to replace or delete, as it was before.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Protected {
+    /// Relative to the game folder.
+    pub path: String,
+    /// None when it didn't exist.
+    pub sha256: Option<String>,
+    /// Its copy, under the data folder, when it existed.
+    pub backup: Option<String>,
 }
 
 pub fn load_journal(data: &Path) -> Option<Journal> {
@@ -784,6 +803,8 @@ pub async fn install(
         return Err(UNREADABLE.into());
     }
     let mut removal = Removal::default();
+    // Setting up again is the player's answer to what an earlier Remove left over.
+    keep_leftovers(&folders.data);
     if let Some(old) = load_journal(&folders.data) {
         let ours = old.ran && old.existing_loader.is_none();
         removal = remove(recipe, folders, downloads, runner).await;
@@ -802,6 +823,7 @@ pub async fn install(
             );
         }
     }
+    keep_leftovers(&folders.data);
     match install_steps(recipe, recipe_hash, folders, downloads, runner).await {
         Ok(()) => Ok(removal),
         Err(error) => {
@@ -850,6 +872,8 @@ async fn install_steps(
     if will_run {
         // Before anything changes, so Remove can compare the whole folder with it.
         save_record(&folders.data, FINGERPRINT, &fingerprint(&folders.game))?;
+        // Saved with `ran`, below, before the first run starts.
+        journal.protected = keep_protected(recipe, folders)?;
     }
     let mut planned: Vec<Planned> = Vec::new();
     for (n, step) in recipe.steps.iter().enumerate() {
@@ -887,6 +911,45 @@ async fn install_steps(
     }
     journal.complete = true;
     save_journal(&folders.data, &journal)
+}
+
+/// Copies each `protect` file into the data folder, or notes that it doesn't exist.
+fn keep_protected(recipe: &Recipe, folders: &Folders) -> Result<Vec<Protected>, String> {
+    let mut out = Vec::new();
+    for (n, rel) in recipe.protect.iter().enumerate() {
+        let path = safe_path(&folders.game, rel)?;
+        let failed =
+            |e: io::Error| format!("pallago couldn't keep a copy of {}: {e}", path.display());
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => out.push(Protected {
+                path: rel.clone(),
+                sha256: None,
+                backup: None,
+            }),
+            Err(e) => return Err(failed(e)),
+            Ok(meta) if !meta.is_file() => {
+                return Err(format!(
+                    "{} is in the way: it isn't a file.",
+                    path.display()
+                ));
+            }
+            Ok(_) => {
+                let backup = format!("backup/protect-{n}");
+                let to = folders.data.join(&backup);
+                fs::create_dir_all(folders.data.join("backup")).map_err(failed)?;
+                fs::copy(&path, &to).map_err(failed)?;
+                sync(&to).map_err(failed)?;
+                let sha = sha_file(&to).filter(|sha| sha_file(&path).as_ref() == Some(sha));
+                let sha = sha.ok_or_else(|| failed(io::Error::other("the copy doesn't match")))?;
+                out.push(Protected {
+                    path: rel.clone(),
+                    sha256: Some(sha),
+                    backup: Some(backup),
+                });
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Records the files in the journal (with backups of what they replace), saves it, then writes
@@ -1062,6 +1125,24 @@ pub struct Removal {
     pub left: Vec<Left>,
     /// Why the undo program couldn't run or failed, when it did.
     pub problem: Option<String>,
+    /// The game folder was compared with its fingerprint and nothing differs.
+    pub matches: bool,
+}
+
+/// What Remove left in the game folder that wasn't there before setup, kept until the player
+/// decides whether Pallago deletes it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Leftovers {
+    pub game: PathBuf,
+    /// The fingerprint from before setup.
+    pub before: BTreeMap<String, String>,
+    /// The paths Remove found that `before` doesn't have; folders end with '/'.
+    pub paths: Vec<String>,
+    /// Each of those paths' fingerprint entry when Remove found it: a file that changed since,
+    /// or was put there later, is never deleted.
+    #[serde(default)]
+    pub seen: BTreeMap<String, String>,
 }
 
 /// Puts the game folder back: Pallago's own files first, from its journal; then the recipe's
@@ -1079,7 +1160,10 @@ pub async fn remove(
         return out;
     }
     let Some(journal) = load_journal(&folders.data) else {
-        let _ = fs::remove_dir_all(&folders.data);
+        // An offer to delete leftovers waits for the player's answer.
+        if pending_leftovers(&folders.data).is_none() {
+            let _ = fs::remove_dir_all(&folders.data);
+        }
         return out;
     };
     // The journal's own game folder, which the player may have changed since in settings.
@@ -1096,6 +1180,7 @@ pub async fn remove(
             out.problem = Some(e);
             return out;
         }
+        put_back_protected(&journal, &folders, &mut out);
         let before = fs::read(folders.data.join(FINGERPRINT))
             .ok()
             .and_then(|b| serde_json::from_slice::<BTreeMap<String, String>>(&b).ok());
@@ -1107,29 +1192,171 @@ pub async fn remove(
         }
         if let Some(before) = before {
             let after = fingerprint(&folders.game);
-            for (path, was) in &before {
-                match after.get(path) {
-                    None => out.left.push(Left {
-                        path: path.clone(),
-                        why: "missing since setup".into(),
-                    }),
-                    Some(now) if now != was => out.left.push(Left {
-                        path: path.clone(),
-                        why: "changed since setup".into(),
-                    }),
-                    _ => {}
+            compare(&before, &after, &mut out);
+            let paths: Vec<String> = after
+                .keys()
+                .filter(|p| !before.contains_key(*p))
+                .cloned()
+                .collect();
+            if !paths.is_empty() {
+                let seen = paths
+                    .iter()
+                    .filter_map(|p| Some((p.clone(), after.get(p)?.clone())))
+                    .collect();
+                let record = Leftovers {
+                    game: folders.game.clone(),
+                    before,
+                    paths,
+                    seen,
+                };
+                // The record goes first, so a crash leaves it or the whole data folder.
+                if save_record(&folders.data, LEFTOVERS, &record).is_ok() {
+                    clear_data_except(&folders.data, LEFTOVERS);
+                    return out;
                 }
-            }
-            for path in after.keys().filter(|p| !before.contains_key(*p)) {
-                out.left.push(Left {
-                    path: path.clone(),
-                    why: "left over from setup".into(),
-                });
             }
         }
     }
     let _ = fs::remove_dir_all(&folders.data);
     out
+}
+
+/// Adds every path that differs from the fingerprint to `out.left`, once each, and sets
+/// `out.matches` when none does.
+fn compare(before: &BTreeMap<String, String>, after: &BTreeMap<String, String>, out: &mut Removal) {
+    let push = |out: &mut Removal, path: &str, why: &str| {
+        if !out.left.iter().any(|l| l.path == path) {
+            out.left.push(Left {
+                path: path.to_string(),
+                why: why.to_string(),
+            });
+        }
+    };
+    for (path, was) in before {
+        match after.get(path) {
+            None => push(out, path, "missing since setup"),
+            Some(now) if now != was => push(out, path, "changed since setup"),
+            _ => {}
+        }
+    }
+    for path in after.keys().filter(|p| !before.contains_key(*p)) {
+        push(out, path, "left over from setup");
+    }
+    out.matches = out.left.is_empty() && out.problem.is_none();
+}
+
+/// Deletes everything in the data folder but `keep`, the journal first: a crash part way then
+/// leaves no journal pointing at backups that are gone.
+fn clear_data_except(data: &Path, keep: &str) {
+    let _ = fs::remove_file(data.join(JOURNAL));
+    for entry in fs::read_dir(data).into_iter().flatten().flatten() {
+        if entry.file_name() == keep {
+            continue;
+        }
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            let _ = fs::remove_dir_all(&path);
+        } else {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
+/// What the last Remove left over, while the player hasn't decided.
+pub fn pending_leftovers(data: &Path) -> Option<Leftovers> {
+    if data.join(JOURNAL).exists() {
+        return None;
+    }
+    let bytes = fs::read(data.join(LEFTOVERS)).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// The player keeps what was left over: the record goes, and with no journal beside it, the
+/// rest of the data folder (anything a crash left there).
+pub fn keep_leftovers(data: &Path) {
+    let _ = fs::remove_file(data.join(LEFTOVERS));
+    if !data.join(JOURNAL).exists() {
+        let _ = fs::remove_dir_all(data);
+    }
+}
+
+/// Deletes what the last Remove left over: only paths it listed that the fingerprint from before
+/// setup doesn't have and that are still as Remove found them, never through a link, then folders
+/// left empty. Then compares the folder again and drops the record, unless a file couldn't be
+/// deleted: then the record keeps just those, so the player can try again.
+pub fn delete_leftovers(data: &Path) -> Result<Removal, String> {
+    let record = pending_leftovers(data).ok_or("Nothing is left over from setup.")?;
+    // On a case-insensitive disk, "A" and "a" are one file: never delete a name the fingerprint
+    // has in any case.
+    let before_names: BTreeSet<String> = record
+        .before
+        .keys()
+        .map(|p| p.trim_end_matches('/').to_lowercase())
+        .collect();
+    let now = fingerprint(&record.game);
+    let mut paths = record.paths.clone();
+    // Deepest first, so a folder's files go before it does.
+    paths.sort_by(|a, b| b.cmp(a));
+    let mut out = Removal::default();
+    let mut failed: Vec<String> = Vec::new();
+    for path in &paths {
+        let rel = path.trim_end_matches('/');
+        if rel.is_empty()
+            || check_rel(rel, false).is_err()
+            || record.before.contains_key(path)
+            || before_names.contains(&rel.to_lowercase())
+            || record
+                .seen
+                .get(path)
+                .is_none_or(|seen| now.get(path) != Some(seen))
+        {
+            continue;
+        }
+        let Ok(on_disk) = safe_path(&record.game, rel) else {
+            continue;
+        };
+        let Ok(meta) = fs::symlink_metadata(&on_disk) else {
+            continue;
+        };
+        let gone = if path.ends_with('/') {
+            // Only when empty: anything added since stays, and so does its folder.
+            meta.is_dir() && fs::remove_dir(&on_disk).is_ok()
+        } else {
+            meta.is_file() && fs::remove_file(&on_disk).is_ok()
+        };
+        if gone {
+            out.removed.push(path.clone());
+        } else if meta.is_file() {
+            failed.push(path.clone());
+        }
+    }
+    out.removed.reverse();
+    compare(&record.before, &fingerprint(&record.game), &mut out);
+    // The files that couldn't go, and the folders holding them.
+    let retry: Vec<String> = record
+        .paths
+        .iter()
+        .filter(|p| {
+            failed
+                .iter()
+                .any(|f| f == *p || (p.ends_with('/') && f.starts_with(*p)))
+        })
+        .cloned()
+        .collect();
+    let kept = !retry.is_empty()
+        && save_record(
+            data,
+            LEFTOVERS,
+            &Leftovers {
+                paths: retry,
+                ..record
+            },
+        )
+        .is_ok();
+    if !kept {
+        keep_leftovers(data);
+    }
+    Ok(out)
 }
 
 fn undo_files(journal: &Journal, folders: &Folders, out: &mut Removal) {
@@ -1193,6 +1420,43 @@ fn undo_files(journal: &Journal, folders: &Folders, out: &mut Removal) {
         if let Ok(path) = safe_path(&folders.game, dir) {
             // Only when empty: a folder holding anything else is the player's now.
             let _ = fs::remove_dir(path);
+        }
+    }
+}
+
+/// Puts each `protect` file back as it was before the first run: restored when missing or
+/// different, deleted when it didn't exist. What fails shows in the fingerprint comparison.
+fn put_back_protected(journal: &Journal, folders: &Folders, out: &mut Removal) {
+    for file in &journal.protected {
+        let Ok(path) = safe_path(&folders.game, &file.path) else {
+            continue;
+        };
+        let meta = fs::symlink_metadata(&path).ok();
+        if meta.as_ref().is_some_and(|m| !m.is_file()) {
+            continue;
+        }
+        match (&file.sha256, &file.backup) {
+            (Some(sha), Some(backup)) => {
+                if sha_file(&path).as_ref() == Some(sha) {
+                    continue;
+                }
+                let backup = folders.data.join(backup);
+                if sha_file(&backup).as_ref() != Some(sha) {
+                    continue;
+                }
+                let parent_ok = path.parent().is_none_or(|p| fs::create_dir_all(p).is_ok());
+                if parent_ok && restore(&backup, &path).is_ok() {
+                    out.restored.push(file.path.clone());
+                }
+            }
+            (None, None) if meta.is_some() => {
+                let gone = fs::remove_file(&path).is_ok();
+                if gone {
+                    out.removed.push(file.path.clone());
+                }
+            }
+            // A record that can't be read as either: change nothing.
+            _ => {}
         }
     }
 }

@@ -503,6 +503,10 @@ export interface Backend {
   recipeRemove(id: string): Promise<RecipeRemoval>;
   /** Starts the game, then joins Pallago's tracker to the same slot. `address` may be a room link. */
   recipePlay(id: string, address: string, slot: string, password: string): Promise<RecipeView>;
+  /** Deletes what the last Remove left that wasn't there before setup, then compares the game folder again. */
+  recipeDeleteLeftovers(id: string): Promise<RecipeRemoval>;
+  /** Keeps what the last Remove left, and forgets the record of it. */
+  recipeKeepLeftovers(id: string): Promise<RecipeView>;
 
   /** Subscribe to snapshots; returns an unsubscribe function. */
   onEvent(handler: (event: PallagoEvent) => void): () => void;
@@ -578,8 +582,8 @@ export interface RecipeView {
   /** The game folder, once found or chosen. */
   folder: string | null;
   rows: RecipeRow[];
-  /** The room Play suggests; "" when none. */
-  address: string; slot: string;
+  /** The room Play suggests (joined, hosted by Pallago, or last used); "" when none. */
+  address: string; slot: string; password: string;
   /** What to do in the game with the room's details. */
   note: string;
   /** The player types the room's details into the game. */
@@ -591,6 +595,8 @@ export interface RecipeView {
   running: boolean;
   /** Pallago has a record of a setup here, so Remove setup is offered. */
   setUp: boolean;
+  /** What the last Remove left that wasn't there before setup, until the player decides; folders end with "/". */
+  leftovers: string[];
 }
 
 export interface RecipeRunView { program: string; release: string; args: string[] }
@@ -599,4 +605,8 @@ export interface RecipePlan { folder: string; add: string[]; replace: string[]; 
 
 export interface RecipeLeft { path: string; why: string }
 
-export interface RecipeRemoval { removed: string[]; restored: string[]; left: RecipeLeft[]; problem: string | null }
+export interface RecipeRemoval {
+  removed: string[]; restored: string[]; left: RecipeLeft[]; problem: string | null;
+  /** The game folder was compared with how it was before setup, and nothing differs. */
+  matches: boolean;
+}

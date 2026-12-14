@@ -453,6 +453,16 @@ async fn recipe_play(
     app.recipe_play(id, address, slot, password).await
 }
 
+#[tauri::command]
+async fn recipe_delete_leftovers(app: State<'_, App>, id: String) -> Result<RecipeRemoval, String> {
+    app.recipe_delete_leftovers(id).await
+}
+
+#[tauri::command]
+async fn recipe_keep_leftovers(app: State<'_, App>, id: String) -> Result<RecipeView, String> {
+    app.recipe_keep_leftovers(id).await
+}
+
 /// The overlay pages from the files the app bundles (in dev, Tauri reads `ui/dist` instead, so
 /// run `npm run build` there first).
 struct BundledPages(AppHandle);
@@ -580,6 +590,8 @@ fn main() {
             recipe_install,
             recipe_remove,
             recipe_play,
+            recipe_delete_leftovers,
+            recipe_keep_leftovers,
         ])
         .setup(|app| {
             let data_dir = pallago_core::platform::default_app_data_dir()

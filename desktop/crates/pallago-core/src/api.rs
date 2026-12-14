@@ -654,6 +654,11 @@ pub trait Backend {
     async fn recipe_remove(&self, id: String) -> Result<RecipeRemoval, String>;
     /// Starts the game, then joins Pallago's tracker to the same slot. `address` may be a room link.
     async fn recipe_play(&self, id: String, address: String, slot: String, password: String) -> Result<RecipeView, String>;
+    /// Deletes what the last Remove left over that wasn't there before setup, then compares the
+    /// game folder again.
+    async fn recipe_delete_leftovers(&self, id: String) -> Result<RecipeRemoval, String>;
+    /// Keeps what the last Remove left over, and forgets the record of it.
+    async fn recipe_keep_leftovers(&self, id: String) -> Result<RecipeView, String>;
 }
 
 // overlay:
@@ -742,9 +747,11 @@ pub struct RecipeView {
     /// The game folder, once found or chosen.
     pub folder: Option<String>,
     pub rows: Vec<RecipeRow>,
-    /// The room Play suggests: the one joined for this game, else the last one; "" when none.
+    /// The room Play suggests: the one joined for this game, else the one Pallago hosts with a
+    /// slot for it, else the last one; "" when none.
     pub address: String,
     pub slot: String,
+    pub password: String,
     /// What to do in the game with the room's details.
     pub note: String,
     /// The player types the room's details into the game.
@@ -757,6 +764,9 @@ pub struct RecipeView {
     pub running: bool,
     /// Pallago has a record of a setup here, so Remove setup is offered.
     pub set_up: bool,
+    /// What the last Remove left that wasn't there before setup, while the player hasn't said
+    /// whether Pallago deletes it; folders end with '/'.
+    pub leftovers: Vec<String>,
 }
 
 /// A program setup will run, as the confirmation shows it.
@@ -801,6 +811,8 @@ pub struct RecipeRemoval {
     pub left: Vec<RecipeLeft>,
     /// Why the undo program couldn't run, when it couldn't.
     pub problem: Option<String>,
+    /// The game folder was compared with how it was before setup, and nothing differs.
+    pub matches: bool,
 }
 
 #[cfg(test)]

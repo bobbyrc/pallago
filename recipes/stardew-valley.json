@@ -66,6 +66,11 @@
       "linux": ["--uninstall", "--game-path", "{game}", "--no-prompt"]
     }
   },
+  "protect": {
+    "macos": ["Contents/MacOS/StardewValley", "Contents/MacOS/steam_appid.txt"],
+    "windows": [],
+    "linux": ["StardewValley", "steam_appid.txt"]
+  },
   "launch": {
     "program": {
       "macos": "game:Contents/MacOS/StardewModdingAPI",
