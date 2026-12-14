@@ -319,3 +319,43 @@ select.field-select {
   text-overflow: ellipsis;
   cursor: pointer;
 }
+
+/* ===================== polish-room: the in-room screens ===================== */
+
+/* The room's sections own a pair each, for their sidebar chip and their header card (as in the mockup). */
+.pair-tracker { --c: var(--green); --c2: var(--blue); }
+.pair-items { --c: var(--orange); --c2: var(--gold); }
+.pair-hints { --c: var(--blue); --c2: var(--cyan); }
+.pair-chat { --c: var(--pink); --c2: var(--orange); }
+
+/* The header card: the drop zone's treatment, two colour washes and a slowly turning gradient border.
+   Secondary text inside it uses --head-muted, a step stronger than --muted, so it keeps 4.5:1 on the washes. */
+.head-card {
+  position: relative; isolation: isolate; border-radius: 16px; padding: 14px 16px; box-shadow: var(--shadow-rest);
+  --head-muted: color-mix(in srgb, var(--muted) 72%, var(--text));
+  background:
+    radial-gradient(90% 160% at 0% 0%, color-mix(in srgb, var(--c) 16%, transparent), transparent 60%),
+    radial-gradient(90% 160% at 100% 100%, color-mix(in srgb, var(--c2) 16%, transparent), transparent 60%),
+    var(--panel);
+}
+.head-card::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; padding: 1.5px; pointer-events: none; opacity: 0.8;
+  background: conic-gradient(from var(--angle), var(--c), var(--c2), var(--c));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
+  animation: turn 8s linear infinite;
+}
+
+/* A calm list row: a soft tint on hover, nothing else. */
+.room-row { transition: background-color var(--dur-base) var(--ease-out); }
+.room-row:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+
+/* The kind-of-item chip: key items gold, useful blue, traps pink, everything else neutral. */
+.kind-chip {
+  flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 3px;
+  background: linear-gradient(150deg, var(--c2), var(--c));
+  --c: var(--muted); --c2: color-mix(in srgb, var(--muted) 60%, var(--track));
+}
+.kind-chip.progression { --c: var(--orange); --c2: var(--gold); }
+.kind-chip.useful { --c: var(--blue); --c2: var(--cyan); }
+.kind-chip.trap { --c: var(--pink); --c2: color-mix(in srgb, var(--pink) 60%, var(--orange)); }

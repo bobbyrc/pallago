@@ -15,6 +15,8 @@ import type {
   // twitch:
   OpenPredictionView, PredictionPhase, PredictionSettings, RecentPredictionView, TwitchAccount, TwitchQuestion,
   TwitchQuestionView, TwitchView,
+  // polish-room:
+  ItemKind,
   // flows:
   SavedGame, StartAsk, StartFix, StartStep, StartStepView, StartView, StepState,
 } from "../api";
@@ -134,7 +136,55 @@ export class Fake {
     // Checks are available only once availability is ready, as the core sends them.
     this.allRegions = availability.kind === "ready" ? regions
       : regions.map((r) => ({ ...r, available: 0, checks: r.checks.map((c) => ({ ...c, available: false })) }));
+    // polish-room: `scenario=long` gives every name the room shows its longest form, for the geometry checks.
+    if (s === "long") this.lengthen();
     this.refilter();
+  }
+
+  // polish-room:
+  /** The longest names a room shows: Archipelago caps player names at 16 characters; games, regions,
+   * locations and items have no cap, so these are long real-world shapes. */
+  private lengthen() {
+    const LONG = "Yu-Gi-Oh! Ultimate Masters: World Championship Tournament 2006";
+    this.session = {
+      ...this.session, game: LONG, slotName: "Bridgewater_1234",
+      activity: this.session.activity.map((a) => ({ ...a, item: `${a.item} of the Ancient Hero (Progressive)`, otherPlayer: "Marabelle_Sunday" })),
+      items: this.session.items.map((i) => ({ ...i, name: `${i.name} of the Ancient Hero (Progressive)`, senders: ["Marabelle_Sunday", "Junebug_Wildcat", "Server"] })),
+      hints: this.session.hints.map((h) => ({ ...h, item: `${h.item} of the Ancient Hero`, location: "Ganon's Tower - Big Key Room - Left Chest", receiver: "Marabelle_Sunday", entrance: h.entrance && "Death Mountain Return Cave (West)" })),
+      chat: this.session.chat.map((m) => ({ ...m, parts: m.parts.map((p) => (p.kind === "player" ? { ...p, text: "Marabelle_Sunday" } : p)) })),
+    };
+    this.allRegions = this.allRegions.map((r, n) => ({
+      ...r, name: n % 2 ? `${r.name} - Hidden Grotto Beneath the Waterfall` : r.name,
+      checks: r.checks.map((c) => ({ ...c, name: `${c.name} - Sealed Chest Behind the Cracked Wall (Upper Ledge)` })),
+    }));
+  }
+
+  // polish-room:
+  /** Checks `count` reachable locations, as the core reports them: counts, regions and the filter update. */
+  checkLocations(count = 1) {
+    let left = count;
+    this.allRegions = this.allRegions.map((r) => {
+      const checks = r.checks.map((c) => (left > 0 && c.available ? (left--, { ...c, done: true, available: false }) : c));
+      return { ...r, checks, done: checks.filter((c) => c.done).length, available: checks.filter((c) => c.available).length };
+    });
+    const doneCount = this.allRegions.reduce((n, r) => n + r.done, 0);
+    this.session = { ...this.session, doneCount, finished: doneCount === this.session.totalCount };
+    this.refilter();
+  }
+
+  // polish-room:
+  /** Another player sends an item: it joins the activity and the items; a progression item also plays its moment. */
+  receiveItem(item = "Surf", from = "Mara", itemKind: ItemKind = "progression") {
+    const s = this.session;
+    const id = Math.max(0, ...s.activity.map((a) => a.id)) + 1;
+    const activity = [{ id, kind: "received" as const, item, otherPlayer: from, atMs: this.now(), itemKind }, ...s.activity].slice(0, 200);
+    const had = s.items.find((i) => i.name === item);
+    const items = had
+      ? s.items.map((i) => (i === had ? { ...i, count: i.count + 1, senders: i.senders.includes(from) ? i.senders : [...i.senders, from] } : i))
+      : [...s.items, { name: item, kind: itemKind, count: 1, senders: [from] }];
+    this.session = { ...s, activity, items };
+    this.emit({ kind: "session", value: this.session });
+    if (itemKind === "progression") this.moment({ kind: "keyItem", item, from, itemKind });
   }
 
   private allRegions = emeraldRegions();

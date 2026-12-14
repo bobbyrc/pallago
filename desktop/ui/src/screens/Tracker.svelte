@@ -1,6 +1,12 @@
 <script lang="ts">
+  import { tick, untrack } from "svelte";
+  import { flip } from "svelte/animate";
+  import { slide } from "svelte/transition";
   import type { RegionView, SessionView, TrackerFilter } from "../lib/api";
+  import { checkedSince, snapshot, type Snapshot } from "../lib/checked";
   import Icon from "../lib/Icon.svelte";
+  import { BASE, EASE_OUT, SLOW, ms, play, pop } from "../lib/motion";
+  import { burst, centre } from "../lib/particles";
   import Pill from "../lib/Pill.svelte";
   import ProgressBar from "../lib/ProgressBar.svelte";
   import Segmented from "../lib/Segmented.svelte";
@@ -32,28 +38,77 @@
   function checkState(done: boolean, available: boolean) {
     return done ? "done" : available ? "available" : ready ? "not yet reachable" : "not done";
   }
+
+  // polish-room: the "location checked" moment. Each snapshot is compared with the one before; a baseline
+  // (first, after a reconnect, after a filter change) animates nothing. Up to five checks at once each get
+  // their tick, sparks and exit; past five only the counts and bars move.
+  const BULK = 5;
+  let root = $state<HTMLElement>();
+  let num = $state<HTMLElement>();
+  let last: Snapshot | null = null;
+  let checked = new Set<number>();   // this update's checked ids whose rows animate; read by the exit below
+  $effect.pre(() => {
+    const next = snapshot(session);
+    untrack(() => {
+      const ids = checkedSince(last, next) ?? [];
+      const regionsHit = new Set(ids.map((id) => last?.region.get(id)));
+      last = next;
+      checked = new Set(ids.length <= BULK ? ids : []);
+      if (ids.length) void tick().then(() => celebrate(regionsHit));
+    });
+  });
+
+  function celebrate(regionsHit: Set<string | undefined>) {
+    pop(num);
+    for (const name of regionsHit) {
+      const row = root?.querySelector(`[data-region="${CSS.escape(name ?? "")}"]`);
+      play(row?.querySelector(".flash"), [{ opacity: 0 }, { opacity: 1, offset: 0.3 }, { opacity: 0 }], { duration: SLOW * 2, easing: EASE_OUT });
+      pop(row?.querySelector(".count"));
+    }
+    for (const id of checked) {
+      const mark = root?.querySelector(`[data-check="${id}"].done .mark`);
+      if (mark) burst(...centre(mark), 10, 30);
+    }
+  }
+
+  /** A row (a check, or a whole region) the snapshot dropped: ticks, sparks and slides away if it was just checked. */
+  function exit(node: HTMLElement) {
+    const rows = [node, ...node.querySelectorAll<HTMLElement>("[data-check]")].filter((r) => checked.has(Number(r.dataset.check)));
+    if (!rows.length || !ms(1)) return { duration: 0 };
+    for (const r of rows) {
+      r.classList.add("done");
+      const mark = r.querySelector(".mark");
+      if (mark) burst(...centre(mark), 10, 30);
+    }
+    return { delay: BASE, duration: SLOW, easing: (t: number) => t, css: (t: number) => `opacity: ${t}; transform: translateX(${(1 - t) * 14}px)` };
+  }
+
+  // Rows close the gap a leaving row makes only in a moment; a filter change or a new snapshot just redraws.
+  const shift = () => ({ duration: checked.size ? ms(SLOW) : 0 });
 </script>
 
-<section class="tracker" aria-labelledby="tracker-heading">
+<section class="tracker" aria-labelledby="tracker-heading" bind:this={root}>
   <div class="header">
-    <div class="top">
-      <h1 id="tracker-heading" class="rounded">
-        {#if session.finished}
-          <span class="seal"><Icon name="seal" size={17} /></span> All {session.totalCount} checks done!
-        {:else}
-          {session.doneCount} of {session.totalCount} checks
-        {/if}
-      </h1>
-      <ProgressBar done={session.doneCount} total={session.totalCount} />
-      {#if ready}<Pill text="{availableNow} available now" />{/if}
+    <div class="head-card pair-tracker">
+      <div class="top">
+        <h1 id="tracker-heading" class="rounded">
+          {#if session.finished}
+            <span class="seal"><Icon name="seal" size={17} /></span> <span class="title">All {session.totalCount} checks done!</span>
+          {:else}
+            <span class="title"><span class="num" bind:this={num}>{session.doneCount}</span> of {session.totalCount} checks</span>
+          {/if}
+        </h1>
+        {#if ready}<Pill text="{availableNow} available now" />{/if}
+      </div>
+      <div class="total"><ProgressBar done={session.doneCount} total={session.totalCount} flow /></div>
+      <Segmented name="Show checks" options={ready ? ["available", "all", "done"] : ["left", "all", "done"]}
+        label={(f) => LABELS[f]} selected={session.filter} onSelect={onFilter} />
+      {#if session.availability.kind === "working"}
+        <p class="note"><Spinner label="Working" /> Working out what's available…</p>
+      {:else if session.availability.kind === "off" && session.availability.note}
+        <p class="note"><Icon name="info" size={13} /> {session.availability.note}</p>
+      {/if}
     </div>
-    <Segmented name="Show checks" options={ready ? ["available", "all", "done"] : ["left", "all", "done"]}
-      label={(f) => LABELS[f]} selected={session.filter} onSelect={onFilter} />
-    {#if session.availability.kind === "working"}
-      <p class="note"><Spinner label="Working" /> Working out what's available…</p>
-    {:else if session.availability.kind === "off" && session.availability.note}
-      <p class="note"><Icon name="info" size={13} /> {session.availability.note}</p>
-    {/if}
   </div>
   {#if regions.length === 0}
     <p class="empty">{EMPTY[session.filter]}</p>
@@ -61,22 +116,25 @@
     <ul class="regions">
       {#each regions as region (region.name)}
         {@const open = expanded(region)}
-        <li>
-          <button class="plain region" aria-expanded={open} onclick={() => (overrides[region.name] = !open)}>
+        <li data-region={region.name} out:exit animate:flip={shift()}>
+          <button class="plain region room-row" aria-expanded={open} onclick={() => (overrides[region.name] = !open)}>
+            <span class="flash" aria-hidden="true"></span>
             <span class="region-name">
-              <Icon name={open ? "chevronDown" : "chevronRight"} size={10} />
+              <span class="chevron" class:open><Icon name="chevronRight" size={10} /></span>
               <span class="rounded">{region.name}</span>{#if region.available > 0}<span class="sr-only">,</span>{/if}
             </span>
-            <ProgressBar done={region.done} total={region.total} />
-            {#if region.available > 0}<Pill text="{region.available} available" />{/if}
+            <span class="bar"><ProgressBar done={region.done} total={region.total} /></span>
+            <span class="avail">{#if region.available > 0}<Pill text="{region.available} available" />{/if}</span>
             <span class="count" aria-hidden="true">{region.done} / {region.total}</span>
             <span class="sr-only">, {region.done} of {region.total} done</span>
           </button>
           {#if open}
-            <ul class="checks">
+            <ul class="checks" transition:slide={{ duration: ms(SLOW), easing: (t) => 1 - Math.pow(1 - t, 3) }}>
               {#each region.checks as check (check.id)}
-                <li class="check" class:done={check.done}>
-                  <span class="mark" class:done={check.done} aria-hidden="true">{#if check.done}<Icon name="check" size={10} />{/if}</span>
+                <li class="check" class:done={check.done} data-check={check.id} out:exit animate:flip={shift()}>
+                  <span class="mark" aria-hidden="true">
+                    <svg width="10" height="10" viewBox="0 0 16 16"><path d="M3 8.5 6.5 12 13 4.5" /></svg>
+                  </span>
                   <span class="check-name">{check.name}</span>
                   {#if check.hint && !check.done}<Pill text="hinted: {check.hint}" style="hint" />{/if}
                   {#if check.available}<Pill text="available" />
@@ -94,28 +152,54 @@
 
 <style>
   .tracker { flex: 1; min-width: 0; display: flex; flex-direction: column; border-left: 1px solid var(--separator); }
-  .header { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; border-bottom: 1px solid var(--separator); }
-  .top { display: flex; align-items: center; gap: 14px; }
-  h1 { font-size: 17px; white-space: nowrap; display: flex; align-items: center; gap: 6px; }
+  /* polish-room: the headline sits in the header card; the region list below stays flat and calm. */
+  .header { padding: 14px 14px 8px; }
+  .head-card { display: flex; flex-direction: column; gap: 10px; }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
+  h1 { font-size: 20px; white-space: nowrap; display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .title {
+    overflow: hidden; text-overflow: ellipsis;
+    background: linear-gradient(90deg, #0f7a5a, #1769b8); -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  :global(:root[data-appearance="dark"]) .title { background-image: linear-gradient(90deg, var(--lime), var(--cyan)); }
+  @media (prefers-color-scheme: dark) {
+    :global(:root:not([data-appearance="light"])) .title { background-image: linear-gradient(90deg, var(--lime), var(--cyan)); }
+  }
+  .num { display: inline-block; }
   .seal { color: var(--accent); display: inline-flex; }
-  .note { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
-  .empty { flex: 1; display: grid; place-items: center; font-size: 13px; color: var(--muted); }
+  .total { display: flex; }
+  .total :global(.bar) { height: 12px; border-radius: 6px; }
+  .note { font-size: 12px; color: var(--head-muted); display: flex; align-items: center; gap: 6px; }
+  .empty { flex: 1; display: grid; place-items: center; font-size: 13px; color: var(--muted); padding: 0 24px; text-align: center; }
   ul { list-style: none; margin: 0; padding: 0; }
-  .regions { flex: 1; overflow-y: auto; }
+  .regions { flex: 1; overflow-y: auto; overflow-x: hidden; }
   .region {
-    width: 100%; display: flex; align-items: center; gap: 12px; padding: 11px 16px;
-    border-bottom: 1px solid var(--separator);
+    position: relative; width: 100%; display: grid; align-items: center; gap: 12px; padding: 11px 18px;
+    grid-template-columns: minmax(0, 3fr) minmax(48px, 2fr) 92px 44px;
+    border-top: 1px solid var(--separator);
   }
   .region:focus-visible { outline-offset: -2px; border-radius: 0; }
-  .region-name { flex: none; width: 150px; display: flex; align-items: center; gap: 6px; font-size: 13px; overflow: hidden; white-space: nowrap; }
+  .flash { position: absolute; inset: 0; opacity: 0; pointer-events: none; background: color-mix(in srgb, var(--accent) 22%, transparent); }
+  .region-name { min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; }
   .region-name .rounded { overflow: hidden; text-overflow: ellipsis; }
-  .count { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
-  .check { display: flex; align-items: center; gap: 10px; padding: 7px 16px 7px 36px; font-size: 13px; }
-  .check-name { flex: 1; }
+  .chevron { display: inline-flex; color: var(--muted); transition: transform var(--dur-base) var(--ease-out); }
+  .chevron.open { transform: rotate(90deg); }
+  .bar { display: flex; }
+  .bar :global(.bar) { height: 7px; }
+  .avail { display: flex; }
+  .count { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+  .checks { overflow: hidden; background: color-mix(in srgb, var(--panel) 50%, var(--window)); }
+  .check { display: flex; align-items: center; gap: 10px; padding: 7px 18px 7px 36px; font-size: 13px; }
+  .check-name { flex: 1; min-width: 0; overflow-wrap: anywhere; transition: color var(--dur-base) var(--ease-out); }
   .check.done .check-name { color: var(--muted); text-decoration: line-through; }
+  /* The checkbox fills, then draws its tick. */
   .mark {
-    width: 15px; height: 15px; border-radius: 50%; border: 1.5px solid var(--muted); flex: none;
-    display: grid; place-items: center; color: var(--on-accent);
+    width: 16px; height: 16px; border-radius: 5px; border: 1.5px solid var(--muted); flex: none;
+    display: grid; place-items: center;
+    transition: background-color var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out);
   }
-  .mark.done { background: var(--accent); border-color: var(--accent); }
+  .mark svg { fill: none; stroke: var(--on-accent); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round;
+    stroke-dasharray: 14; stroke-dashoffset: 14; transition: stroke-dashoffset var(--dur-base) var(--ease-out) var(--dur-fast); }
+  .check.done .mark { background: var(--accent); border-color: var(--accent); }
+  .check.done .mark svg { stroke-dashoffset: 0; }
 </style>

@@ -14,8 +14,10 @@
 
 <section class="pane" aria-labelledby="hints-heading">
   <div class="header">
-    <h1 id="hints-heading" class="rounded">Hints</h1>
-    {#if hints.length}<span class="summary">{open} not found yet</span>{/if}
+    <div class="head-card pair-hints">
+      <h1 id="hints-heading" class="rounded">Hints</h1>
+      {#if hints.length}<span class="summary">{open} not found yet</span>{/if}
+    </div>
   </div>
   <div class="body">
     {#each groups as group (group.id)}
@@ -46,16 +48,18 @@
 
 <style>
   .pane { flex: 1; min-width: 0; display: flex; flex-direction: column; border-left: 1px solid var(--separator); }
-  .header { padding: 16px 18px; display: flex; align-items: center; gap: 14px; border-bottom: 1px solid var(--separator); min-height: 61px; }
+  /* polish-room: the header card, then calm rows. */
+  .header { padding: 14px 14px 4px; }
+  .head-card { display: flex; align-items: center; gap: 14px; min-height: 58px; }
   h1 { font-size: 17px; }
-  .summary { font-size: 12px; color: var(--muted); }
+  .summary { font-size: 12px; color: var(--head-muted); }
   .body { flex: 1; overflow-y: auto; padding: 6px 18px 18px; }
   .heading { font-size: 11px; letter-spacing: 0.66px; color: var(--muted); margin: 14px 0 4px; }
   .empty { font-size: 12px; color: var(--muted); padding: 6px 0; }
   ul { list-style: none; margin: 0; padding: 0; }
   li { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
   li + li { border-top: 1px solid var(--separator); }
-  .text { flex: 1; min-width: 0; }
+  .text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .what { font-size: 13px; }
   .where { font-size: 12px; color: var(--muted); margin-top: 2px; }
   li.found .what { color: var(--muted); }
