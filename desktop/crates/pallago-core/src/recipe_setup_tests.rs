@@ -1090,6 +1090,8 @@ fn delete_these_too_never_touches_what_was_there_before_or_outside() {
     fs::create_dir_all(game.join("Mods")).unwrap();
     fs::write(game.join("Mods/x"), "left over").unwrap();
     fs::write(game.join("Mods/y"), "left over too").unwrap();
+    // Only the Unix-only link case below adds to it.
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut paths: Vec<String> = [
         "Mods/",
         "Mods/x",
