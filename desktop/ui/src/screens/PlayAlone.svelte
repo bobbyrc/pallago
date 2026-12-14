@@ -38,7 +38,6 @@
   let startError = $state("");
   // invited: step 3 of the friend's file
   let savedPath = $state("");
-  let copied = $state(false);
   const savedFolder = $derived(savedPath.replace(/[\\/][^\\/]*$/, ""));
 
   onMount(() => {
@@ -134,21 +133,12 @@
       if (path) {
         await backend.savePlayerFile(game, name.trim(), chosenValues(), path);
         savedPath = path;
-        copied = false;
         step = 3;
       }
     } catch (e) {
       startError = (e as Error).message;
     }
     busy = false;
-  }
-
-  async function copyFile() {
-    if (!picked) return;
-    try {
-      await shell.copyText(await backend.playerFileYaml(picked.game, name.trim(), chosenValues()));
-      copied = true;
-    } catch (e) { startError = (e as Error).message; }
   }
 
   async function start() {
@@ -285,11 +275,10 @@
         <small class="muted">In {savedFolder}</small>
       </span>
       <div class="actions">
-        <button class="plain small strong" onclick={() => shell.showInFolder(savedPath)}>Show in folder</button>
-        <button class="accent-button" onclick={copyFile}>{copied ? "Copied" : "Copy file"}</button>
+        <!-- invited: no Copy: the friend's side adds players from files, never from pasted text. -->
+        <button class="accent-button" onclick={() => shell.showInFolder(savedPath)}>Show in folder</button>
       </div>
     </div>
-    {#if copied}<p class="small muted" role="status">Copied. Paste it into your chat with your friend.</p>{/if}
     <p class="sub">When your friend sends you a link, come back to <b>I was invited</b> and paste it there.</p>
     {#if startError}<p class="small hint" role="alert">{startError}</p>{/if}
     <div class="foot">

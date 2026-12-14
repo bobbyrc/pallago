@@ -121,20 +121,36 @@ pub(crate) fn seed(zip: &Path) -> String {
 }
 
 // invited:
+/// The prefix of a friend's file while it is being copied in; never taken for the kept file.
+const INCOMING: &str = ".incoming-";
+
+/// A plain file (not a link) in the folder with a patch file's name.
+fn is_kept_patch(path: &Path) -> bool {
+    let named = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| !n.starts_with(INCOMING));
+    named
+        && crate::room_link::is_patch_file(path)
+        && fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file())
+}
+
 /// The patch file kept in the game's folder, if there is one.
 pub(crate) fn kept_patch(folder: &Path) -> Option<PathBuf> {
     let mut found: Vec<PathBuf> = fs::read_dir(folder)
         .ok()?
         .flatten()
         .map(|entry| entry.path())
-        .filter(|path| path.is_file() && crate::room_link::is_patch_file(path))
+        .filter(|path| is_kept_patch(path))
         .collect();
     found.sort();
     found.into_iter().next()
 }
 
 /// Copies a friend's patch file into the game's folder, in place of any kept before. The name
-/// is the file's own last component, so it stays inside `folder`.
+/// is the file's own last component, so it stays inside `folder`. The copy goes to a new
+/// temporary file first and is renamed into place, so a failed copy leaves the old file, and a
+/// link already in the folder is replaced rather than written through.
 pub(crate) fn keep_patch(source: &Path, folder: &Path) -> Result<PathBuf, String> {
     let name = source
         .file_name()
@@ -142,15 +158,34 @@ pub(crate) fn keep_patch(source: &Path, folder: &Path) -> Result<PathBuf, String
         .ok_or_else(|| "pallago can't use that file here.".to_string())?;
     fs::create_dir_all(folder).map_err(|_| NOT_WRITTEN.to_string())?;
     let target = folder.join(name);
-    // Copied first, so a failed copy keeps the file kept before.
-    fs::copy(source, &target).map_err(|_| "pallago couldn't read that file.".to_string())?;
+    let same = is_kept_patch(&target)
+        && matches!((fs::canonicalize(source), fs::canonicalize(&target)), (Ok(a), Ok(b)) if a == b);
+    if !same {
+        let temp = folder.join(format!("{INCOMING}{}", uuid::Uuid::new_v4().simple()));
+        let copied = copy_new(source, &temp).and_then(|_| fs::rename(&temp, &target));
+        if copied.is_err() {
+            let _ = fs::remove_file(&temp);
+            return Err("pallago couldn't read that file.".to_string());
+        }
+    }
     let others = fs::read_dir(folder).map_err(|_| NOT_WRITTEN.to_string())?;
     for old in others.flatten().map(|entry| entry.path()) {
-        if old != target && old.is_file() && crate::room_link::is_patch_file(&old) {
+        if old != target && is_kept_patch(&old) {
             fs::remove_file(old).map_err(|_| NOT_WRITTEN.to_string())?;
         }
     }
     Ok(target)
+}
+
+/// Copies `source` into a file that must not exist yet (so never through a link), synced.
+fn copy_new(source: &Path, temp: &Path) -> io::Result<()> {
+    let mut from = fs::File::open(source)?;
+    let mut to = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(temp)?;
+    io::copy(&mut from, &mut to)?;
+    to.sync_all()
 }
 
 /// Copies the game's patch file out of the zip into `folder`; an existing copy is reused.
@@ -315,6 +350,56 @@ mod tests {
         assert!(folder.join("player.yaml").exists());
         assert!(keep_patch(&dir.join("notes.txt"), &folder).is_err());
         assert_eq!(kept_patch(&dir.join("nowhere")), None);
+    }
+
+    #[test]
+    fn keep_patch_of_the_kept_file_itself_leaves_it_whole() {
+        let dir = temp_dir("games-keep-same");
+        let folder = dir.join("games").join("1");
+        fs::create_dir_all(&folder).unwrap();
+        let kept = folder.join("AP_1_P1_Bridge.apemerald");
+        fs::write(&kept, "patch").unwrap();
+        assert_eq!(keep_patch(&kept, &folder).unwrap(), kept);
+        assert_eq!(fs::read(&kept).unwrap(), b"patch");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keep_patch_never_writes_through_a_link_in_the_folder() {
+        let dir = temp_dir("games-keep-link");
+        let folder = dir.join("games").join("1");
+        fs::create_dir_all(&folder).unwrap();
+        let outside = dir.join("outside.txt");
+        fs::write(&outside, "keep").unwrap();
+        std::os::unix::fs::symlink(&outside, folder.join("AP_1_P1_Bridge.apemerald")).unwrap();
+        let source = dir.join("AP_1_P1_Bridge.apemerald");
+        fs::write(&source, "patch").unwrap();
+        let kept = keep_patch(&source, &folder).unwrap();
+        assert_eq!(fs::read(&outside).unwrap(), b"keep");
+        assert!(fs::symlink_metadata(&kept).unwrap().file_type().is_file());
+        assert_eq!(fs::read(&kept).unwrap(), b"patch");
+    }
+
+    #[test]
+    fn a_copy_that_fails_half_way_keeps_the_good_file_and_leaves_nothing() {
+        let dir = temp_dir("games-keep-partial");
+        let folder = dir.join("games").join("1");
+        fs::create_dir_all(&folder).unwrap();
+        let good = folder.join("B_good.apemerald");
+        fs::write(&good, "good").unwrap();
+        // A folder with a patch name opens but cannot be read: the copy fails after it began.
+        let unreadable = dir.join("A_broken.apemerald");
+        fs::create_dir_all(&unreadable).unwrap();
+        assert!(keep_patch(&unreadable, &folder).is_err());
+        let names: Vec<String> = fs::read_dir(&folder)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["B_good.apemerald"]);
+        // A leftover from a crash mid-copy is never taken for the kept file.
+        fs::write(folder.join(".incoming-x.apemerald"), "part").unwrap();
+        assert_eq!(kept_patch(&folder), Some(good));
     }
 
     #[test]

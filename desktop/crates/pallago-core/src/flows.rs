@@ -111,8 +111,11 @@ pub(super) struct FlowState {
     // invited:
     /// The running start joins a room someone else runs, so it never touches this computer's host.
     joined: bool,
-    /// The game the tracker last joined from a start: its progress is the one saved.
-    tracking: Option<String>,
+    /// The game the tracker joins from a start, and the room address it joins: its progress is
+    /// the one saved, and only while the tracker is in that room.
+    tracking: Option<(String, String)>,
+    /// The start's own tracker join is in flight: a cancel disconnects to end it.
+    joining: bool,
 }
 
 fn step(which: StartStep, title: String, detail: &str) -> StartStepView {
@@ -267,12 +270,13 @@ impl Inner {
 
     /// Keeps the hosted game's checks count current in games.json, once it changes.
     pub(super) fn flows_session_changed(&self) {
-        let Some(id) = lock(&self.flows).tracking.clone() else {
+        let Some((id, room)) = lock(&self.flows).tracking.clone() else {
             return;
         };
         let counts = {
             let state = lock(&self.store);
-            matches!(state.status, ConnectionStatus::Connected).then(|| {
+            let here = matches!(state.status, ConnectionStatus::Connected) && state.room == room;
+            here.then(|| {
                 (
                     state.done_count(),
                     state.total_count(),
@@ -400,7 +404,7 @@ impl App {
     }
 
     pub(super) async fn flows_game_cancel(&self) {
-        let (view, stop_host) = {
+        let (view, stop_host, disconnect) = {
             let mut flows = lock(&self.inner.flows);
             if !flows.view.as_ref().is_some_and(|v| v.running) {
                 return;
@@ -410,6 +414,7 @@ impl App {
                 let _ = reply.send(false);
             }
             let joined = flows.joined;
+            let disconnect = std::mem::take(&mut flows.joining);
             let Some(view) = flows.view.as_mut() else {
                 return;
             };
@@ -427,8 +432,11 @@ impl App {
             {
                 s.state = StepState::Waiting;
             }
-            (view.clone(), stop_host)
+            (view.clone(), stop_host, disconnect)
         };
+        if disconnect {
+            self.inner.client.disconnect();
+        }
         self.inner.sink.emit(Event::Start(view));
         if stop_host {
             // Reset, not stop: the players this start added would make the next start ask
@@ -560,6 +568,9 @@ impl App {
                     .into(),
             );
         }
+        if let Some(problem) = crate::catalog::player_name_problem(&info.player_name) {
+            return Err(format!("pallago can't use that file. {problem}"));
+        }
         let record = joined_record(info.game, GameStart::Rom, info.player_name, server);
         self.flows_remember_joined(record, Some(Path::new(&path)))
             .await
@@ -627,16 +638,33 @@ impl App {
         patch: Option<&Path>,
     ) -> Result<SavedGame, String> {
         let folder = games::folder(&self.inner.data_dir, &record.id)?;
-        fs::create_dir_all(&folder).map_err(|e| format!("Couldn't save the game: {e}"))?;
+        let made = self.flows_keep_joined(&record, &folder, patch).await;
+        if made.is_err() {
+            // A refused or failed creation leaves nothing behind: no record, no folder.
+            let id = record.id.clone();
+            if let Err(e) = self.inner.edit_games(|list| list.retain(|g| g.id != id)) {
+                eprintln!("pallago: couldn't take back a game that didn't start: {e}");
+            }
+            let _ = fs::remove_dir_all(&folder);
+        }
+        made.map(|()| record.view(true))
+    }
+
+    async fn flows_keep_joined(
+        &self,
+        record: &GameRecord,
+        folder: &Path,
+        patch: Option<&Path>,
+    ) -> Result<(), String> {
+        fs::create_dir_all(folder).map_err(|e| format!("Couldn't save the game: {e}"))?;
         if let Some(patch) = patch {
-            games::keep_patch(patch, &folder)?;
+            games::keep_patch(patch, folder)?;
         }
         let saved = record.clone();
         self.inner
             .edit_games(|list| list.push(saved))
             .map_err(|e| format!("Couldn't save the game: {e}"))?;
-        self.flows_game_start(record.id.clone()).await?;
-        Ok(record.view(true))
+        self.flows_game_start(record.id.clone()).await
     }
 
     /// Where the room someone else runs is now. An archipelago.gg link is woken and read again,
@@ -736,16 +764,32 @@ impl App {
             seed,
         };
         self.inner.flows_view(mine, |v| v.details = Some(details));
-        // Until this join lands, no game is credited with the tracker's progress: a cancelled
-        // join that connects anyway must not count toward the game tracked before.
-        self.inner.flows_edit(mine, |flows| flows.tracking = None);
+        // Tracked before the join, so the Connected count is saved; only while the tracker is in
+        // this game's room, so no other join is credited to it.
+        let tracking = (id.to_string(), address.trim().to_string());
+        self.inner.flows_edit(mine, |flows| {
+            flows.tracking = Some(tracking);
+            flows.progress = None;
+            flows.joining = true;
+        });
         let join = (self.inner.join_fn())(
             address.clone(),
             record.name.clone(),
             (!password.is_empty()).then(|| password.clone()),
         );
-        let error = join.await;
+        // A cancel drops the join's wait (its own disconnect ends the connect), so a stale wait
+        // never times out later and disconnects the next start's join.
+        let error = tokio::select! {
+            error = join => error,
+            _ = async {
+                while self.inner.flows_live(mine).is_ok() {
+                    tokio::time::sleep(super::JOIN_POLL).await;
+                }
+            } => None,
+        };
+        self.inner.flows_edit(mine, |flows| flows.joining = false);
         self.inner.flows_live(mine)?;
+        self.inner.flows_session_changed();
         if let Some(message) = error {
             // invited: a password is asked for only once the game turns the tracker away for one.
             if message == WRONG_PASSWORD {
@@ -758,11 +802,6 @@ impl App {
             }
             return Err(self.flows_fail(mine, StartStep::Room, message, StartFix::Retry));
         }
-        let tracking = id.to_string();
-        self.inner.flows_edit(mine, |flows| {
-            flows.tracking = Some(tracking);
-            flows.progress = None;
-        });
         // invited: a bare address named no title; the joined tracker knows it now.
         if record.joined.is_some() && record.game.is_empty() {
             self.flows_learn_title(id, mine, &mut record).await?;

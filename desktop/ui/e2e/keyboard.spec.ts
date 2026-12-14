@@ -235,7 +235,7 @@ test("I don't have a link yet, to the file for a friend", async ({ page }) => {
   await tabTo(page, page.getByRole("button", { name: "Make the file" }));
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "Send this file to your friend" })).toBeVisible();
-  await tabTo(page, page.getByRole("button", { name: "Copy file" }));
+  await tabTo(page, page.getByRole("button", { name: "Show in folder" }));
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Show in folder" })).toBeFocused();
 });

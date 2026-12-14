@@ -577,8 +577,8 @@ describe("I was invited", () => {
     expect(await screen.findByRole("heading", { name: "Send this file to your friend" })).toBeTruthy();
     expect(screen.getByText("In /home/player/Documents")).toBeTruthy();
     await fireEvent.click(await button("Show in folder"));
-    await fireEvent.click(await button("Copy file"));
-    expect(await button("Copied")).toBeTruthy();
+    // Text pasted in a chat is no use to the friend's side, which adds players from files.
+    expect(screen.queryByRole("button", { name: /Copy/ })).toBeNull();
     expect(fake.calls.find((c) => c.method === "savePlayerFile")?.args.slice(0, 2)).toEqual(["Stardew Valley", "Ash"]);
     expect(fake.calls.some((c) => c.method === "gameNew")).toBe(false);
   });

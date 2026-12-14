@@ -100,6 +100,30 @@ impl Launcher for HostLauncher {
             .first()
             .is_some_and(|script| script.ends_with("host.py"));
         if !is_host {
+            // invited: a friend's file whose player name pallago would refuse.
+            let info = config.arguments.get(1).is_some_and(|a| a == "info");
+            if info && config.arguments.get(2).is_some_and(|p| p.contains("reserved")) {
+                let line = json!({
+                    "game": "Pokemon Emerald", "player_name": "Archipelago", "server": ADDRESS,
+                    "base_checksum": "", "result_file_ending": ".gba",
+                });
+                return Ok(answer_with(&[line.to_string()]));
+            }
+            // invited: a friend's file read slowly, so another start can begin meanwhile.
+            if info && config.arguments.get(2).is_some_and(|p| p.contains("slow")) {
+                let (channel, lines) = FakeChannel::new();
+                let later = channel.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    later.push(&json!({
+                        "game": "Pokemon Emerald", "player_name": "Bridge", "server": ADDRESS,
+                        "base_checksum": "", "result_file_ending": ".gba",
+                    }).to_string());
+                    later.finish();
+                });
+                let channel: Arc<dyn HelperChannel> = channel;
+                return Ok((channel, lines));
+            }
             return self.scripted.launch(config);
         }
         lock(&self.calls).push(config.arguments.clone());
@@ -1376,4 +1400,132 @@ async fn the_invited_look_up_speaks_plain_words() {
     assert!(app.game_join(ADDRESS.into(), " ".into(), String::new()).await.is_err());
     assert!(app.game_set_password("000000000000".into(), "x".into()).await.is_err());
     assert!(app.games().await.is_empty());
+}
+
+/// A cancel while the start's own tracker join is in flight ends that join: pallago is left
+/// out of the game, and nothing connects later behind the player's back.
+async fn cancel_mid_join_leaves_the_tracker_idle(app: &App, connector: &FakeConnector) {
+    wait_for_start(app, |v| v.details.is_some() && v.running).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!connector.urls().is_empty(), "the join had begun");
+    app.game_cancel().await;
+    assert_eq!(app.session().await.status, ConnectionStatus::Idle);
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    assert_eq!(app.session().await.status, ConnectionStatus::Idle);
+    let view = app.game_start_view().await.unwrap();
+    assert!(!view.running && !view.done);
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancel_during_a_joined_games_join_ends_it() {
+    let dir = temp_dir("invited-cancel-join");
+    // No transports: the friend's game never answers, so the join stays in flight.
+    let flow = flow_app_with(&dir, Host::works(), Vec::new(), Vec::new());
+    find_recipe(&flow.app, &dir).await;
+    flow.app
+        .game_join(ADDRESS.into(), "Bridge".into(), "Fake Game".into())
+        .await
+        .unwrap();
+    cancel_mid_join_leaves_the_tracker_idle(&flow.app, &flow.connector).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancel_during_a_hosted_games_join_ends_it() {
+    let dir = temp_dir("invited-cancel-hosted-join");
+    let flow = flow_app_with(&dir, Host::works(), Vec::new(), Vec::new());
+    find_recipe(&flow.app, &dir).await;
+    flow.app
+        .game_new("Fake Game".into(), Some("fake".into()), "Bridge".into(), Map::new())
+        .await
+        .unwrap();
+    cancel_mid_join_leaves_the_tracker_idle(&flow.app, &flow.connector).await;
+}
+
+/// The Continue row's count is the session's as soon as the tracker joins, for both kinds.
+#[tokio::test(start_paused = true)]
+async fn a_start_saves_the_check_count_the_tracker_joins_with() {
+    for joined in [false, true] {
+        let dir = temp_dir(if joined { "invited-count-joined" } else { "invited-count-hosted" });
+        let flow = flow_app(&dir, Host::works(), Vec::new());
+        find_recipe(&flow.app, &dir).await;
+        if joined {
+            flow.app
+                .game_join(ADDRESS.into(), "Bridge".into(), "Fake Game".into())
+                .await
+                .unwrap();
+        } else {
+            flow.app
+                .game_new("Fake Game".into(), Some("fake".into()), "Bridge".into(), Map::new())
+                .await
+                .unwrap();
+        }
+        wait_for_start(&flow.app, is_allow).await;
+        let session = flow.app.session().await;
+        let listed = flow.app.games().await;
+        // HANDSHAKE: one location checked of three.
+        assert_eq!((listed[0].done, listed[0].total), (1, 3), "joined: {joined}");
+        assert_eq!(session.status, ConnectionStatus::Connected);
+    }
+}
+
+/// The game folders on disk, by id.
+fn game_folders(dir: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(dir.join("data").join("games")) else {
+        return Vec::new();
+    };
+    let mut ids: Vec<String> =
+        entries.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    ids.sort();
+    ids
+}
+
+/// A join that is refused or fails half way leaves no remembered game and no folder.
+#[tokio::test(start_paused = true)]
+async fn a_refused_or_failed_join_leaves_nothing_behind() {
+    let dir = temp_dir("invited-refused");
+    let flow = flow_app(&dir, Host::works(), rom_ready(&dir));
+    let app = &flow.app;
+    find_recipe(app, &dir).await;
+
+    // The friend's file cannot be copied: nothing is kept.
+    let unreadable = dir.join("AP_3_P1_Bridge_linked.apemerald");
+    fs::create_dir_all(&unreadable).unwrap();
+    let copied = app.game_join_file(unreadable.to_string_lossy().into_owned()).await;
+    assert!(copied.is_err());
+    assert!(app.games().await.is_empty());
+    assert!(game_folders(&dir).is_empty(), "{:?}", game_folders(&dir));
+
+    // Another join starts while the friend's file is still being read: the file's start is
+    // refused after its record and folder were made.
+    let file = friends_file(&dir, "AP_1_P1_Bridge_slow.apemerald");
+    let by_file = tokio::spawn({
+        let app = app.clone();
+        async move { app.game_join_file(file).await }
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let started = app
+        .game_join(ADDRESS.into(), "Bridge".into(), "Fake Game".into())
+        .await
+        .unwrap();
+    let refused = by_file.await.unwrap().unwrap_err();
+    assert_eq!(refused, "pallago is already starting a game.");
+    let listed = app.games().await;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, started.id);
+    assert!(game_folders(&dir).iter().all(|id| *id == started.id), "{:?}", game_folders(&dir));
+}
+
+/// A friend's file is held to the same player-name rule as a typed name.
+#[tokio::test(start_paused = true)]
+async fn a_friends_file_with_a_name_pallago_refuses_is_refused() {
+    let dir = temp_dir("invited-reserved-name");
+    let flow = flow_app(&dir, Host::works(), rom_ready(&dir));
+    let message = flow
+        .app
+        .game_join_file(friends_file(&dir, "AP_1_P1_reserved_linked.apemerald"))
+        .await
+        .unwrap_err();
+    assert!(message.contains("is reserved"), "{message}");
+    assert!(flow.app.games().await.is_empty());
+    assert!(game_folders(&dir).is_empty());
 }
