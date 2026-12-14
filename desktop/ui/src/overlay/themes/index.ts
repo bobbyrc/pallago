@@ -1,6 +1,7 @@
 // The theme registry: theme id -> its four widget components. Adding a theme is one import and one entry.
 import type { Component } from "svelte";
 import type { CardsProps, MapProps, RecapProps, StuckProps } from "../types";
+import archipelago from "./archipelago";
 import plain from "./plain";
 
 export interface Theme {
@@ -13,6 +14,7 @@ export interface Theme {
 }
 
 export const themes: Record<string, Theme> = {
+  archipelago,
   plain,
 };
 

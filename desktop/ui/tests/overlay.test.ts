@@ -224,16 +224,17 @@ describe("Overlay screen", () => {
 
   it("opens from Home, turns on, and builds each widget's URL from its options", async () => {
     const fake = start();
+    const theme = resolveTheme(null);
     await fireEvent.click(await screen.findByRole("button", { name: /Stream overlay/ }));
     await fireEvent.click(await screen.findByRole("switch", { name: "Show the overlay to OBS" }));
-    expect(await screen.findByText("http://127.0.0.1:38291/overlay/cards?theme=plain")).toBeTruthy();
+    expect(await screen.findByText(`http://127.0.0.1:38291/overlay/cards?theme=${theme}`)).toBeTruthy();
     expect(screen.getByText("Suggested size: 440 × 420")).toBeTruthy();
-    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Plain", "Plain", "Plain", "Plain"]);
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(Array(4).fill(Object.values(themes).map((t) => t.name)).flat());
     await fireEvent.click(screen.getByRole("checkbox", { name: "Show filler items" }));
-    expect(await screen.findByText("http://127.0.0.1:38291/overlay/cards?theme=plain&filler=1")).toBeTruthy();
-    expect(fake.calls.find((c) => c.method === "overlaySetWidget")?.args).toEqual(["cards", { theme: "plain", options: { filler: "1" } }]);
+    expect(await screen.findByText(`http://127.0.0.1:38291/overlay/cards?theme=${theme}&filler=1`)).toBeTruthy();
+    expect(fake.calls.find((c) => c.method === "overlaySetWidget")?.args).toEqual(["cards", { theme, options: { filler: "1" } }]);
     await fireEvent.click(screen.getByRole("button", { name: "Copy the Multiworld map URL" }));
-    expect(fake.calls.find((c) => c.method === "copyText")?.args).toEqual(["http://127.0.0.1:38291/overlay/map?theme=plain"]);
+    expect(fake.calls.find((c) => c.method === "copyText")?.args).toEqual([`http://127.0.0.1:38291/overlay/map?theme=${theme}`]);
     await fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     await fireEvent.click(screen.getByRole("button", { name: "Show recap" }));
     expect(await screen.findByRole("button", { name: "Hide recap" })).toBeTruthy();
