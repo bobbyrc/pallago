@@ -70,15 +70,15 @@ export function filterRegions(regions: RegionView[], filter: TrackerFilter): Reg
 
 /** Newest first, one minute apart, the newest a minute ago. */
 export function emeraldActivity(now: number): ActivityView[] {
-  const entries: [ActivityView["kind"], string, string][] = [
-    ["received", "Hyper Potion", "Bridge"],
-    ["sent", "Ice Beam", "Mara"],
-    ["received", "Potion", "Server"],
-    ["sent", "Hookshot", "Mara"],
-    ["received", "Rare Candy", "Mara"],
+  const entries: [ActivityView["kind"], string, string, ActivityView["itemKind"]][] = [
+    ["received", "Hyper Potion", "Bridge", "useful"],
+    ["sent", "Ice Beam", "Mara", "useful"],
+    ["received", "Potion", "Server", "other"],
+    ["sent", "Hookshot", "Mara", "progression"],
+    ["received", "Rare Candy", "Mara", "progression"],
   ];
-  return entries.map(([kind, item, otherPlayer], i) => ({
-    id: entries.length - i, kind, item, otherPlayer, atMs: now - (i + 1) * 60_000,
+  return entries.map(([kind, item, otherPlayer, itemKind], i) => ({
+    id: entries.length - i, kind, item, otherPlayer, atMs: now - (i + 1) * 60_000, itemKind,
   }));
 }
 

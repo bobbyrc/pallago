@@ -25,6 +25,8 @@ pub enum Event {
     Overlay(OverlayView),
     // recipes:
     Recipe(RecipeView),
+    // polish:
+    Moment(Moment),
 }
 
 pub trait EventSink: Send + Sync + 'static {
@@ -99,6 +101,21 @@ pub struct ActivityView {
     pub other_player: String,
     /// Unix time in milliseconds.
     pub at_ms: i64,
+    // polish:
+    /// The item's class, so a key item's entry can be highlighted.
+    pub item_kind: ItemKind,
+}
+
+// polish:
+/// Something worth celebrating that just happened, sent once. Never sent for items or a goal the
+/// server re-sends after a reconnect, nor for a room that was already finished when opened.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Moment {
+    /// A progression item reached this slot.
+    KeyItem { item: String, from: String, item_kind: ItemKind },
+    /// This slot reached its goal while connected. Figures are the overlay's session statistics.
+    Goal { game: String, slot_name: String, checks: usize, total: usize, items_sent: usize },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -784,4 +801,34 @@ pub struct RecipeRemoval {
     pub left: Vec<RecipeLeft>,
     /// Why the undo program couldn't run, when it couldn't.
     pub problem: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn moments_serialize_with_camel_case_fields() {
+        let key = Event::Moment(Moment::KeyItem {
+            item: "Surf".into(),
+            from: "Mara".into(),
+            item_kind: ItemKind::Progression,
+        });
+        assert_eq!(
+            serde_json::to_value(&key).unwrap(),
+            json!({"kind": "moment", "value": {"kind": "keyItem", "item": "Surf", "from": "Mara", "itemKind": "progression"}})
+        );
+        let goal = Event::Moment(Moment::Goal {
+            game: "Pokemon Emerald".into(),
+            slot_name: "Bridge".into(),
+            checks: 3,
+            total: 4,
+            items_sent: 2,
+        });
+        assert_eq!(
+            serde_json::to_value(&goal).unwrap(),
+            json!({"kind": "moment", "value": {"kind": "goal", "game": "Pokemon Emerald", "slotName": "Bridge", "checks": 3, "total": 4, "itemsSent": 2}})
+        );
+    }
 }

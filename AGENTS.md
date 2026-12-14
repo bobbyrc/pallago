@@ -1,4 +1,4 @@
-# Agent guide: Pallago
+# Agent guide: pallago
 
 A cross-platform Archipelago client and tracker for macOS, Windows and Linux: a Rust and Tauri 2
 app plus a bundled Python helper that runs Archipelago and Universal Tracker. Read `README.md` for
@@ -70,14 +70,14 @@ re-litigate one.
   match it exactly. The setup is in `docs/superpowers/plans/2026-12-12-installers.md`.
 - **RetroArch needs the core's `.info` file as well as the core.** Without it, RetroArch 1.22.2
   crashes on the `GET_STATUS` network command (fixed upstream in libretro/RetroArch#18585, not yet
-  released). Flatpak and distro builds ship their own read-only info files, so Pallago installs it
+  released). Flatpak and distro builds ship their own read-only info files, so pallago installs it
   only for the other builds. The folders in `platform.rs` are measured on real installs by
   `retroarch-paths.yml`; change them only with that workflow green.
-- **RetroArch ignores a single `QUIT`** while `quit_press_twice` is on, so Pallago sends it twice.
+- **RetroArch ignores a single `QUIT`** while `quit_press_twice` is on, so pallago sends it twice.
 - **Pins:** change versions in `helper/pins.env`. Editing pins, the helper or the runtime scripts
   makes the next installer build rebuild the runtime, which takes minutes.
 - **On macOS, RetroArch starts through LaunchServices (`open`), so macOS charges its file access to
-  RetroArch, not Pallago (issue #7).**
+  RetroArch, not pallago (issue #7).**
 - **Tests write only to temp dirs and bind 127.0.0.1.**
 - **In Python tests, never call `readline()` on a child's stdout and then `communicate()`.**
   `communicate()` reads the raw pipe and drops what `readline()` had buffered (issue #11). Use
@@ -108,3 +108,4 @@ re-litigate one.
 - macOS jobs run on a self-hosted Mac; Windows and Linux jobs run on GitHub-hosted runners. The
   repository is public, so never add workflow triggers that run untrusted code without approval,
   such as `pull_request_target`.
+- The name is written 'pallago', lowercase, in user-facing text (screens, messages, docs prose). Code identifiers, crate and type names, paths and bundle names are not user-facing text.

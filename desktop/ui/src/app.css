@@ -148,7 +148,7 @@ button, input, select { font: inherit; color: inherit; }
 
 .label { font-size: 11px; color: var(--muted); }
 
-.tile { background: linear-gradient(135deg, var(--tile-top), var(--tile-bottom)); flex: none; }
+.tile { flex: none; }
 
 .list { background: var(--window); border: 1px solid var(--separator); border-radius: 10px; }
 .list > * + * { border-top: 1px solid var(--separator); }
@@ -159,9 +159,136 @@ button, input, select { font: inherit; color: inherit; }
 }
 
 .spinner {
-  display: inline-block; width: 14px; height: 14px; flex: none;
-  border: 2px solid var(--track); border-top-color: var(--muted); border-radius: 50%;
+  display: inline-block; width: 14px; height: 14px; flex: none; border-radius: 50%;
+  background: conic-gradient(from 90deg, var(--track) 0 18%, var(--cyan) 45%, var(--green) 75%, var(--lime));
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
   animation: spin 0.8s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
+
+/* ===================== polish: the visual system (see src/lib/README.md) ===================== */
+
+:root {
+  /* Brand colours, from the logo. For chips, washes, borders, fills and celebrations; never body text. */
+  --blue: #1f8fe5;
+  --cyan: #22c3e6;
+  --orange: #f2811d;
+  --gold: #f5b62a;
+  --green: #18a077;
+  --lime: #7ed957;
+  --pink: #e0528a;
+  --violet: #7a5cd6;
+  /* Depth: resting cards, and anything lifted by hover or floating above the screen. */
+  --shadow-rest: 0 1px 2px rgb(60 40 10 / 0.06), 0 6px 18px rgb(60 40 10 / 0.08);
+  --shadow-lift: 0 2px 4px rgb(60 40 10 / 0.08), 0 14px 32px rgb(60 40 10 / 0.14);
+  /* Timing: press, hover and small changes, screen changes and large moves. */
+  --dur-fast: 120ms;
+  --dur-base: 220ms;
+  --dur-slow: 350ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  /* The main action on hover: one step further from its text colour, so contrast only grows. */
+  --button-hover: color-mix(in srgb, var(--button) 86%, #000);
+  /* The drifting background colour's strength: the most it may tint behind muted text and still keep 4.5:1. */
+  --drift: 0.12;
+}
+:root[data-appearance="dark"] {
+  --shadow-rest: 0 1px 2px rgb(0 0 0 / 0.3), 0 6px 18px rgb(0 0 0 / 0.25);
+  --shadow-lift: 0 2px 4px rgb(0 0 0 / 0.35), 0 16px 36px rgb(0 0 0 / 0.45);
+  --button-hover: color-mix(in srgb, var(--button) 82%, #fff);
+  --drift: 0.22;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-appearance="light"]) {
+    --shadow-rest: 0 1px 2px rgb(0 0 0 / 0.3), 0 6px 18px rgb(0 0 0 / 0.25);
+    --shadow-lift: 0 2px 4px rgb(0 0 0 / 0.35), 0 16px 36px rgb(0 0 0 / 0.45);
+    --button-hover: color-mix(in srgb, var(--button) 82%, #fff);
+    --drift: 0.22;
+  }
+}
+
+/* Colour pairs: each destination owns one. Set on an element, they give its children --c and --c2. */
+.pair-join { --c: var(--blue); --c2: var(--cyan); }
+.pair-host { --c: var(--orange); --c2: var(--gold); }
+.pair-player-file { --c: var(--green); --c2: var(--lime); }
+.pair-library { --c: var(--violet); --c2: var(--blue); }
+.pair-overlay { --c: var(--pink); --c2: var(--orange); }
+
+/* Hover, press and focus for the shared controls. The focus ring above stays as it is. */
+.accent-button {
+  transition: background-color var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+.accent-button:hover:not(:disabled) {
+  background: var(--button-hover);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--button) 35%, transparent);
+}
+.accent-button:active:not(:disabled) { opacity: 1; transform: scale(0.97); }
+
+.plain { transition: transform var(--dur-fast) var(--ease-out); }
+.plain:active:not(:disabled) { transform: scale(0.97); }
+
+.card {
+  box-shadow: var(--shadow-rest);
+  transition: transform var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out),
+    border-color var(--dur-base) var(--ease-out);
+}
+button.card:hover:not(:disabled), a.card:hover { transform: translateY(-2px); box-shadow: var(--shadow-lift); }
+button.card:active:not(:disabled), a.card:active { transform: scale(0.985); transition-duration: var(--dur-fast); }
+
+.field { transition: border-color var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out); }
+.field:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 45%, var(--separator)); }
+.field:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+
+input[type="checkbox"]:not([role="switch"]) {
+  accent-color: var(--accent);
+  transition: transform var(--dur-fast) var(--ease-spring);
+}
+input[type="checkbox"]:not([role="switch"]):hover:not(:disabled) { transform: scale(1.08); }
+input[type="checkbox"]:not([role="switch"]):active:not(:disabled) { transform: scale(0.92); }
+
+/* The icon chip: a brand-coloured square that tips and grows when its card is hovered. */
+.tile {
+  background: linear-gradient(150deg, var(--c2, var(--tile-top)), var(--c, var(--tile-bottom)));
+  box-shadow: 0 6px 14px color-mix(in srgb, var(--c, var(--tile-bottom)) 40%, transparent),
+    inset 0 1px 0 rgb(255 255 255 / 0.4);
+  transition: transform var(--dur-slow) var(--ease-spring);
+}
+
+/* Particles (lib/particles.ts): transform and opacity only, removed when they finish. */
+.particle { position: fixed; pointer-events: none; z-index: 60; will-change: transform, opacity; }
+.particle.spark { width: 7px; height: 7px; border-radius: 50%; animation: spark var(--d, 0.8s) var(--ease-out) forwards; }
+.particle.ring {
+  width: 20px; height: 20px; border-radius: 50%; border: 3px solid var(--gold);
+  animation: ring-out 0.8s var(--ease-out) forwards;
+}
+.particle.confetti {
+  top: -20px; width: 9px; height: 14px; border-radius: 2px;
+  animation: rain var(--d, 3s) linear var(--dl, 0s) forwards;
+}
+@keyframes spark {
+  0% { opacity: 1; transform: translate(0, 0) scale(1); }
+  100% { opacity: 0; transform: translate(var(--x), var(--y)) scale(0.2); }
+}
+@keyframes ring-out { to { transform: scale(14); opacity: 0; } }
+@keyframes rain { to { transform: translate(var(--x), 110vh) rotate(var(--r)); } }
+
+/* Shared keyframes for the moments and lists. */
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+@keyframes pop { 0% { transform: scale(0.3) rotate(-40deg); } 100% { transform: none; } }
+@keyframes turn { to { --angle: 360deg; } }
+@property --angle { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+
+/* Always-on motion waits while the window is hidden. */
+.window-hidden *, .window-hidden *::before, .window-hidden *::after { animation-play-state: paused !important; }
+
+/* Reduce motion: nothing moves. Colour, depth and hover styling stay; the spinner keeps its slow turn. */
+@media (prefers-reduced-motion: reduce) {
+  *:not(.spinner), *::before, *::after {
+    animation: none !important;
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
+  }
+}

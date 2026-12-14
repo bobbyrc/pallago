@@ -96,7 +96,7 @@ impl AvailabilityNote {
     pub const WORKING: &'static str = "Working out what's available…";
     pub const MISSING_HELPER: &'static str =
         "Can't show what's available: the availability helper isn't installed.";
-    pub const NO_ADAPTER: &'static str = "Pallago can't tell what's available in this game yet.";
+    pub const NO_ADAPTER: &'static str = "pallago can't tell what's available in this game yet.";
     pub const OPTED_OUT: &'static str =
         "This game's authors ask trackers not to show what's available.";
     pub const FAILED: &'static str = "Couldn't work out what's available for this game.";
@@ -313,7 +313,7 @@ mod tests {
     fn notes_for_reasons() {
         assert_eq!(
             AvailabilityNote::for_reason("unknown_game"),
-            "Pallago can't tell what's available in this game yet."
+            "pallago can't tell what's available in this game yet."
         );
         assert_eq!(
             AvailabilityNote::for_reason("opted_out"),

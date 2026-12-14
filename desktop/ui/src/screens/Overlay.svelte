@@ -61,7 +61,7 @@
       <Tile size={40} />
       <div>
         <h1 class="rounded">Stream overlay</h1>
-        <p class="subtitle">Put your room on stream: OBS shows each widget as a web page from Pallago.</p>
+        <p class="subtitle">Put your room on stream: OBS shows each widget as a web page from pallago.</p>
       </div>
     </div>
 

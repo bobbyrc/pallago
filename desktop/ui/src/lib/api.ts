@@ -21,7 +21,9 @@ export type PallagoEvent =
   // overlay:
   | { kind: "overlay"; value: OverlayView }
   // recipes:
-  | { kind: "recipe"; value: RecipeView };
+  | { kind: "recipe"; value: RecipeView }
+  // polish:
+  | { kind: "moment"; value: Moment };
 
 // ---------- Session and tracker ----------
 
@@ -64,7 +66,18 @@ export interface ActivityView {
   otherPlayer: string;
   /** Unix time in milliseconds. */
   atMs: number;
+  // polish:
+  /** The item's class, so a key item's entry can be highlighted. */
+  itemKind: ItemKind;
 }
+
+// polish:
+/** Something worth celebrating that just happened, sent once. Never sent for items or a goal the
+ * server re-sends after a reconnect, nor for a room that was already finished when opened. */
+export type Moment =
+  | { kind: "keyItem"; item: string; from: string; itemKind: ItemKind }
+  /** Figures are the overlay's session statistics. */
+  | { kind: "goal"; game: string; slotName: string; checks: number; total: number; itemsSent: number };
 
 export interface SessionView {
   status: ConnectionStatus;

@@ -54,7 +54,7 @@ test("join a room, use the tracker, disconnect", async ({ page }) => {
 
 test("make a player file", async ({ page }) => {
   await page.goto("/?delay=20");
-  await tabTo(page, page.getByRole("button", { name: "Make my player file" }));
+  await tabTo(page, page.getByRole("button", { name: "Player file" }));
   await page.keyboard.press("Enter");
   await tabTo(page, page.getByRole("searchbox", { name: "Search games" }));
   await page.keyboard.type("emer");

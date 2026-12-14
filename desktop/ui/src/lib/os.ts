@@ -11,6 +11,6 @@ export function currentOs(search = typeof location === "undefined" ? "" : locati
 /** The firewall sentence the host screen adds for a game on this computer; macOS needs none. */
 export const FIREWALL: Record<Os, string> = {
   macos: "",
-  windows: "If Windows asks whether to allow Pallago through its firewall, allow it.",
+  windows: "If Windows asks whether to allow pallago through its firewall, allow it.",
   linux: "If a firewall is on, open port 38281.",
 };

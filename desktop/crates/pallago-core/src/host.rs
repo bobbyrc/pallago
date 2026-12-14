@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
-pub const MISSING_HELPER: &str = "Pallago can't host games: its hosting helper isn't installed.";
+pub const MISSING_HELPER: &str = "pallago can't host games: its hosting helper isn't installed.";
 pub const FAILED: &str = "Something went wrong creating the game.";
 
 pub fn server_stopped(os: Os) -> String {
@@ -590,7 +590,7 @@ mod tests {
 
     const WORKSPACE: &str = "/tmp/hosted";
     const DEADLINE: Duration = Duration::from_secs(120);
-    const PLAYERS_LINE: &str = r#"{"event":"players","players":[{"file":"/p/ash.yaml","name":"Ash","game":"Pokemon Emerald"},{"file":"/p/misty.yaml","name":"Misty","game":"Pokemon Emerald"}],"problems":[{"file":"/p/bad.yaml","message":"bad.yaml isn't a player file Pallago can read."}]}"#;
+    const PLAYERS_LINE: &str = r#"{"event":"players","players":[{"file":"/p/ash.yaml","name":"Ash","game":"Pokemon Emerald"},{"file":"/p/misty.yaml","name":"Misty","game":"Pokemon Emerald"}],"problems":[{"file":"/p/bad.yaml","message":"bad.yaml isn't a player file pallago can read."}]}"#;
     const GENERATED_LINE: &str = r#"{"event":"generated","path":"/tmp/hosted/g/AP_1.zip"}"#;
 
     /// Hands out the queued launches in order (an empty queue means the helper isn't installed)
@@ -701,7 +701,7 @@ mod tests {
         assert_eq!(names(&svc), ["Ash", "Misty"]);
         assert_eq!(
             svc.view().problems,
-            ["bad.yaml isn't a player file Pallago can read."]
+            ["bad.yaml isn't a player file pallago can read."]
         );
         assert_eq!(phase(&svc), HostPhase::Collecting);
         svc.add(vec![PathBuf::from("/p/ash.yaml")]).await; // already added: no launch

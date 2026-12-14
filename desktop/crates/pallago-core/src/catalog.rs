@@ -71,7 +71,7 @@ impl CatalogError {
     pub fn message(&self) -> String {
         match self {
             CatalogError::MissingHelper => {
-                "Pallago's copy of Archipelago isn't installed, so it can't make player files."
+                "pallago's copy of Archipelago isn't installed, so it can't make player files."
                     .to_string()
             }
             CatalogError::Rejected(text) => text.clone(),

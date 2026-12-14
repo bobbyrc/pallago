@@ -53,7 +53,7 @@ def read_players(path: str) -> list[tuple[str, str]]:
         with open(path, encoding="utf-8-sig") as f:
             docs = [d for d in yaml.safe_load_all(f) if d is not None]
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
-        raise HostError(f"{label} isn't a player file Pallago can read.")
+        raise HostError(f"{label} isn't a player file pallago can read.")
     if not docs:
         raise HostError(f"{label} is empty.")
     players = []
@@ -80,7 +80,7 @@ def inspect(files: list[str], games: set[str]) -> dict:
             found = read_players(path)
             for name, game in found:
                 if game != "Random game" and game not in games:
-                    raise HostError(f"{os.path.basename(path)} is for {game}, a game Pallago doesn't have.", name)
+                    raise HostError(f"{os.path.basename(path)} is for {game}, a game pallago doesn't have.", name)
         except HostError as e:
             problems.append({"file": path, "message": e.message})
             continue

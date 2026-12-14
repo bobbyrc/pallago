@@ -10,6 +10,8 @@ import type {
   OverlayView,
   // recipes:
   RecipeRemoval, RecipeRow, RecipeView,
+  // polish:
+  Moment,
 } from "../api";
 import { FAKE_OVERLAY_CHANNEL } from "../../overlay/fakeFeed";
 import { emeraldActivity, emeraldChat, emeraldHints, emeraldItems, emeraldRegions, filterRegions } from "./sample";
@@ -80,7 +82,7 @@ export class Fake {
     const regions = emeraldRegions({ finished: s === "finished" });
     const availability: SessionView["availability"] =
       s === "working" ? { kind: "working" }
-        : s === "off" ? { kind: "off", note: "Pallago can't tell what's available in this game yet." }
+        : s === "off" ? { kind: "off", note: "pallago can't tell what's available in this game yet." }
           : s === "finished" ? { kind: "off", note: "" }
             : { kind: "ready" };
     this.sessionFilter = availability.kind === "ready" ? "available" : "left";
@@ -106,6 +108,26 @@ export class Fake {
   private refilter() {
     this.session = { ...this.session, filter: this.sessionFilter, regions: filterRegions(this.allRegions, this.sessionFilter) };
     this.emit({ kind: "session", value: this.session });
+  }
+
+  // polish:
+  /** Plays a moment, as the core sends one. */
+  moment(value: Moment) {
+    this.emit({ kind: "moment", value });
+  }
+
+  // polish:
+  /** A sample moment by name, for `?moment=` and the tests: keyItem, keyItems (five at once), or goal. */
+  playMoment(name: string) {
+    const keys: [string, string][] = [["Surf", "Mara"], ["Mach Bike", "Jun"], ["Devon Scope", "Sam"], ["Hookshot", "Mara"], ["Lamp", "Jun"]];
+    const key = ([item, from]: [string, string]) => this.moment({ kind: "keyItem", item, from, itemKind: "progression" });
+    if (name === "keyItem") key(keys[0]);
+    else if (name === "keyItems") keys.forEach(key);
+    else if (name === "goal") {
+      const s = this.session;
+      this.moment({ kind: "goal", game: s.game || "Pokemon Emerald", slotName: s.slotName || "Bridge",
+        checks: s.totalCount || 194, total: s.totalCount || 194, itemsSent: 87 });
+    }
   }
 
   /** Stops every pending scripted step. */
@@ -207,7 +229,7 @@ export class Fake {
 
       async catalogGames() {
         await fake.wait(1, "catalog");
-        if (s === "catalogError") throw new Error("Pallago's copy of Archipelago isn't installed, so it can't make player files.");
+        if (s === "catalogError") throw new Error("pallago's copy of Archipelago isn't installed, so it can't make player files.");
         return GAMES;
       },
       async gameOptions(game) {
@@ -292,7 +314,7 @@ export class Fake {
       async playOpen(path) {
         fake.record("playOpen", [path]);
         await fake.wait(1, "open");
-        if (s === "openError") throw new Error("This file isn't a patch Pallago can read.");
+        if (s === "openError") throw new Error("This file isn't a patch pallago can read.");
         // As the app does, reopening the same file keeps the run's state (Play comes back when RetroArch closes).
         const kept = fake.playView?.patch.path === path ? fake.playView : null;
         fake.playView = { ...initialPlay(s, path), ...(kept && { steps: kept.steps, running: kept.running, retroarchClosed: kept.retroarchClosed }) };
@@ -324,7 +346,7 @@ export class Fake {
         fake.updateRow("rom", false, "Checking…");
         await fake.wait(1, "rom");
         if (s === "wrongRom") {
-          fake.updateRow("rom", false, "Your own copy of the game. Pallago asks once and remembers it.");
+          fake.updateRow("rom", false, "Your own copy of the game. pallago asks once and remembers it.");
           throw new Error("That isn't the Pokemon Emerald ROM this patch needs. Choose the USA/Europe version.");
         }
         fake.updateRow("rom", true, path.split(/[\\/]/).pop() ?? path);
@@ -528,7 +550,7 @@ export class Fake {
           add: loaderTooOld ? [] : MOD_FILES,
           replace: [],
           runs: loaderTooOld ? [] : [SMAPI_RUN],
-          notes: loaderTooOld ? ["Your own mod loader (version 3.18.6) is too old for the Archipelago mod. Pallago won't change it: update it yourself."] : [],
+          notes: loaderTooOld ? ["Your own mod loader (version 3.18.6) is too old for the Archipelago mod. pallago won't change it: update it yourself."] : [],
         };
       },
       async recipeInstall(id) {
@@ -702,12 +724,12 @@ function initialPlay(scenario: string, path: string): PlayView {
   };
   const ready = ["ready", "launchFails", "launch", "retroarchClosed"].includes(scenario);
   const checklist: ChecklistItem[] = unsupported
-    ? [{ row: "unsupported", done: false, title: `Pallago can't start ${patch.game} yet`, detail: "You can still join the room to follow your checks." }]
+    ? [{ row: "unsupported", done: false, title: `pallago can't start ${patch.game} yet`, detail: "You can still join the room to follow your checks." }]
     : [
       ...(patch.server === "" ? [{ row: "roomAddress" as const, done: false, title: "Room address", detail: "Your host can tell you this, for example archipelago.gg:38281." }] : []),
       { row: "retroArch", done: ready, title: "RetroArch", detail: ready ? "Found" : "The emulator that runs the game. It's free." },
       { row: "core", done: ready, title: "mGBA for RetroArch", detail: ready ? "Installed" : "The part of RetroArch that plays Game Boy Advance games." },
-      { row: "rom", done: ready, title: `Your ${patch.game} ROM`, detail: ready ? "Pokemon - Emerald Version (USA, Europe).gba" : "Your own copy of the game. Pallago asks once and remembers it." },
+      { row: "rom", done: ready, title: `Your ${patch.game} ROM`, detail: ready ? "Pokemon - Emerald Version (USA, Europe).gba" : "Your own copy of the game. pallago asks once and remembers it." },
     ];
   return { patch, checklist, canPlay: checklist.every((i) => i.done), steps: [], running: false, retroarchClosed: false };
 }
@@ -869,7 +891,7 @@ export function initialCommunity(scenario: string): CommunityView {
     installed.push({ ...world("Time Rifters", "1.0.2"), repo: "johnny1754/TimeRifters-Archipelago", listId: "timerifters", update: "1.0.13",
       error: "Could not load world WorldSource(path='timerifters.apworld', is_zip=True, relative=False):\nTraceback (most recent call last):\n  File \"worlds/__init__.py\", line 63, in load\n    importlib.import_module(f\".{self.name}\", \"worlds\")\nModuleNotFoundError: No module named 'worlds.timerifters.Options'" });
     installed.push({ ...world("broken", null), path: "/home/player/.local/share/Pallago/worlds-disabled/broken.apworld",
-      error: "This isn't a valid game file. Pallago moved it to /home/player/.local/share/Pallago/worlds-disabled/broken.apworld so your other games still load." });
+      error: "This isn't a valid game file. pallago moved it to /home/player/.local/share/Pallago/worlds-disabled/broken.apworld so your other games still load." });
   }
   const list: CommunityView["list"] = scenario === "communityOffline"
     ? { kind: "failed", message: "Couldn't download the community list. Check your connection and try again." }
@@ -912,7 +934,7 @@ const SMAPI_RUN = {
 
 const RECIPE_ID = "stardew-valley";
 const known = (id: string) => {
-  if (id !== RECIPE_ID) throw new Error("Pallago has no recipe for that game.");
+  if (id !== RECIPE_ID) throw new Error("pallago has no recipe for that game.");
 };
 
 const baseRecipe = (): RecipeView => ({
@@ -921,11 +943,11 @@ const baseRecipe = (): RecipeView => ({
 });
 
 /** Found, not set up: the default. `folder` is the game folder the player chose, if any. */
-function foundView(folder = FOLDER, loaderDetail = "Pallago installs it when you set up."): RecipeView {
+function foundView(folder = FOLDER, loaderDetail = "pallago installs it when you set up."): RecipeView {
   const rows: RecipeRow[] = [
     { kind: "folder", done: true, title: "Game folder", detail: folder },
     { kind: "loader", done: false, title: "Mod loader", detail: loaderDetail },
-    { kind: "mod", done: false, title: "Archipelago mod", detail: "Pallago downloads it and checks it when you set up." },
+    { kind: "mod", done: false, title: "Archipelago mod", detail: "pallago downloads it and checks it when you set up." },
   ];
   return { ...baseRecipe(), folder, rows };
 }
@@ -936,7 +958,7 @@ function readyView(): RecipeView {
     ...baseRecipe(), status: { kind: "ready" }, setUp: true, address: "archipelago.gg:38281", slot: "Farmer",
     rows: [
       { kind: "folder", done: true, title: "Game folder", detail: FOLDER },
-      { kind: "loader", done: true, title: "Mod loader", detail: "Installed by Pallago" },
+      { kind: "loader", done: true, title: "Mod loader", detail: "Installed by pallago" },
       { kind: "mod", done: true, title: "Archipelago mod", detail: "Downloaded, checked and installed" },
     ],
   };
@@ -947,14 +969,14 @@ function initialRecipe(scenario: string): RecipeView {
   if (scenario === "recipeNotFound") {
     return {
       ...baseRecipe(), status: { kind: "notFound" }, folder: null,
-      rows: [{ kind: "folder", done: false, title: "Game folder", detail: "Pallago couldn't find Stardew Valley. Choose the folder it's installed in." }],
+      rows: [{ kind: "folder", done: false, title: "Game folder", detail: "pallago couldn't find Stardew Valley. Choose the folder it's installed in." }],
     };
   }
   if (scenario === "recipeReady") return readyView();
   if (scenario === "recipeMismatch") {
     return {
       ...baseRecipe(), folder: null, rows: [],
-      status: { kind: "mismatch", message: "The recipe is for version 7.* of Archipelago's Stardew Valley world; this Pallago has 8.0.1." },
+      status: { kind: "mismatch", message: "The recipe is for version 7.* of Archipelago's Stardew Valley world; this pallago has 8.0.1." },
     };
   }
   if (scenario === "recipeLoaderTooOld") {

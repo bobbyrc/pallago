@@ -39,8 +39,8 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 use uuid::Uuid;
 
-const NO_HELPER_PATCH: &str = "Pallago's helper isn't installed, so it can't read patch files.";
-const GENERIC_PLAY_ERROR: &str = "Something went wrong inside Pallago.";
+const NO_HELPER_PATCH: &str = "pallago's helper isn't installed, so it can't read patch files.";
+const GENERIC_PLAY_ERROR: &str = "Something went wrong inside pallago.";
 const LOOK_UP_PROBLEM: &str = "That doesn't look like a room link. It should look like https://archipelago.gg/room/… or archipelago.gg:38281.";
 const ROOM_SILENT: &str =
     "The room didn't answer. Check the address with your host, then try again.";
@@ -395,6 +395,11 @@ impl Inner {
         self.emit_session();
         // overlay:
         self.overlay_tick();
+        // polish: moments go after the snapshot, so the screens already show the item or the goal.
+        let moments = std::mem::take(&mut lock(&self.store).moments);
+        for moment in moments {
+            self.sink.emit(Event::Moment(moment));
+        }
     }
 
     /// Remembers the room once the first join of it reaches Connected.
@@ -756,7 +761,7 @@ impl Inner {
             .as_ref()
             .and_then(|open| open.setup.retroarch.clone());
         let Some(retroarch) = retroarch else {
-            return Err("Pallago can't find RetroArch.".into());
+            return Err("pallago can't find RetroArch.".into());
         };
         let (program, args) = platform::open_retroarch_command(self.os, &retroarch);
         let mut child = std::process::Command::new(program)
@@ -1120,7 +1125,7 @@ impl Backend for App {
         let world = crate::community::inspect(std::io::Cursor::new(&bytes))?;
         let file = crate::community::install(&worlds, &bytes, &world).map_err(|e| {
             eprintln!("pallago: couldn't install {path}: {e}");
-            format!("Pallago couldn't save the game in {}.", worlds.display())
+            format!("pallago couldn't save the game in {}.", worlds.display())
         })?;
         let record = crate::community::InstalledRecord {
             game: world.game.clone().unwrap_or_else(|| world.package.clone()),
@@ -1147,14 +1152,14 @@ impl Backend for App {
         let in_worlds = parent.is_some() && parent == inner.worlds_dir;
         let in_disabled = parent.as_deref() == Some(inner.data_dir.join(DISABLED_WORLDS).as_path());
         let (Some(file), true) = (file, in_worlds || in_disabled) else {
-            return Err("Pallago only removes games from its own games folder.".to_string());
+            return Err("pallago only removes games from its own games folder.".to_string());
         };
         if !crate::room_link::is_world_file(&path) {
-            return Err("Pallago only removes games from its own games folder.".to_string());
+            return Err("pallago only removes games from its own games folder.".to_string());
         }
         fs::remove_file(&path).map_err(|e| {
             eprintln!("pallago: couldn't remove {}: {e}", path.display());
-            format!("Pallago couldn't remove {file}.")
+            format!("pallago couldn't remove {file}.")
         })?;
         if in_worlds {
             inner.update_settings(|s| {
@@ -1270,7 +1275,7 @@ struct OverlayRuntime {
 }
 
 const OVERLAY_PREVIEW_OFF: &str = "Turn the overlay on to preview it.";
-const OVERLAY_NO_PAGES: &str = "This copy of Pallago has no overlay pages to serve.";
+const OVERLAY_NO_PAGES: &str = "This copy of pallago has no overlay pages to serve.";
 
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -1568,7 +1573,7 @@ impl Inner {
 /// Where Pallago moves `.apworld` files that would stop Archipelago loading any game.
 const DISABLED_WORLDS: &str = "worlds-disabled";
 const NO_ARCHIPELAGO: &str =
-    "Pallago's copy of Archipelago isn't installed, so it can't add games.";
+    "pallago's copy of Archipelago isn't installed, so it can't add games.";
 
 #[derive(Default)]
 struct CommunityState {
@@ -1597,7 +1602,7 @@ fn read_world_file(path: &Path) -> Result<Vec<u8>, String> {
     if too_big {
         return Err("That file is too big to be a game for Archipelago.".to_string());
     }
-    fs::read(path).map_err(|_| "Pallago couldn't read that file.".to_string())
+    fs::read(path).map_err(|_| "pallago couldn't read that file.".to_string())
 }
 
 fn unix_seconds(time: std::time::SystemTime) -> u64 {
@@ -1680,7 +1685,7 @@ async fn community_install(inner: &Arc<Inner>, id: &str) -> Result<api::Communit
         let mut state = lock(&inner.community);
         if let Some(game) = &state.busy {
             return Err(format!(
-                "Pallago is still installing {game}. Try again when it's done."
+                "pallago is still installing {game}. Try again when it's done."
             ));
         }
         state.busy = Some(release.game.clone());
@@ -1692,7 +1697,7 @@ async fn community_install(inner: &Arc<Inner>, id: &str) -> Result<api::Communit
         let file = crate::community::install(&worlds, &bytes, &world).map_err(|e| {
             eprintln!("pallago: couldn't install {}: {e}", release.id);
             format!(
-                "Pallago couldn't save {} in {}.",
+                "pallago couldn't save {} in {}.",
                 release.game,
                 worlds.display()
             )
@@ -1958,7 +1963,7 @@ impl Inner {
                 update: None,
                 list_id: None,
                 error: Some(format!(
-                    "{} Pallago moved it to {} so your other games still load.",
+                    "{} pallago moved it to {} so your other games still load.",
                     crate::community::NOT_A_WORLD,
                     path.display()
                 )),
@@ -2006,8 +2011,8 @@ impl Inner {
 mod tests {
     use super::*;
     use crate::api::{
-        ChecklistItem, ChecklistRow, ConnectionStatus as Status, HostPhase, HostRoute, PlayView,
-        RoomPlayer, SessionView, StepState,
+        ChecklistItem, ChecklistRow, ConnectionStatus as Status, HostPhase, HostRoute, ItemKind,
+        Moment, PlayView, RoomPlayer, SessionView, StepState,
     };
     use crate::catalog::CatalogError;
     use crate::play_supervisor::LaunchStep;
@@ -2032,8 +2037,8 @@ mod tests {
     const ADDRESS: &str = "archipelago.gg:38281";
     const LOOK_UP_MESSAGE: &str = "That doesn't look like a room link. It should look like https://archipelago.gg/room/… or archipelago.gg:38281.";
     const NO_HELPER_CATALOG: &str =
-        "Pallago's copy of Archipelago isn't installed, so it can't make player files.";
-    const NO_HELPER_PATCH: &str = "Pallago's helper isn't installed, so it can't read patch files.";
+        "pallago's copy of Archipelago isn't installed, so it can't make player files.";
+    const NO_HELPER_PATCH: &str = "pallago's helper isn't installed, so it can't read patch files.";
     const CORE_INSTALL_FAILED: &str = "Couldn't install it automatically. Open RetroArch, choose Load Core, then Download a Core, and pick “Nintendo - Game Boy Advance (mGBA)”.";
     const RETROARCH: &str = "/fake/retroarch";
     // library: the MD5 of "library rom".
@@ -2143,6 +2148,62 @@ mod tests {
             .await;
         let widgets = settings::load(&dir.join("settings.json")).overlay_widgets;
         assert_eq!(widgets.keys().collect::<Vec<_>>(), ["cards"]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_key_item_reaches_the_screens_once_after_the_snapshot() {
+        let dir = temp_dir("app-moments");
+        let sink = Recorder::new();
+        let app = new_app(&dir, None, &sink, &Parts::new(&dir));
+        {
+            let mut state = lock(&app.inner.store);
+            *state = crate::session::make_base();
+            crate::session::apply(
+                &crate::packets::ServerPacket::PrintJson {
+                    kind: Some("ItemSend".into()),
+                    data: vec![],
+                    receiving: Some(1),
+                    item: Some(crate::packets::NetworkItem {
+                        item: 5,
+                        location: 10,
+                        player: 2,
+                        flags: 1,
+                    }),
+                    slot: None,
+                    team: None,
+                    message: None,
+                },
+                &mut state,
+                0,
+            );
+        }
+        app.inner.on_session_changed();
+        let events = lock(&sink.0).clone();
+        let session = events
+            .iter()
+            .position(|e| matches!(e, Event::Session(_)))
+            .unwrap();
+        let moment = events
+            .iter()
+            .position(|e| matches!(e, Event::Moment(_)))
+            .unwrap();
+        assert!(session < moment);
+        assert_eq!(
+            events[moment],
+            Event::Moment(Moment::KeyItem {
+                item: "Rare Candy".into(),
+                from: "Mara".into(),
+                item_kind: ItemKind::Progression,
+            })
+        );
+
+        app.inner.on_session_changed();
+        let moments = lock(&sink.0)
+            .iter()
+            .filter(|e| matches!(e, Event::Moment(_)))
+            .count();
+        assert_eq!(moments, 1);
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -3347,7 +3408,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             app.play_open_retroarch().await,
-            Err("Pallago can't find RetroArch.".to_string())
+            Err("pallago can't find RetroArch.".to_string())
         );
     }
 

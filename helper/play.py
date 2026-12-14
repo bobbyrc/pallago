@@ -82,7 +82,7 @@ def patch(patch_file: str, rom: str, output: str) -> None:
     from worlds.Files import AutoPatchRegister
     handler = AutoPatchRegister.get_handler(patch_file)
     if handler is None:
-        raise PlayError(f"Pallago can't patch {manifest['game']} games yet.")
+        raise PlayError(f"pallago can't patch {manifest['game']} games yet.")
     container = handler(patch_file)
     # Feed the player's ROM in directly instead of through host.yaml's rom_file setting.
     handler.source_data = rom_bytes

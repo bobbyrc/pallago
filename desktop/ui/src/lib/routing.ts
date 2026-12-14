@@ -33,3 +33,7 @@ export function afterStatusChange(destination: Destination | null, before: Conne
   const joined = after.kind === "connected" && before.kind !== "connected" && before.kind !== "reconnecting";
   return joined && destination && destination.kind !== "playerFile" ? null : destination;
 }
+
+// polish:
+/** Home's cards stay one equal row up to five; past that they fall into two even rows (six is three and three). */
+export const homeColumns = (cards: number) => (cards <= 5 ? cards : Math.ceil(cards / 2));

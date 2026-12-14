@@ -1,7 +1,7 @@
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logo/horizontal-light.png">
-    <img src="assets/logo/horizontal.png" alt="Pallago" width="360">
+    <img src="assets/logo/horizontal.png" alt="pallago" width="360">
   </picture>
 </h1>
 
@@ -9,7 +9,7 @@ A client and tracker for [Archipelago](https://archipelago.gg) multiworld random
 Windows and Linux.
 
 Archipelago ships no macOS build, and many of its games need BizHawk, which doesn't run on a Mac.
-Pallago aims to be one download: join a room, see what you've checked and what you can reach
+pallago aims to be one download: join a room, see what you've checked and what you can reach
 next, then patch your ROM and start the emulator, without installing Python or building anything.
 
 ## Status
@@ -25,7 +25,7 @@ Early, and not released yet.
 - **Make my player file** for any game the bundled Archipelago ships, including list, set and dict
   options such as starting items and excluded locations.
 - **Host a game** on archipelago.gg, with a share link, or on this computer: same Wi-Fi or a
-  forwarded port 38281, with an optional password. A game hosted here stops when Pallago quits.
+  forwarded port 38281, with an optional password. A game hosted here stops when pallago quits.
 - **Play a Pokémon Emerald patch.** A checklist covers RetroArch, its mGBA core, your ROM (plain or
   zipped, checked once and remembered) and the room address when the patch lacks one, with an
   optional room password. Play then patches the game, opens RetroArch, links it through the bridge
@@ -33,10 +33,10 @@ Early, and not released yet.
   arrive in game, and checks made in game show on the tracker. Closing RetroArch stops the link and
   brings Play back with Play again.
 - **Library:** every game Archipelago patches a ROM for, with whether your ROM is found and whether
-  Play supports it. Add ROM folders and Pallago finds the right base ROMs in them by checksum, also
+  Play supports it. Add ROM folders and pallago finds the right base ROMs in them by checksum, also
   inside zips, with a SNES or iNES header, or in another N64 byte order, so Play's ROM step fills in
   by itself. It only reads the folders; a ROM that needed unzipping or fixing is copied into
-  Pallago's own data folder. A Play button reopens the last patch for the game, or asks for one.
+  pallago's own data folder. A Play button reopens the last patch for the game, or asks for one.
 - **Community games:** from the Library, install `.apworld` games other players made, from the
   community list (github.com/silasary/apworlds, with search, an 18+ filter and updates) or from a file
   you open or drop. Every install asks first, because a community game is Python code that runs on
@@ -70,12 +70,12 @@ installer from a run of the [Windows signed build](.github/workflows/sign-window
 
 | OS | Package | Signing |
 |---|---|---|
-| macOS | `pallago.dmg`: drag Pallago to Applications. A universal app | Developer ID, notarized |
+| macOS | `pallago.dmg`: drag pallago to Applications. A universal app | Developer ID, notarized |
 | Windows | NSIS installer, per user, no admin needed | Azure Artifact Signing from `sign-windows.yml`; local builds are unsigned |
 | Linux | AppImage or `.deb` (glibc 2.35+, WebKitGTK 4.1) | Unsigned |
 
 Every package opens `.apemerald` patch files and bundles its own Python. Install
-[RetroArch](https://www.retroarch.com) yourself and bring your own ROM. Pallago installs the mGBA
+[RetroArch](https://www.retroarch.com) yourself and bring your own ROM. pallago installs the mGBA
 core for you. On Linux it finds the official RetroArch build, the Flatpak and distro packages. Play
 has been run with a real game on macOS only; Windows and Linux are checked in CI.
 
@@ -85,7 +85,7 @@ downloads of it.
 ## How it works
 
 ```
-Pallago (Tauri app: a native window that shows web-page screens)
+pallago (Tauri app: a native window that shows web-page screens)
 ├─ desktop/ui/                  Svelte screens, shown in the OS web view
 ├─ desktop/src-tauri/           window shell and Tauri commands (what the screens can call)
 ├─ desktop/crates/pallago-core  the logic in Rust: protocol client, session state,
@@ -208,7 +208,7 @@ jobs on the same Mac:
 | `python-xplat.yml` | The Python suites on Windows and Linux (`ci.yml` covers macOS) |
 | `runtime.yml` | Builds the portable Python runtime, moves it, and smoke-tests the copy |
 | `installers.yml` | Builds, installs, smoke-tests and uninstalls the Windows and Linux installers |
-| `retroarch-paths.yml` | Where real RetroArch builds look for cores and core info files, against Pallago's paths |
+| `retroarch-paths.yml` | Where real RetroArch builds look for cores and core info files, against pallago's paths |
 | `sign-windows.yml` | The signed Windows installer. Manual or `v*` tags only |
 
 The repository is public, so a pull request from an outside contributor runs no workflow until a
@@ -217,7 +217,7 @@ maintainer approves it.
 <!-- overlay: -->
 ## Stream overlay
 
-Pallago can put the room on stream. Home → **Stream overlay** turns on a small web server on
+pallago can put the room on stream. Home → **Stream overlay** turns on a small web server on
 `127.0.0.1:38291` (this computer only) that serves four widgets for OBS's Browser Source: item
 cards, a multiworld map, a stuck meter and a session recap. Each widget picks its own theme and
 options; **Preview** plays made-up items through them. The live feed behind them is documented in
