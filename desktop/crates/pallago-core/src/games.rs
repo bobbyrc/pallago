@@ -6,9 +6,12 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-const UNREADABLE: &str = "pallago couldn't read the shuffled game.";
-const NO_PATCH: &str = "The shuffled game has no file for this title.";
-const NOT_WRITTEN: &str = "pallago couldn't write the game's patch file.";
+pub(crate) const UNREADABLE: &str = "pallago couldn't read the shuffled game.";
+pub(crate) const NO_PATCH: &str = "The shuffled game is missing a file pallago needs.";
+pub(crate) const NOT_WRITTEN: &str = "pallago couldn't save a file the game needs.";
+
+/// The length of the ids pallago makes: lowercase hex, from a UUID.
+pub(crate) const ID_LEN: usize = 12;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -90,8 +93,18 @@ pub(crate) fn sorted(mut games: Vec<GameRecord>) -> Vec<GameRecord> {
     games
 }
 
-pub(crate) fn folder(data_dir: &Path, id: &str) -> PathBuf {
-    data_dir.join("games").join(id)
+/// The game's own folder. Only an id of the shape pallago makes gives one, so a record edited
+/// by hand ("../x", an absolute path) can never point a write or a delete outside `games/`.
+pub(crate) fn folder(data_dir: &Path, id: &str) -> Result<PathBuf, String> {
+    let made_here = id.len() == ID_LEN
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if made_here {
+        Ok(data_dir.join("games").join(id))
+    } else {
+        Err("pallago can't open this game's files.".into())
+    }
 }
 
 /// The seed in a generated game's name: `AP_123.zip` gives "123".
@@ -239,7 +252,7 @@ mod tests {
             ("AP_4711_P1_Bridge.apemerald", b"patch"),
         ]);
         fs::write(&zip, bytes).unwrap();
-        let folder = folder(&dir, "4711");
+        let folder = dir.join("games").join("4711");
         let patch = extract_patch(&zip, &folder).unwrap();
         assert_eq!(patch, folder.join("AP_4711_P1_Bridge.apemerald"));
         assert_eq!(fs::read(&patch).unwrap(), b"patch");

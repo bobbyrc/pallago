@@ -270,7 +270,7 @@ fn allow_asks(sink: &Recorder) -> usize {
 }
 
 fn game_folder(dir: &Path, id: &str) -> PathBuf {
-    games::folder(&dir.join("data"), id)
+    games::folder(&dir.join("data"), id).unwrap()
 }
 
 #[tokio::test(start_paused = true)]
@@ -846,4 +846,243 @@ async fn a_second_game_is_refused_while_one_is_starting() {
     assert!(second.is_err());
     assert_eq!(flow.app.games().await.len(), 1);
     flow.app.game_cancel().await;
+}
+
+/// A record whose id pallago never made: forget refuses it and nothing is written or deleted.
+#[tokio::test(start_paused = true)]
+async fn forget_refuses_ids_pallago_never_makes() {
+    let dir = temp_dir("flows-forget-bad-ids");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    let data = dir.join("data");
+    let outside = dir.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    // "../x" from games/ is data/x; the absolute id is a folder outside the data folder.
+    let sentinels = [
+        data.join("x").join("keep"),
+        outside.join("keep"),
+        data.join("games").join("a").join("b").join("keep"),
+    ];
+    for sentinel in &sentinels {
+        fs::create_dir_all(sentinel.parent().unwrap()).unwrap();
+        fs::write(sentinel, "keep").unwrap();
+    }
+    let ids = [
+        "../x".to_string(),
+        outside.to_string_lossy().into_owned(),
+        "a/b".to_string(),
+    ];
+    let records: Vec<games::GameRecord> = ids
+        .iter()
+        .map(|id| games::GameRecord {
+            id: id.clone(),
+            game: "Fake Game".into(),
+            start: crate::api::GameStart::Rom,
+            name: "Bridge".into(),
+            created_ms: 1,
+            played_ms: None,
+            done: 0,
+            total: 0,
+            zip: None,
+            password: String::new(),
+            port: None,
+        })
+        .collect();
+    games::save(&data.join("games.json"), &records).unwrap();
+    let before = fs::read(data.join("games.json")).unwrap();
+
+    for id in &ids {
+        assert!(flow.app.game_forget(id.clone()).await.is_err(), "{id}");
+        let target = dir.join("copy.yaml");
+        assert!(
+            flow.app
+                .game_save_settings(id.clone(), target.to_string_lossy().into_owned())
+                .await
+                .is_err(),
+            "{id}"
+        );
+    }
+
+    for sentinel in &sentinels {
+        assert!(sentinel.exists(), "{}", sentinel.display());
+    }
+    assert_eq!(fs::read(data.join("games.json")).unwrap(), before);
+}
+
+/// Continue never shuffles a remembered game again: its progress lives in the kept game.
+#[tokio::test(start_paused = true)]
+async fn a_game_whose_files_are_gone_says_so_and_is_not_shuffled_again() {
+    let dir = temp_dir("flows-zip-gone");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    find_recipe(&flow.app, &dir).await;
+    flow.app.recipe_install("fake".into()).await.unwrap();
+    let saved = flow
+        .app
+        .game_new(
+            "Fake Game".into(),
+            Some("fake".into()),
+            "Bridge".into(),
+            Map::new(),
+        )
+        .await
+        .unwrap();
+    wait_for_start(&flow.app, |v| v.done).await;
+    flow.app.shutdown();
+    fs::remove_file(game_folder(&dir, &saved.id).join("AP_4711.zip")).unwrap();
+
+    let second = flow_app(&dir, Host::works(), Vec::new());
+    second.app.game_start(saved.id.clone()).await.unwrap();
+    let view = wait_for_start(&second.app, |v| !v.running).await;
+
+    let shuffle = step_of(&view, StartStep::Shuffle);
+    assert_eq!(
+        shuffle.state,
+        StepState::Failed {
+            message: "This game's files are missing from this computer.".into()
+        }
+    );
+    assert_eq!(shuffle.fix, Some(StartFix::Forget));
+    assert!(second.launcher.host_calls("generate").is_empty());
+    assert!(second.launcher.host_calls("serve").is_empty());
+}
+
+/// How many times a start asked to replace another game on this computer.
+fn replace_asks(sink: &Recorder) -> usize {
+    lock(&sink.0)
+        .iter()
+        .filter(|e| matches!(e, Event::Start(v) if matches!(v.ask, Some(StartAsk::Replace { .. }))))
+        .count()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_start_leaves_nothing_running_to_ask_about() {
+    let dir = temp_dir("flows-fail-then-again");
+    let flow = flow_app(
+        &dir,
+        Host {
+            generate: Answer::Fails,
+            ..Host::works()
+        },
+        Vec::new(),
+    );
+    find_recipe(&flow.app, &dir).await;
+    let saved = flow
+        .app
+        .game_new(
+            "Fake Game".into(),
+            Some("fake".into()),
+            "Bridge".into(),
+            Map::new(),
+        )
+        .await
+        .unwrap();
+    wait_for_start(&flow.app, |v| !v.running).await;
+
+    // The same game again, then another one.
+    flow.app.game_start(saved.id.clone()).await.unwrap();
+    wait_for_start(&flow.app, |v| !v.running).await;
+    flow.app
+        .game_new(
+            "Fake Game".into(),
+            Some("fake".into()),
+            "Ash".into(),
+            Map::new(),
+        )
+        .await
+        .unwrap();
+    wait_for_start(&flow.app, |v| !v.running).await;
+
+    assert_eq!(replace_asks(&flow.sink), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cancelled_start_leaves_nothing_running_to_ask_about() {
+    let dir = temp_dir("flows-cancel-then-again");
+    let flow = flow_app(
+        &dir,
+        Host {
+            generate: Answer::Silent,
+            ..Host::works()
+        },
+        Vec::new(),
+    );
+    find_recipe(&flow.app, &dir).await;
+    let saved = flow
+        .app
+        .game_new(
+            "Fake Game".into(),
+            Some("fake".into()),
+            "Bridge".into(),
+            Map::new(),
+        )
+        .await
+        .unwrap();
+    let shuffling = |v: &StartView| step_of(v, StartStep::Shuffle).state == StepState::Running;
+    wait_for_start(&flow.app, shuffling).await;
+    flow.app.game_cancel().await;
+
+    flow.app.game_start(saved.id.clone()).await.unwrap();
+    wait_for_start(&flow.app, shuffling).await;
+    flow.app.game_cancel().await;
+
+    assert_eq!(replace_asks(&flow.sink), 0);
+}
+
+/// Every cause a failed step shows is in plain words; Archipelago's own wording (from the
+/// helper's problems, a join or a launch) never reaches the step.
+#[test]
+fn a_failed_step_names_its_cause_in_plain_words() {
+    let banned = |text: &str| {
+        let lower = text.to_lowercase();
+        let words: Vec<&str> = lower
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        words.windows(2).any(|w| w[0] == "player" && w[1].starts_with("file"))
+            || words.iter().any(|w| {
+                [
+                    "yaml", "room", "rooms", "slot", "slots", "seed", "seeds", "patch",
+                    "patches", "host", "hosts", "hosting",
+                ]
+                .contains(w)
+            })
+    };
+    let passed_through = [
+        "notes.txt isn't a player file.",
+        "Ash.yaml has no game.",
+        "Couldn't reach the room at 127.0.0.1:38281.",
+        "The slot name Bridge is taken.",
+        "The patch couldn't be applied.",
+        "The host stopped.",
+        "Generation failed for seed 4711.",
+        // The messages games.rs gives when the patch can't be taken out of the game.
+        "pallago couldn't read the shuffled game.",
+        "The shuffled game has no file for this title.",
+        "pallago couldn't write the game's patch file.",
+    ];
+    for step in [
+        StartStep::Shuffle,
+        StartStep::Room,
+        StartStep::SetUp,
+        StartStep::Launch,
+    ] {
+        for message in passed_through {
+            let cause = super::flows::plain_cause(step, message);
+            assert!(!banned(&cause), "{message} became {cause}");
+            assert!(!cause.is_empty());
+        }
+    }
+    // A cause that is plain already is kept as it is.
+    assert_eq!(
+        super::flows::plain_cause(StartStep::Shuffle, "The shuffle broke."),
+        "The shuffle broke."
+    );
+    // And the causes pallago writes itself are plain.
+    for own in [
+        games::UNREADABLE,
+        games::NO_PATCH,
+        games::NOT_WRITTEN,
+        super::flows::FILES_MISSING,
+    ] {
+        assert!(!banned(own), "{own}");
+    }
 }

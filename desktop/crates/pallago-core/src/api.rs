@@ -910,6 +910,8 @@ pub enum StartFix {
     ChooseFolder,
     /// Fix the ROM game's checklist (`Event::Play` and the `play_*` commands), then `game_start` again.
     Checklist,
+    /// The game can't be started again (its files are gone): `game_forget` it.
+    Forget,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

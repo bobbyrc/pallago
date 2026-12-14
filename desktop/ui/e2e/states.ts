@@ -302,6 +302,11 @@ export const states: State[] = [
     reach: async (p) => { await soloStart(p, "Pokemon Emerald"); await expect(p.getByRole("button", { name: "Choose file…" })).toBeVisible(); } },
   { name: "starting-replace", query: "screen=solo&scenario=startReplace",
     reach: async (p) => { await soloStart(p); await expect(p.getByRole("button", { name: "Stop it and start this one" })).toBeVisible(); } },
+  { name: "continue-files-missing", query: "screen=home&scenario=startFilesMissing",
+    reach: async (p) => {
+      await p.getByRole("button", { name: "Continue Stardew Valley" }).click();
+      await expect(p.getByRole("button", { name: "Forget this game" }).first()).toBeVisible();
+    } },
   { name: "continue-done", query: "screen=home&scenario=games",
     reach: async (p) => {
       await p.getByRole("button", { name: "Continue Stardew Valley" }).click();

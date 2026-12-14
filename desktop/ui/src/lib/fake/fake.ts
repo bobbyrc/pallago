@@ -936,6 +936,10 @@ export class Fake {
       this.setStart({ ask: null });
     }
 
+    // flows: a remembered game whose shuffled game is gone is never shuffled again.
+    if (game.playedMs !== null && this.firstTime("startFilesMissing")) {
+      return this.failStep("shuffle", "This game's files are missing from this computer.", "forget");
+    }
     if (game.playedMs !== null) this.setStep("shuffle", { state: { kind: "done" } });
     else {
       this.setStep("shuffle", { state: { kind: "running" } });
@@ -1429,7 +1433,7 @@ function initialGames(scenario: string, nowMs: number): SavedGame[] {
     id: "g1", game: "Stardew Valley", start: { kind: "recipe", id: RECIPE_ID }, name: "Bridge",
     createdMs: nowMs - 3 * day, playedMs: nowMs - day, done: 62, total: 480, starting: false,
   };
-  if (scenario === "games") return [bridge];
+  if (scenario === "games" || scenario === "startFilesMissing") return [bridge];
   if (scenario === "gamesMany") {
     return [
       bridge,

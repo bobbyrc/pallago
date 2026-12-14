@@ -770,7 +770,7 @@ export interface SavedGame {
 export type StartStep = "shuffle" | "room" | "setUp" | "launch";
 
 /** The one action that fixes a failed step. */
-export type StartFix = "retry" | "chooseFolder" | "checklist";
+export type StartFix = "retry" | "chooseFolder" | "checklist" | "forget";
 
 export interface StartStepView {
   step: StartStep;

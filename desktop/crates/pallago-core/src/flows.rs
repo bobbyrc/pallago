@@ -17,6 +17,40 @@ use std::path::Path;
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
+/// A remembered game whose shuffled game is gone: shuffling again would lose its progress.
+pub(super) const FILES_MISSING: &str = "This game's files are missing from this computer.";
+
+/// Words the main path never shows (the Archipelago words live under Details).
+const JARGON: [&str; 12] = [
+    "yaml", "room", "rooms", "slot", "slots", "seed", "seeds", "patch", "patches", "host", "hosts",
+    "hosting",
+];
+
+/// The cause a failed step shows. Messages from the helper, a join or a launch can carry
+/// Archipelago's words; those become the step's plain sentence, and the original goes to the log.
+pub(super) fn plain_cause(step: StartStep, message: &str) -> String {
+    let lower = message.to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let jargon = words
+        .windows(2)
+        .any(|w| w[0] == "player" && w[1].starts_with("file"))
+        || words.iter().any(|w| JARGON.contains(w));
+    if !jargon {
+        return message.to_string();
+    }
+    eprintln!("pallago: a start step failed: {message}");
+    match step {
+        StartStep::Shuffle => "pallago couldn't shuffle this game.",
+        StartStep::Room => "pallago couldn't get the game online.",
+        StartStep::SetUp => "pallago couldn't set the game up.",
+        StartStep::Launch => "The game couldn't start.",
+    }
+    .to_string()
+}
+
 /// The room port a game is served on when it has never had one.
 const ROOM_PORT: u16 = 38281;
 
@@ -224,7 +258,7 @@ impl App {
         }
         let id = Uuid::new_v4().simple().to_string()[..12].to_string();
         let (yaml, _) = self.inner.render_player_file(&game, &name, &values).await?;
-        let folder = games::folder(&self.inner.data_dir, &id);
+        let folder = games::folder(&self.inner.data_dir, &id)?;
         fs::create_dir_all(&folder)
             .and_then(|_| fs::write(folder.join("player.yaml"), yaml))
             .map_err(|e| format!("Couldn't save the game's settings: {e}"))?;
@@ -315,7 +349,9 @@ impl App {
         };
         self.inner.sink.emit(Event::Start(view));
         if stop_host {
-            self.inner.host.stop();
+            // Reset, not stop: the players this start added would make the next start ask
+            // about "another game".
+            self.inner.host.reset();
         }
     }
 
@@ -324,6 +360,7 @@ impl App {
         if !self.inner.load_games().iter().any(|g| g.id == id) {
             return Err("pallago doesn't remember that game.".into());
         }
+        let folder = games::folder(&self.inner.data_dir, &id)?;
         let starting = lock(&self.inner.flows)
             .view
             .as_ref()
@@ -347,7 +384,7 @@ impl App {
             .edit_games(|list| list.retain(|g| g.id != id))
             .map_err(|e| format!("Couldn't forget the game: {e}"))?;
         // The record is already gone, so a folder left behind is only clutter.
-        let _ = fs::remove_dir_all(games::folder(&self.inner.data_dir, &id));
+        let _ = fs::remove_dir_all(folder);
         Ok(())
     }
 
@@ -363,7 +400,7 @@ impl App {
         if !self.inner.load_games().iter().any(|g| g.id == id) {
             return Err("pallago doesn't remember that game.".into());
         }
-        let source = games::folder(&self.inner.data_dir, &id).join("player.yaml");
+        let source = games::folder(&self.inner.data_dir, &id)?.join("player.yaml");
         fs::copy(source, &path)
             .map(|_| ())
             .map_err(|e| format!("Couldn't save the file: {e}"))
@@ -376,7 +413,12 @@ impl App {
             self.inner.flows_view(mine, |v| v.running = false);
             return Err(Halt);
         };
-        let folder = games::folder(&self.inner.data_dir, id);
+        let folder = match games::folder(&self.inner.data_dir, id) {
+            Ok(folder) => folder,
+            Err(message) => {
+                return Err(self.flows_fail(mine, StartStep::Shuffle, message, StartFix::Forget));
+            }
+        };
         let yaml = folder.join("player.yaml");
 
         // Only one game is hosted here at a time: ask before stopping another's room.
@@ -542,7 +584,12 @@ impl App {
         folder: &Path,
         yaml: &Path,
     ) -> Result<HostedGame, Halt> {
-        let kept = record.zip.clone().filter(|zip| zip.exists());
+        // A game shuffled before is never shuffled again: that would throw its progress away.
+        if record.zip.as_ref().is_some_and(|zip| !zip.exists()) {
+            let message = FILES_MISSING.to_string();
+            return Err(self.flows_fail(mine, StartStep::Shuffle, message, StartFix::Forget));
+        }
+        let kept = record.zip.clone();
         let mut step = if kept.is_some() {
             StartStep::Room
         } else {
@@ -779,6 +826,15 @@ impl App {
 
     /// Records the failure of `step`, with the one action that fixes it, and stops the start.
     fn flows_fail(&self, mine: u64, step: StartStep, message: String, fix: StartFix) -> Halt {
+        let message = plain_cause(step, &message);
+        // A start that failed before its game was up leaves nothing on this computer, so the
+        // next start doesn't ask about "another game". A game that is up keeps running.
+        if matches!(step, StartStep::Shuffle | StartStep::Room)
+            && self.inner.flows_live(mine).is_ok()
+            && !matches!(self.inner.host.view().phase, HostPhase::Hosted { .. })
+        {
+            self.inner.host.reset();
+        }
         self.inner.flows_view(mine, |v| {
             set_step(v, step, StepState::Failed { message }, Some(fix));
             v.running = false;

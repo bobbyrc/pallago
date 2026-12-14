@@ -171,6 +171,8 @@
               <div class="fix">
                 {#if step.fix === "chooseFolder"}
                   <button class="accent-button" onclick={chooseFolder}>Choose its folder…</button>
+                {:else if step.fix === "forget"}
+                  <button class="accent-button" onclick={forget}>Forget this game</button>
                 {:else}
                   <button class="accent-button" onclick={retry}>Try again</button>
                 {/if}
