@@ -104,6 +104,11 @@ pub struct SessionState {
     // polish:
     /// Moments not yet sent; `App` drains them after each change.
     pub moments: Vec<crate::api::Moment>,
+    // twitch:
+    /// The prediction engine's feed, drained by `twitch_feed::take`.
+    pub twitch_feed: Vec<crate::predictions::RoomEvent>,
+    /// The packet before was a Connected that ended a drop, so a ReceivedItems now is a replay.
+    pub(crate) twitch_replaying: bool,
 }
 
 impl Default for SessionState {
@@ -134,6 +139,9 @@ impl Default for SessionState {
             client_status: BTreeMap::new(),
             overlay: crate::overlay::OverlayStats::default(),
             moments: Vec::new(),
+            // twitch:
+            twitch_feed: Vec::new(),
+            twitch_replaying: false,
         }
     }
 }
@@ -203,8 +211,17 @@ impl SessionState {
     }
 }
 
+// twitch:
 /// The reducer: applies one server packet to the session. Pure, so `now_ms` is passed in.
 pub fn apply(packet: &ServerPacket, state: &mut SessionState, now_ms: i64) {
+    // twitch: the prediction engine's own feed, from what this packet changed.
+    let before = crate::twitch_feed::before(state);
+    apply_packet(packet, state, now_ms);
+    crate::twitch_feed::record(packet, &before, state);
+}
+
+/// The reducer: applies one server packet to the session. Pure, so `now_ms` is passed in.
+fn apply_packet(packet: &ServerPacket, state: &mut SessionState, now_ms: i64) {
     if state.just_connected {
         state.just_connected = false;
         // No list followed Connected: the slot has no items yet.

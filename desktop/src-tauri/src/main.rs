@@ -15,6 +15,8 @@ use pallago_core::api::{OverlayView, OverlayWidget};
 use pallago_core::seams::OverlayAssets;
 // recipes:
 use pallago_core::api::{RecipeGame, RecipePlan, RecipeRemoval, RecipeView};
+// twitch:
+use pallago_core::api::{PredictionSettings, TwitchQuestion, TwitchView};
 use pallago_core::{App, AppOptions};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -463,6 +465,59 @@ async fn recipe_keep_leftovers(app: State<'_, App>, id: String) -> Result<Recipe
     app.recipe_keep_leftovers(id).await
 }
 
+// twitch:
+#[tauri::command]
+async fn twitch(app: State<'_, App>) -> Result<TwitchView, String> {
+    Ok(app.twitch().await)
+}
+
+#[tauri::command]
+async fn twitch_connect(app: State<'_, App>) -> Result<TwitchView, String> {
+    Ok(app.twitch_connect().await)
+}
+
+#[tauri::command]
+async fn twitch_cancel_connect(app: State<'_, App>) -> Result<TwitchView, String> {
+    Ok(app.twitch_cancel_connect().await)
+}
+
+#[tauri::command]
+async fn twitch_disconnect(app: State<'_, App>) -> Result<TwitchView, String> {
+    Ok(app.twitch_disconnect().await)
+}
+
+#[tauri::command]
+async fn twitch_start(app: State<'_, App>, question: TwitchQuestion) -> Result<TwitchView, String> {
+    Ok(app.twitch_start(question).await)
+}
+
+#[tauri::command]
+async fn twitch_cancel(app: State<'_, App>) -> Result<TwitchView, String> {
+    Ok(app.twitch_cancel().await)
+}
+
+#[tauri::command]
+async fn twitch_set_auto(
+    app: State<'_, App>,
+    question: TwitchQuestion,
+    on: bool,
+) -> Result<TwitchView, String> {
+    Ok(app.twitch_set_auto(question, on).await)
+}
+
+#[tauri::command]
+async fn twitch_set_settings(
+    app: State<'_, App>,
+    settings: PredictionSettings,
+) -> Result<TwitchView, String> {
+    Ok(app.twitch_set_settings(settings).await)
+}
+
+#[tauri::command]
+async fn twitch_pause(app: State<'_, App>, paused: bool) -> Result<TwitchView, String> {
+    Ok(app.twitch_pause(paused).await)
+}
+
 /// The overlay pages from the files the app bundles (in dev, Tauri reads `ui/dist` instead, so
 /// run `npm run build` there first).
 struct BundledPages(AppHandle);
@@ -592,6 +647,16 @@ fn main() {
             recipe_play,
             recipe_delete_leftovers,
             recipe_keep_leftovers,
+            // twitch:
+            twitch,
+            twitch_connect,
+            twitch_cancel_connect,
+            twitch_disconnect,
+            twitch_start,
+            twitch_cancel,
+            twitch_set_auto,
+            twitch_set_settings,
+            twitch_pause,
         ])
         .setup(|app| {
             let data_dir = pallago_core::platform::default_app_data_dir()
@@ -611,6 +676,9 @@ fn main() {
             let overlay_core = core.clone();
             let pages = std::sync::Arc::new(BundledPages(app.handle().clone()));
             tauri::async_runtime::spawn(async move { overlay_core.start_overlay(pages).await });
+            // twitch: loads the login and opens the event stream.
+            let twitch_core = core.clone();
+            tauri::async_runtime::spawn(async move { twitch_core.start_twitch().await });
             app.manage(core);
 
             // For evidence screenshots: force light or dark without changing the system setting.
@@ -645,7 +713,11 @@ fn main() {
                 }
             }
         }
-        RunEvent::Exit => handle.state::<App>().shutdown(),
+        RunEvent::Exit => {
+            // twitch: cancels pallago's open prediction before the app quits.
+            tauri::async_runtime::block_on(handle.state::<App>().shutdown_twitch());
+            handle.state::<App>().shutdown()
+        }
         _ => {}
     });
 }

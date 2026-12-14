@@ -23,7 +23,9 @@ export type PallagoEvent =
   // recipes:
   | { kind: "recipe"; value: RecipeView }
   // polish:
-  | { kind: "moment"; value: Moment };
+  | { kind: "moment"; value: Moment }
+  // twitch:
+  | { kind: "twitch"; value: TwitchView };
 
 // ---------- Session and tracker ----------
 
@@ -507,6 +509,24 @@ export interface Backend {
   recipeDeleteLeftovers(id: string): Promise<RecipeRemoval>;
   /** Keeps what the last Remove left, and forgets the record of it. */
   recipeKeepLeftovers(id: string): Promise<RecipeView>;
+  // twitch: State also arrives as the "twitch" event. Every method returns the view after the change.
+  twitch(): Promise<TwitchView>;
+  /** Asks Twitch for a code; the account is "waiting" until the streamer enters it. */
+  twitchConnect(): Promise<TwitchView>;
+  /** Stops waiting for the code. */
+  twitchCancelConnect(): Promise<TwitchView>;
+  /** Forgets the Twitch login. */
+  twitchDisconnect(): Promise<TwitchView>;
+  /** Opens one of the five questions as a prediction. Refused, with a notice, when it can't start. */
+  twitchStart(question: TwitchQuestion): Promise<TwitchView>;
+  /** Asks Twitch to settle the open prediction as cancelled. */
+  twitchCancel(): Promise<TwitchView>;
+  /** Turns auto-start on or off for one question. */
+  twitchSetAuto(question: TwitchQuestion, on: boolean): Promise<TwitchView>;
+  /** Saves the prediction settings, clamped to their ranges. */
+  twitchSetSettings(settings: PredictionSettings): Promise<TwitchView>;
+  /** Pauses or resumes auto-start. */
+  twitchPause(paused: boolean): Promise<TwitchView>;
 
   /** Subscribe to snapshots; returns an unsubscribe function. */
   onEvent(handler: (event: PallagoEvent) => void): () => void;
@@ -609,4 +629,94 @@ export interface RecipeRemoval {
   removed: string[]; restored: string[]; left: RecipeLeft[]; problem: string | null;
   /** The game folder was compared with how it was before setup, and nothing differs. */
   matches: boolean;
+}
+
+// twitch:
+// ---------- Twitch connection and predictions ----------
+
+/** The five ready-made questions. */
+export type TwitchQuestion = "keyItemSoon" | "nextCheck" | "whoSends" | "pace" | "unstuck";
+
+/** The streamer's prediction settings, saved in settings. */
+export interface PredictionSettings {
+  /** Betting window: 30 to 300 seconds, default 90. */
+  windowSeconds: number;
+  /** Auto-start's wait after a prediction ends: 0 to 1800 seconds, default 120. */
+  gapSeconds: number;
+  /** Checks for "Key item in my next N checks?": 3 to 30, default 10. */
+  checkCount: number;
+}
+
+/** The Twitch account as the screen shows it. Never carries a token or a device code. */
+export type TwitchAccount =
+  /** This build has no Twitch client ID. */
+  | { kind: "notSetUp" }
+  /** The OS keychain can't be used, so pallago can't keep a login. */
+  | { kind: "keychainUnavailable" }
+  /** No account: Connect. */
+  | { kind: "disconnected" }
+  /** Waiting for the streamer to enter `userCode` at `verificationUri`. */
+  | { kind: "waiting"; userCode: string; verificationUri: string }
+  | {
+    kind: "connected"; login: string; displayName: string;
+    /** The channel is an Affiliate or Partner, so Twitch offers it predictions. */
+    canPredict: boolean;
+    /** This version needs permissions the login didn't grant: Reconnect. */
+    needsReconnect: boolean;
+  }
+  /** Twitch no longer accepts the login: reconnect. */
+  | { kind: "signedOut" };
+
+export type PredictionPhase =
+  /** pallago asked Twitch to open it. */
+  | "starting"
+  /** Viewers are betting; nothing in the room counts yet. */
+  | "betting"
+  /** Betting is locked; room events decide the outcome. */
+  | "counting"
+  /** pallago asked Twitch to settle or cancel it. */
+  | "ending";
+
+export interface TwitchQuestionView {
+  question: TwitchQuestion;
+  /** The question as viewers see it. */
+  title: string;
+  /** One line on how it is settled. */
+  description: string;
+  canStart: boolean;
+  /** Why Start is disabled: one plain sentence. */
+  whyNot: string | null;
+  auto: boolean;
+}
+
+/** pallago's open prediction. */
+export interface OpenPredictionView {
+  question: TwitchQuestion;
+  title: string;
+  outcomes: string[];
+  phase: PredictionPhase;
+  /** What pallago is waiting for, e.g. "4 of 10 checks, no key item yet". */
+  progress: string;
+}
+
+export interface RecentPredictionView {
+  question: TwitchQuestion;
+  title: string;
+  /** How it ended: the winning outcome, or why it was cancelled. */
+  result: string;
+}
+
+export interface TwitchView {
+  account: TwitchAccount;
+  /** The last account problem (a failed connect, an expired code): one plain sentence. */
+  accountError: string | null;
+  questions: TwitchQuestionView[];
+  settings: PredictionSettings;
+  /** Auto-start is paused. */
+  paused: boolean;
+  now: OpenPredictionView | null;
+  /** The last ten, newest first. */
+  recent: RecentPredictionView[];
+  /** The last prediction problem, e.g. "Another prediction is already running.". */
+  notice: string | null;
 }

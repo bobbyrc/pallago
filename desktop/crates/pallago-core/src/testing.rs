@@ -361,3 +361,484 @@ pub fn temp_dir(name: &str) -> PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
+
+// twitch:
+// ---------- Twitch ----------
+
+/// A fake keychain. `unavailable` fails every call; `set_fail` fails only `set`.
+pub struct FakeKeychain {
+    unavailable: bool,
+    fail_set: Mutex<bool>,
+    secrets: Mutex<BTreeMap<String, String>>,
+    ops: Mutex<Vec<String>>,
+}
+
+impl FakeKeychain {
+    pub fn new() -> Arc<FakeKeychain> {
+        Arc::new(FakeKeychain::with(false))
+    }
+
+    pub fn unavailable() -> Arc<FakeKeychain> {
+        Arc::new(FakeKeychain::with(true))
+    }
+
+    fn with(unavailable: bool) -> FakeKeychain {
+        FakeKeychain {
+            unavailable,
+            fail_set: Mutex::new(false),
+            secrets: Mutex::new(BTreeMap::new()),
+            ops: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub fn set_fail(&self, fail: bool) {
+        *self.fail_set.lock().unwrap() = fail;
+    }
+
+    pub fn stored(&self, key: &str) -> Option<String> {
+        self.secrets.lock().unwrap().get(key).cloned()
+    }
+
+    /// Every call so far, in order: "get twitch", "set twitch" or "delete twitch".
+    pub fn ops(&self) -> Vec<String> {
+        self.ops.lock().unwrap().clone()
+    }
+}
+
+impl Keychain for FakeKeychain {
+    fn get(&self, key: &str) -> Result<Option<String>, KeychainError> {
+        self.ops.lock().unwrap().push("get twitch".to_string());
+        if self.unavailable {
+            return Err(KeychainError::Unavailable);
+        }
+        Ok(self.stored(key))
+    }
+
+    fn set(&self, key: &str, secret: &str) -> Result<(), KeychainError> {
+        self.ops.lock().unwrap().push("set twitch".to_string());
+        if self.unavailable {
+            return Err(KeychainError::Unavailable);
+        }
+        if *self.fail_set.lock().unwrap() {
+            return Err(KeychainError::Failed);
+        }
+        self.secrets
+            .lock()
+            .unwrap()
+            .insert(key.to_string(), secret.to_string());
+        Ok(())
+    }
+
+    fn delete(&self, key: &str) -> Result<(), KeychainError> {
+        self.ops.lock().unwrap().push("delete twitch".to_string());
+        if self.unavailable {
+            return Err(KeychainError::Unavailable);
+        }
+        self.secrets.lock().unwrap().remove(key);
+        Ok(())
+    }
+}
+
+/// A scriptable fake Twitch. Routes are "{METHOD} {url without query string}".
+#[derive(Default)]
+pub struct FakeTwitch {
+    routes: Mutex<BTreeMap<String, VecDeque<Answer>>>,
+    delays: Mutex<BTreeMap<String, std::time::Duration>>,
+    requests: Mutex<Vec<HttpRequest>>,
+}
+
+fn route_of(method: &str, url: &str) -> String {
+    format!("{method} {}", url.split('?').next().unwrap_or(url))
+}
+
+impl FakeTwitch {
+    pub fn new() -> Arc<FakeTwitch> {
+        Arc::new(FakeTwitch::default())
+    }
+
+    /// Queues an answer for the route. `Value::Null` is an empty body.
+    pub fn reply(&self, method: &str, url: &str, status: u16, body: serde_json::Value) {
+        let bytes = if body.is_null() {
+            Vec::new()
+        } else {
+            serde_json::to_vec(&body).unwrap()
+        };
+        self.push(route_of(method, url), Ok((status, bytes)));
+    }
+
+    /// Queues a transport error for the route.
+    pub fn fail(&self, method: &str, url: &str, error: FetchError) {
+        self.push(route_of(method, url), Err(error));
+    }
+
+    /// Requests on the route wait this long before they are answered.
+    pub fn delay(&self, method: &str, url: &str, delay: std::time::Duration) {
+        self.delays
+            .lock()
+            .unwrap()
+            .insert(route_of(method, url), delay);
+    }
+
+    fn push(&self, route: String, answer: Answer) {
+        self.routes
+            .lock()
+            .unwrap()
+            .entry(route)
+            .or_default()
+            .push_back(answer);
+    }
+
+    /// The front answer, which is removed unless it is the last one left.
+    fn take(&self, route: &str) -> Answer {
+        let mut routes = self.routes.lock().unwrap();
+        match routes.get_mut(route) {
+            Some(queue) if queue.len() > 1 => queue.pop_front().unwrap(),
+            Some(queue) if !queue.is_empty() => queue.front().unwrap().clone(),
+            _ => {
+                let body = serde_json::json!({"status": 404, "message": "Not Found"});
+                Ok((404, serde_json::to_vec(&body).unwrap()))
+            }
+        }
+    }
+
+    pub fn requests(&self) -> Vec<HttpRequest> {
+        self.requests.lock().unwrap().clone()
+    }
+
+    pub fn count(&self, method: &str, url: &str) -> usize {
+        let route = route_of(method, url);
+        self.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|request| route_of(request.method, &request.url) == route)
+            .count()
+    }
+
+    /// The fields of an `application/x-www-form-urlencoded` body, percent-decoded.
+    pub fn form(request: &HttpRequest) -> BTreeMap<String, String> {
+        let body = request.body.as_deref().unwrap_or("");
+        body.split('&')
+            .filter(|pair| !pair.is_empty())
+            .map(|pair| {
+                let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+                (form_decode(key), form_decode(value))
+            })
+            .collect()
+    }
+
+    /// A header's value; the name is matched case-insensitively.
+    pub fn header(request: &HttpRequest, name: &str) -> Option<String> {
+        request
+            .headers
+            .iter()
+            .find(|(header, _)| header.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.clone())
+    }
+}
+
+impl Http for FakeTwitch {
+    fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, FetchError>> {
+        let route = route_of(request.method, &request.url);
+        self.requests.lock().unwrap().push(request);
+        let answer = self.take(&route);
+        let delay = self.delays.lock().unwrap().get(&route).copied();
+        Box::pin(async move {
+            if let Some(delay) = delay {
+                tokio::time::sleep(delay).await;
+            }
+            answer.map(|(status, body)| HttpResponse { status, body })
+        })
+    }
+}
+
+/// Decodes `+` as a space and `%XX` escapes; a malformed escape is kept as it is.
+fn form_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => out.push(b' '),
+            b'%' if i + 2 < bytes.len() => {
+                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).ok();
+                match hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                    Some(byte) => {
+                        out.push(byte);
+                        i += 2;
+                    }
+                    None => out.push(b'%'),
+                }
+            }
+            byte => out.push(byte),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+const TWITCH_TIMESTAMP: &str = "2026-12-13T12:00:00Z";
+
+fn es_metadata(message_id: &str, message_type: &str) -> serde_json::Value {
+    serde_json::json!({
+        "message_id": message_id,
+        "message_type": message_type,
+        "message_timestamp": TWITCH_TIMESTAMP,
+    })
+}
+
+fn es_subscription(kind: &str, status: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": "sub-1",
+        "status": status,
+        "type": kind,
+        "version": "1",
+        "cost": 0,
+        "condition": {},
+        "transport": {"method": "websocket", "session_id": "s"},
+        "created_at": TWITCH_TIMESTAMP,
+    })
+}
+
+/// The EventSub `session_welcome` message.
+pub fn es_welcome(session_id: &str, keepalive_seconds: u64) -> String {
+    serde_json::json!({
+        "metadata": es_metadata(&uuid::Uuid::new_v4().to_string(), "session_welcome"),
+        "payload": {"session": {
+            "id": session_id,
+            "status": "connected",
+            "connected_at": TWITCH_TIMESTAMP,
+            "keepalive_timeout_seconds": keepalive_seconds,
+            "reconnect_url": null,
+        }},
+    })
+    .to_string()
+}
+
+/// The EventSub `session_keepalive` message.
+pub fn es_keepalive() -> String {
+    serde_json::json!({
+        "metadata": es_metadata(&uuid::Uuid::new_v4().to_string(), "session_keepalive"),
+        "payload": {},
+    })
+    .to_string()
+}
+
+/// An EventSub `notification` for `kind`, with a fresh message id.
+pub fn es_notification(kind: &str, event: serde_json::Value) -> String {
+    es_notification_with_id(&uuid::Uuid::new_v4().to_string(), kind, event)
+}
+
+/// An EventSub `notification` with a fixed message id, for duplicate tests.
+pub fn es_notification_with_id(message_id: &str, kind: &str, event: serde_json::Value) -> String {
+    let mut metadata = es_metadata(message_id, "notification");
+    metadata["subscription_type"] = serde_json::json!(kind);
+    metadata["subscription_version"] = serde_json::json!("1");
+    serde_json::json!({
+        "metadata": metadata,
+        "payload": {"subscription": es_subscription(kind, "enabled"), "event": event},
+    })
+    .to_string()
+}
+
+/// The EventSub `session_reconnect` message, pointing at `url`.
+pub fn es_reconnect(url: &str) -> String {
+    serde_json::json!({
+        "metadata": es_metadata(&uuid::Uuid::new_v4().to_string(), "session_reconnect"),
+        "payload": {"session": {
+            "id": "s",
+            "status": "reconnecting",
+            "keepalive_timeout_seconds": null,
+            "reconnect_url": url,
+            "connected_at": TWITCH_TIMESTAMP,
+        }},
+    })
+    .to_string()
+}
+
+/// The EventSub `revocation` message for `kind`, with the subscription in `status`.
+pub fn es_revocation(kind: &str, status: &str) -> String {
+    let mut metadata = es_metadata(&uuid::Uuid::new_v4().to_string(), "revocation");
+    metadata["subscription_type"] = serde_json::json!(kind);
+    serde_json::json!({
+        "metadata": metadata,
+        "payload": {"subscription": es_subscription(kind, status)},
+    })
+    .to_string()
+}
+
+#[cfg(test)]
+mod twitch_fake_tests {
+    use super::*;
+
+    fn request(method: &'static str, url: &str, body: Option<&str>) -> HttpRequest {
+        HttpRequest {
+            method,
+            url: url.to_string(),
+            headers: vec![(
+                "Content-Type".to_string(),
+                "application/x-www-form-urlencoded".to_string(),
+            )],
+            body: body.map(str::to_string),
+        }
+    }
+
+    #[tokio::test]
+    async fn queued_answers_are_taken_in_order_and_the_last_one_repeats() {
+        let twitch = FakeTwitch::new();
+        let url = "https://id.twitch.tv/oauth2/token";
+        twitch.reply("POST", url, 500, serde_json::json!({"n": 1}));
+        twitch.reply("POST", url, 200, serde_json::json!({"n": 2}));
+
+        let mut statuses = Vec::new();
+        for _ in 0..3 {
+            let response = twitch.send(request("POST", url, None)).await.unwrap();
+            statuses.push(response.status);
+        }
+        assert_eq!(statuses, vec![500, 200, 200]);
+        assert_eq!(twitch.count("POST", url), 3);
+    }
+
+    #[tokio::test]
+    async fn unanswered_route_is_404_and_query_string_is_ignored() {
+        let twitch = FakeTwitch::new();
+        let missing = twitch
+            .send(request("GET", "https://api.twitch.tv/helix/users", None))
+            .await
+            .unwrap();
+        assert_eq!(missing.status, 404);
+
+        twitch.reply(
+            "GET",
+            "https://api.twitch.tv/helix/users",
+            200,
+            serde_json::Value::Null,
+        );
+        let answered = twitch
+            .send(request(
+                "GET",
+                "https://api.twitch.tv/helix/users?login=a",
+                None,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(answered.status, 200);
+        assert!(answered.body.is_empty());
+    }
+
+    #[tokio::test]
+    async fn fail_answers_with_the_error() {
+        let twitch = FakeTwitch::new();
+        twitch.fail(
+            "GET",
+            "https://api.twitch.tv/helix/users",
+            FetchError::Offline,
+        );
+        let result = twitch
+            .send(request("GET", "https://api.twitch.tv/helix/users", None))
+            .await;
+        assert_eq!(result.err(), Some(FetchError::Offline));
+    }
+
+    #[test]
+    fn form_decodes_percent_escapes_and_plus() {
+        let req = request(
+            "POST",
+            "https://id.twitch.tv/oauth2/token",
+            Some("grant_type=refresh_token&refresh_token=a%2Bb+c%21"),
+        );
+        let form = FakeTwitch::form(&req);
+        assert_eq!(
+            form.get("grant_type").map(String::as_str),
+            Some("refresh_token")
+        );
+        assert_eq!(
+            form.get("refresh_token").map(String::as_str),
+            Some("a+b c!")
+        );
+    }
+
+    #[test]
+    fn header_lookup_ignores_case() {
+        let req = request("GET", "https://api.twitch.tv/helix/users", None);
+        assert_eq!(
+            FakeTwitch::header(&req, "content-type").as_deref(),
+            Some("application/x-www-form-urlencoded")
+        );
+        assert_eq!(FakeTwitch::header(&req, "Client-Id"), None);
+    }
+
+    #[test]
+    fn keychain_stores_reads_and_deletes() {
+        let keychain = FakeKeychain::new();
+        assert_eq!(keychain.get("refresh").unwrap(), None);
+        keychain.set("refresh", "secret").unwrap();
+        assert_eq!(keychain.get("refresh").unwrap().as_deref(), Some("secret"));
+        assert_eq!(keychain.stored("refresh").as_deref(), Some("secret"));
+        keychain.delete("refresh").unwrap();
+        keychain.delete("refresh").unwrap();
+        assert_eq!(keychain.stored("refresh"), None);
+        assert_eq!(
+            keychain.ops(),
+            vec![
+                "get twitch",
+                "set twitch",
+                "get twitch",
+                "delete twitch",
+                "delete twitch"
+            ]
+        );
+    }
+
+    #[test]
+    fn keychain_failure_modes() {
+        let keychain = FakeKeychain::new();
+        keychain.set_fail(true);
+        assert_eq!(keychain.set("refresh", "x"), Err(KeychainError::Failed));
+        assert_eq!(keychain.stored("refresh"), None);
+
+        let gone = FakeKeychain::unavailable();
+        assert_eq!(gone.get("refresh"), Err(KeychainError::Unavailable));
+        assert_eq!(gone.set("refresh", "x"), Err(KeychainError::Unavailable));
+        assert_eq!(gone.delete("refresh"), Err(KeychainError::Unavailable));
+        assert_eq!(gone.ops().len(), 3);
+    }
+
+    #[test]
+    fn eventsub_builders_produce_the_message_types() {
+        let welcome: serde_json::Value = serde_json::from_str(&es_welcome("sess-1", 10)).unwrap();
+        assert_eq!(welcome["metadata"]["message_type"], "session_welcome");
+        assert_eq!(welcome["payload"]["session"]["id"], "sess-1");
+        assert_eq!(
+            welcome["payload"]["session"]["keepalive_timeout_seconds"],
+            10
+        );
+
+        let note: serde_json::Value = serde_json::from_str(&es_notification_with_id(
+            "m-1",
+            "channel.follow",
+            serde_json::json!({"x": 1}),
+        ))
+        .unwrap();
+        assert_eq!(note["metadata"]["message_id"], "m-1");
+        assert_eq!(note["metadata"]["subscription_type"], "channel.follow");
+        assert_eq!(note["payload"]["subscription"]["type"], "channel.follow");
+        assert_eq!(note["payload"]["event"]["x"], 1);
+
+        let revoked: serde_json::Value =
+            serde_json::from_str(&es_revocation("channel.follow", "authorization_revoked"))
+                .unwrap();
+        assert_eq!(revoked["metadata"]["message_type"], "revocation");
+        assert_eq!(
+            revoked["payload"]["subscription"]["status"],
+            "authorization_revoked"
+        );
+
+        let reconnect: serde_json::Value =
+            serde_json::from_str(&es_reconnect("wss://new")).unwrap();
+        assert_eq!(
+            reconnect["payload"]["session"]["reconnect_url"],
+            "wss://new"
+        );
+    }
+}

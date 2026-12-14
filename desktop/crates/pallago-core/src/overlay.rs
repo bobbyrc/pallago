@@ -625,6 +625,25 @@ pub fn preview_script(now_ms: i64) -> (Snapshot, Vec<(Duration, FeedEvent)>) {
     (room, script)
 }
 
+// twitch:
+/// The stuck meter as the prediction engine reads it. A clear is real only when something became
+/// reachable while connected with availability known; every other "not stuck" is not.
+pub fn stuck_reading(state: &SessionState) -> crate::predictions::StuckReading {
+    use crate::predictions::{ClearReason, StuckReading};
+    if stuck_now(state) {
+        StuckReading::Full
+    } else if state.status == ConnectionStatus::Connected
+        && !own_goal(state)
+        && !state.finished()
+        && matches!(state.availability, Availability::Ready(_))
+        && !state.available().is_empty()
+    {
+        StuckReading::Clear(ClearReason::Reachable)
+    } else {
+        StuckReading::Clear(ClearReason::NotReal)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1013,5 +1032,41 @@ mod tests {
         let item = &script[0].1;
         assert_eq!(item.payload()["role"], "receiver");
         assert_eq!(item.payload()["senderName"], "Mara");
+    }
+
+    // twitch:
+    #[test]
+    fn stuck_reading_is_full_only_when_stuck_and_a_clear_is_real_otherwise() {
+        use crate::predictions::{ClearReason, StuckReading};
+        let mut state = make_base();
+        ready(&mut state, &[]);
+        assert_eq!(stuck_reading(&state), StuckReading::Full);
+
+        ready(&mut state, &[11]);
+        assert_eq!(
+            stuck_reading(&state),
+            StuckReading::Clear(ClearReason::Reachable)
+        );
+
+        state.status = ConnectionStatus::Reconnecting;
+        assert_eq!(
+            stuck_reading(&state),
+            StuckReading::Clear(ClearReason::NotReal)
+        );
+
+        let mut unknown = make_base();
+        unknown.availability = Availability::Working;
+        assert_eq!(
+            stuck_reading(&unknown),
+            StuckReading::Clear(ClearReason::NotReal)
+        );
+
+        let mut finished = make_base();
+        ready(&mut finished, &[11]);
+        finished.checked.extend([11, 12]);
+        assert_eq!(
+            stuck_reading(&finished),
+            StuckReading::Clear(ClearReason::NotReal)
+        );
     }
 }

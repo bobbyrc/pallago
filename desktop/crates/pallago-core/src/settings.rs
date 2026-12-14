@@ -41,6 +41,9 @@ pub(crate) struct Settings {
     // recipes:
     /// The game folder chosen for each PC game recipe, by recipe id.
     pub recipe_folders: BTreeMap<String, String>,
+    // twitch:
+    /// The Twitch login's name and scopes and the prediction settings. Never a token.
+    pub twitch: crate::twitch::TwitchSaved,
 }
 
 /// Missing, unreadable or corrupt settings all start from the defaults: a damaged file must not
@@ -137,6 +140,22 @@ mod tests {
                 "stardew-valley".to_string(),
                 "/Games/Stardew Valley".to_string(),
             )]),
+            // twitch:
+            twitch: crate::twitch::TwitchSaved {
+                user_id: Some("100".into()),
+                login: "bridgeplays".into(),
+                display_name: "BridgePlays".into(),
+                broadcaster_type: "affiliate".into(),
+                scopes: vec!["channel:manage:predictions".into()],
+                predictions: crate::api::PredictionSettings {
+                    window_seconds: 120,
+                    gap_seconds: 60,
+                    check_count: 12,
+                },
+                auto: std::collections::BTreeSet::from([crate::api::TwitchQuestion::Pace]),
+                paused: true,
+                open_prediction: Some("pred-1".into()),
+            },
         };
         settings.save(&path).expect("save");
         assert!(!dir.join("nested").join("settings.json.tmp").exists());
