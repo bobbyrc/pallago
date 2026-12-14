@@ -420,10 +420,13 @@ impl TokenStore {
             .await
     }
 
-    /// Revokes the access token at Twitch (best effort), then forgets the pair.
+    /// Revokes both tokens at Twitch (best effort), then forgets the pair. The docs don't say that
+    /// revoking the access token also ends the refresh token, so each is revoked.
     pub async fn revoke_and_forget(&self) -> Result<(), KeychainError> {
-        if let Some(access) = self.access().await {
+        let pair = self.tokens.lock().await.clone();
+        if let Some(Tokens { access, refresh }) = pair {
             revoke(self.http.as_ref(), &self.client_id, &access).await;
+            revoke(self.http.as_ref(), &self.client_id, &refresh).await;
         }
         self.forget().await
     }
@@ -746,12 +749,40 @@ mod tests {
 
         tokens.revoke_and_forget().await.unwrap();
 
-        assert_eq!(twitch.count("POST", REVOKE_URL), 1);
-        let form = sent(&twitch, 0);
-        assert_eq!(form["client_id"], "client-1");
-        assert_eq!(form["token"], "acc-1");
+        assert_eq!(twitch.count("POST", REVOKE_URL), 2);
+        let revoked: Vec<String> = (0..2)
+            .map(|i| {
+                let form = sent(&twitch, i);
+                assert_eq!(form["client_id"], "client-1");
+                form["token"].clone()
+            })
+            .collect();
+        assert_eq!(revoked, ["acc-1", "ref-1"]);
         assert_eq!(keychain.stored(KEYCHAIN_KEY), None);
         assert_eq!(tokens.access().await, None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn revoke_and_forget_still_forgets_when_either_revoke_fails() {
+        for failing in [0, 1] {
+            let twitch = FakeTwitch::new();
+            let keychain = FakeKeychain::new();
+            let tokens = store(&twitch, &keychain);
+            tokens.save(pair()).await.unwrap();
+            if failing == 0 {
+                twitch.fail("POST", REVOKE_URL, FetchError::Offline);
+                twitch.reply("POST", REVOKE_URL, 200, Value::Null);
+            } else {
+                twitch.reply("POST", REVOKE_URL, 200, Value::Null);
+                twitch.reply("POST", REVOKE_URL, 400, json!({"message": "Invalid token"}));
+            }
+
+            tokens.revoke_and_forget().await.unwrap();
+
+            assert_eq!(twitch.count("POST", REVOKE_URL), 2, "failing {failing}");
+            assert_eq!(keychain.stored(KEYCHAIN_KEY), None);
+            assert_eq!(tokens.access().await, None);
+        }
     }
 
     #[tokio::test(start_paused = true)]

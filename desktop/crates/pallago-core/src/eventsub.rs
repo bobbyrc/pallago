@@ -232,6 +232,7 @@ impl Session {
             if message_type(&message) == Some("session_reconnect") {
                 let url = message["payload"]["session"]["reconnect_url"]
                     .as_str()
+                    .filter(|url| twitch_reconnect_url(url))
                     .ok_or(Stop::Lost)?
                     .to_string();
                 let (fresh, fresh_keepalive) = self.move_to(&socket, url).await?;
@@ -345,6 +346,16 @@ fn close_all(live: &Live) {
 }
 
 /// Connects within `CONNECT_TIMEOUT`; a failed or hung connect is `Lost`.
+/// A reconnect URL comes from the server, so follow it only to `wss` on twitch.tv.
+fn twitch_reconnect_url(url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|url| {
+        url.scheme() == "wss"
+            && url
+                .host_str()
+                .is_some_and(|host| host == "twitch.tv" || host.ends_with(".twitch.tv"))
+    })
+}
+
 async fn connect(connector: Arc<dyn Connector>, url: String) -> Result<Arc<dyn Transport>, Stop> {
     match timeout(CONNECT_TIMEOUT, connector.connect(url)).await {
         Ok(Ok(socket)) => Ok(socket),
@@ -625,7 +636,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn seamless_reconnect_keeps_subscriptions_and_reads_the_new_socket() {
-        let reconnect = "wss://eventsub.example/reconnect?id=1";
+        let reconnect = "wss://eventsub.wss.twitch.tv/ws?id=1";
         let old = transport(&[es_welcome("sess-1", 10), es_reconnect(reconnect)], false);
         let fresh = transport(&[es_welcome("sess-2", 10)], false);
         let connector = FakeConnector::new(vec![old.clone(), fresh.clone()], &[]);
@@ -652,31 +663,59 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn failed_reconnect_url_falls_back_to_a_full_reconnect() {
-        let bad = "bad://eventsub.example/reconnect";
-        let old = transport(&[es_welcome("sess-1", 10), es_reconnect(bad)], false);
-        let fresh = transport(&[es_welcome("sess-2", 10)], false);
-        let connector = FakeConnector::new(vec![old.clone(), fresh], &["bad"]);
-        let calls = Calls::default();
-        let (stream, mut rx) = start(connector.clone(), recording(calls.clone(), |_| Ok(())));
+    async fn a_reconnect_url_outside_twitch_is_never_opened() {
+        for bad in [
+            "ws://eventsub.wss.twitch.tv/ws",
+            "wss://evil.example/ws",
+            "wss://twitch.tv.evil.example/ws",
+            "wss://twitch.tv@evil.example/ws",
+            "not a url",
+        ] {
+            let old = transport(&[es_welcome("sess-1", 10), es_reconnect(bad)], false);
+            let fresh = transport(&[es_welcome("sess-2", 10)], false);
+            let connector = FakeConnector::new(vec![old.clone(), fresh], &[]);
+            let calls = Calls::default();
+            let (stream, mut rx) = start(connector.clone(), recording(calls.clone(), |_| Ok(())));
 
-        assert_eq!(next(&mut rx).await, StreamEvent::Ready { resync: false });
-        assert_eq!(next(&mut rx).await, StreamEvent::Down);
-        assert_eq!(next(&mut rx).await, StreamEvent::Ready { resync: true });
+            assert_eq!(next(&mut rx).await, StreamEvent::Ready { resync: false });
+            assert_eq!(next(&mut rx).await, StreamEvent::Down);
+            assert_eq!(next(&mut rx).await, StreamEvent::Ready { resync: true });
 
-        assert!(old.is_closed());
-        assert_eq!(
-            connector.urls(),
-            [URL.to_string(), bad.to_string(), URL.to_string()]
-        );
-        let sessions: Vec<String> = calls
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|(session, _, _)| session.clone())
-            .collect();
-        assert_eq!(sessions[3..], ["sess-2", "sess-2", "sess-2"]);
-        stream.stop();
+            assert!(old.is_closed(), "{bad}");
+            // Treated as a lost connection: back to the fixed URL, never to `bad`.
+            assert_eq!(
+                connector.urls(),
+                [URL.to_string(), URL.to_string()],
+                "{bad}"
+            );
+            let sessions: Vec<String> = calls
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(session, _, _)| session.clone())
+                .collect();
+            assert_eq!(sessions[3..], ["sess-2", "sess-2", "sess-2"]);
+            stream.stop();
+        }
+    }
+
+    #[test]
+    fn only_wss_urls_on_twitch_tv_are_followed() {
+        assert!(twitch_reconnect_url("wss://eventsub.wss.twitch.tv/ws?id=1"));
+        assert!(twitch_reconnect_url("wss://twitch.tv/ws"));
+        assert!(twitch_reconnect_url("wss://EventSub.WSS.Twitch.TV/ws"));
+        for bad in [
+            "ws://eventsub.wss.twitch.tv/ws",
+            "https://eventsub.wss.twitch.tv/ws",
+            "wss://evil.example/ws",
+            "wss://twitch.tv.evil.example/ws",
+            "wss://eviltwitch.tv/ws",
+            "wss://twitch.tv@evil.example/ws",
+            "not a url",
+            "",
+        ] {
+            assert!(!twitch_reconnect_url(bad), "{bad}");
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -696,12 +735,12 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_reconnect_url_that_hangs_falls_back_to_a_full_reconnect() {
-        let reconnect = "wss://hang/x";
+        let reconnect = "wss://hang.twitch.tv/x";
         let old = transport(&[es_welcome("sess-1", 10), es_reconnect(reconnect)], false);
         let fresh = transport(&[es_welcome("sess-2", 10)], false);
         let connector = HangingConnector::new(
             FakeConnector::new(vec![old.clone(), fresh], &[]),
-            |url, _| url.starts_with("wss://hang"),
+            |url, _| url.starts_with("wss://hang."),
         );
         let calls = Calls::default();
         let (stream, mut rx) = start(connector.clone(), recording(calls.clone(), |_| Ok(())));
