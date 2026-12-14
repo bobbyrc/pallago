@@ -699,6 +699,9 @@ impl Engine {
                 if self.began_while_starting.as_deref() == Some(id.as_str()) {
                     self.began_while_starting = None;
                 }
+                if self.foreign.as_deref() == Some(id.as_str()) {
+                    self.foreign = None;
+                }
                 let Some(o) = self.open.as_mut() else { return };
                 o.id = Some(id);
                 o.outcome_ids = outcome_ids;
@@ -1898,6 +1901,25 @@ mod tests {
             )
             .is_empty()
         );
+        assert!(matches!(
+            start(&mut e, KeyItemSoon, 5).as_slice(),
+            [Command::Create { .. }]
+        ));
+    }
+
+    #[test]
+    fn twitch_own_prediction_seen_by_resync_before_created_is_not_foreign() {
+        let mut e = ready_engine();
+        let cmds = start(&mut e, KeyItemSoon, 0);
+        // The resync read returns our own prediction before the Created reply arrives.
+        twitch(
+            &mut e,
+            TwitchInput::Current(Some(("p1".to_string(), PredictionStatus::Active))),
+            1,
+        );
+        bet(&mut e, &cmds, 2);
+        lock(&mut e, 3);
+        end_by_streamer(&mut e, 4);
         assert!(matches!(
             start(&mut e, KeyItemSoon, 5).as_slice(),
             [Command::Create { .. }]

@@ -142,7 +142,34 @@ impl Helix {
             "prediction_window": window_seconds,
         });
         let answer = self.call("POST", "/predictions", Some(body)).await?;
-        parse_prediction(&answer)
+        let data = answer["data"].get(0).ok_or_else(unexpected)?;
+        let replied = data["outcomes"]
+            .as_array()
+            .ok_or_else(unexpected)?
+            .iter()
+            .map(|outcome| {
+                Ok((
+                    text(outcome, "id").ok_or_else(unexpected)?,
+                    text(outcome, "title").ok_or_else(unexpected)?,
+                ))
+            })
+            .collect::<Result<Vec<(String, String)>, ApiError>>()?;
+        // Twitch may reply in any order, so match each sent title to its reply entry.
+        let outcome_ids = outcomes
+            .iter()
+            .map(|title| {
+                replied
+                    .iter()
+                    .find(|(_, reply_title)| reply_title == title)
+                    .map(|(id, _)| id.clone())
+                    .ok_or_else(unexpected)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Prediction {
+            id: text(data, "id").ok_or_else(unexpected)?,
+            status: status_of(data["status"].as_str())?,
+            outcome_ids,
+        })
     }
 
     /// `PATCH /predictions` with status RESOLVED (and `winning_outcome_id`) or CANCELED.
@@ -470,6 +497,65 @@ mod tests {
             FakeTwitch::header(request, "Content-Type").as_deref(),
             Some("application/json")
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn create_prediction_orders_ids_by_sent_title_not_reply_order() {
+        let twitch = FakeTwitch::new();
+        let keychain = FakeKeychain::new();
+        let (helix, _) = signed_in(&twitch, &keychain).await;
+        twitch.reply(
+            "POST",
+            PREDICTIONS,
+            200,
+            json!({"data": [{
+                "id": "pred-1",
+                "status": "ACTIVE",
+                "outcomes": [{"id": "out-2", "title": "No"}, {"id": "out-1", "title": "Yes"}],
+            }]}),
+        );
+
+        let prediction = helix
+            .create_prediction(
+                "42",
+                "Will it rain?",
+                &["Yes".to_string(), "No".to_string()],
+                60,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            prediction.outcome_ids,
+            vec!["out-1".to_string(), "out-2".to_string()]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn create_prediction_with_a_sent_title_missing_from_the_reply_is_unexpected() {
+        let twitch = FakeTwitch::new();
+        let keychain = FakeKeychain::new();
+        let (helix, _) = signed_in(&twitch, &keychain).await;
+        twitch.reply(
+            "POST",
+            PREDICTIONS,
+            200,
+            json!({"data": [{
+                "id": "pred-1",
+                "status": "ACTIVE",
+                "outcomes": [{"id": "out-1", "title": "Yes"}, {"id": "out-3", "title": "Maybe"}],
+            }]}),
+        );
+
+        let error = helix
+            .create_prediction(
+                "42",
+                "Will it rain?",
+                &["Yes".to_string(), "No".to_string()],
+                60,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error, unexpected());
     }
 
     #[tokio::test(start_paused = true)]
