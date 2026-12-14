@@ -15,6 +15,8 @@ import type {
   // twitch:
   OpenPredictionView, PredictionPhase, PredictionSettings, RecentPredictionView, TwitchAccount, TwitchQuestion,
   TwitchQuestionView, TwitchView,
+  // flows:
+  SavedGame, StartAsk, StartFix, StartStep, StartStepView, StartView, StepState,
 } from "../api";
 import { FAKE_OVERLAY_CHANNEL } from "../../overlay/fakeFeed";
 import { emeraldActivity, emeraldChat, emeraldHints, emeraldItems, emeraldRegions, filterRegions } from "./sample";
@@ -23,7 +25,7 @@ export interface FakeConfig {
   scenario?: string;
   /** How long each scripted step takes, in ms. A huge value freezes a flow mid-way for screenshots. */
   delayMs?: number;
-  /** A step that never finishes, to screenshot it: lookUp, join, reading, creating, uploading, starting, link, catalog, options, save. */
+  /** A step that never finishes, to screenshot it: lookUp, join, reading, creating, uploading, starting, link, catalog, options, save, shuffle, room, setUp, launch. */
   hold?: string;
   now?: () => number;
 }
@@ -59,6 +61,15 @@ export class Fake {
   private recipeView: RecipeView;
   // twitch:
   private twitchView: TwitchView;
+  // flows:
+  private savedGames: SavedGame[];
+  private gameCount: number;
+  private startView: StartView | null = null;
+  /** Counts starts; a script whose number is no longer the current one stops. */
+  private startRun = 0;
+  private startAnswer: ((yes: boolean) => void) | null = null;
+  /** Scenario steps that happen only the first time, by name. */
+  private spent = new Set<string>();
   private timers = new Set<ReturnType<typeof setTimeout>>();
   readonly scenario: string;
   private delayMs: number;
@@ -74,10 +85,15 @@ export class Fake {
     this.hold = config.hold ?? "";
     this.now = config.now ?? Date.now;
     this.libraryView = initialLibrary(this.scenario);
+    // flows: the checklist start needs Pokemon Emerald playable, with its ROM found.
+    if (this.scenario === "startChecklist") Object.assign(this.libraryView.games.find((g) => g.name === "Pokemon Emerald")!, { playReady: true, rom: { path: "/home/player/ROMs/GBA/Pokemon - Emerald Version (USA, Europe).gba", entry: null, note: null } });
     this.communityView = initialCommunity(this.scenario);
     this.overlayView = initialOverlay(this.scenario);
     this.recipeView = initialRecipe(this.scenario);
     this.twitchView = initialTwitch(this.scenario);
+    // flows:
+    this.savedGames = initialGames(this.scenario, this.now());
+    this.gameCount = this.savedGames.length;
     this.backend = this.makeBackend();
     this.shell = this.makeShell();
   }
@@ -685,6 +701,49 @@ export class Fake {
         fake.setTwitch({ paused });
         return structuredClone(fake.twitchView);
       },
+      // flows:
+      async games() {
+        fake.record("games", []);
+        return fake.savedGames.map((g) => fake.savedCopy(g)).sort((a, b) => (b.playedMs ?? b.createdMs) - (a.playedMs ?? a.createdMs));
+      },
+      async gameNew(game, recipe, name, values) {
+        fake.record("gameNew", [game, recipe, name, values]);
+        const problem = playerNameProblem(name);
+        if (problem) throw new Error(problem);
+        if (fake.startView?.running) throw new Error("pallago is already starting a game.");
+        fake.gameCount += 1;
+        const saved: SavedGame = {
+          id: `g${fake.gameCount}`, game, start: recipe ? { kind: "recipe", id: recipe } : { kind: "rom" }, name,
+          createdMs: fake.now(), playedMs: null, done: 0, total: 0, starting: false,
+        };
+        fake.savedGames = [...fake.savedGames, saved];
+        fake.startGame(saved);
+        return fake.savedCopy(saved);
+      },
+      async gameStart(id) {
+        fake.record("gameStart", [id]);
+        if (fake.startView?.running && fake.startView.gameId !== id) throw new Error("pallago is already starting a game.");
+        const game = fake.savedGames.find((g) => g.id === id);
+        if (!game) throw new Error("pallago doesn't remember that game.");
+        if (!fake.startView?.running) fake.startGame(game);
+      },
+      async gameAnswer(yes) {
+        fake.record("gameAnswer", [yes]);
+        fake.resolveAnswer(yes);
+      },
+      async gameCancel() {
+        fake.record("gameCancel", []);
+        fake.startRun += 1;
+        fake.resolveAnswer(false);
+        if (fake.startView) fake.stopStart();
+      },
+      async gameForget(id) {
+        fake.record("gameForget", [id]);
+        if (fake.startView?.running && fake.startView.gameId === id) throw new Error("That game is starting. Stop it first.");
+        fake.savedGames = fake.savedGames.filter((g) => g.id !== id);
+      },
+      async gameStartView() { return fake.startView ? structuredClone(fake.startView) : null; },
+      async gameSaveSettings(id, path) { fake.record("gameSaveSettings", [id, path]); },
 
       onEvent(handler) {
         fake.handlers.add(handler);
@@ -803,6 +862,133 @@ export class Fake {
   private setTwitch(change: Partial<TwitchView>) {
     this.twitchView = refreshTwitch({ ...this.twitchView, ...change });
     this.emit({ kind: "twitch", value: this.twitchView });
+  }
+
+  // flows:
+  private savedCopy(g: SavedGame): SavedGame {
+    return structuredClone({ ...g, starting: this.startView?.running === true && this.startView.gameId === g.id });
+  }
+
+  /** True the first time a named scenario step is reached, so a retry goes on. */
+  private firstTime(name: string): boolean {
+    if (this.scenario !== name || this.spent.has(name)) return false;
+    this.spent.add(name);
+    return true;
+  }
+
+  private setStart(change: Partial<StartView>) {
+    if (!this.startView) return;
+    this.startView = { ...this.startView, ...change };
+    this.emit({ kind: "start", value: this.startView });
+  }
+
+  private setStep(step: StartStep, change: Partial<StartStepView>) {
+    if (!this.startView) return;
+    this.setStart({ steps: this.startView.steps.map((s) => (s.step === step ? { ...s, ...change } : s)) });
+  }
+
+  private failStep(step: StartStep, message: string, fix: StartFix) {
+    this.setStep(step, { state: { kind: "failed", message }, fix });
+    this.setStart({ running: false });
+  }
+
+  /** "Stopping": the start is no longer running, asks nothing, and a running step goes back to waiting. */
+  private stopStart() {
+    if (!this.startView) return;
+    this.setStart({
+      running: false, ask: null,
+      steps: this.startView.steps.map((s): StartStepView => (s.state.kind === "running" ? { ...s, state: { kind: "waiting" } } : s)),
+    });
+  }
+
+  private resolveAnswer(yes: boolean) {
+    const answer = this.startAnswer;
+    this.startAnswer = null;
+    answer?.(yes);
+  }
+
+  private ask(ask: StartAsk): Promise<boolean> {
+    return new Promise((resolve) => {
+      this.startAnswer = resolve;
+      this.setStart({ ask });
+    });
+  }
+
+  private startGame(game: SavedGame) {
+    const run = ++this.startRun;
+    this.startView = freshStart(game);
+    this.emit({ kind: "start", value: this.startView });
+    void this.runStart(game.id, run);
+  }
+
+  /** The scripted start: four steps, each waiting on `wait`, stopping when a newer start or a cancel bumps the run. */
+  private async runStart(id: string, run: number) {
+    const live = () => this.startRun === run;
+    const game = this.savedGames.find((g) => g.id === id)!;
+    const title = game.game;
+    const player = game.name;
+    const recipe = game.start.kind === "recipe";
+
+    if (this.firstTime("startReplace")) {
+      const yes = await this.ask({ kind: "replace", message: "Pokemon Emerald's game is running on this computer. Stop it and start this one?" });
+      if (!live()) return;
+      if (!yes) return this.stopStart();
+      this.setStart({ ask: null });
+    }
+
+    // flows: a remembered game whose shuffled game is gone is never shuffled again.
+    if (game.playedMs !== null && this.firstTime("startFilesMissing")) {
+      return this.failStep("shuffle", "This game's files are missing from this computer.", "forget");
+    }
+    if (game.playedMs !== null) this.setStep("shuffle", { state: { kind: "done" } });
+    else {
+      this.setStep("shuffle", { state: { kind: "running" } });
+      await this.wait(2, "shuffle");
+      if (!live()) return;
+      if (this.firstTime("startFail")) {
+        return this.failStep("shuffle", `Couldn't shuffle the game: one of ${title}'s settings has a value it doesn't accept.`, "retry");
+      }
+      this.setStep("shuffle", { state: { kind: "done" } });
+    }
+
+    this.setStep("room", { state: { kind: "running" } });
+    await this.wait(2, "room");
+    if (!live()) return;
+    this.setStep("room", { state: { kind: "done" } });
+    this.setStart({ details: { address: "127.0.0.1:38281", slot: player, password: "", seed: "48213207" } });
+    this.connect(title, player, "127.0.0.1:38281");
+
+    this.setStep("setUp", { state: { kind: "running" } });
+    await this.wait(1, "setUp");
+    if (!live()) return;
+    if (recipe) {
+      if (this.firstTime("startNotFound")) {
+        return this.failStep("setUp", `pallago couldn't find ${title}. Choose its folder.`, "chooseFolder");
+      }
+      if (this.recipeView.status.kind !== "ready") {
+        const plan = { folder: this.recipeView.folder ?? "", add: MOD_FILES, replace: [], runs: [SMAPI_RUN], notes: [] };
+        const yes = await this.ask({ kind: "allow", plan });
+        if (!live()) return;
+        if (!yes) return this.stopStart();
+        this.setStart({ ask: null });
+        this.setRecipe({ ...readyView(), folder: this.recipeView.folder });
+        await this.wait(1, "setUp");
+        if (!live()) return;
+      }
+    } else if (this.firstTime("startChecklist")) {
+      this.playView = initialPlay(this.scenario, "/home/player/Downloads/AP_12345_P1_Bridge.apemerald");
+      this.emit({ kind: "play", value: this.playView });
+      return this.failStep("setUp", `${title} needs one more thing before it can start.`, "checklist");
+    }
+    this.setStep("setUp", { state: { kind: "done" } });
+
+    this.setStep("launch", { state: { kind: "running" } });
+    await this.wait(2, "launch");
+    if (!live()) return;
+    this.setStep("launch", { state: { kind: "done" } });
+    if (recipe) this.setStart({ inGame: { server: "127.0.0.1:38281", name: player, password: "", note: NOTE } });
+    this.setStart({ done: true, running: false });
+    this.savedGames = this.savedGames.map((g) => (g.id === id ? { ...g, playedMs: this.now() } : g));
   }
 }
 
@@ -1240,3 +1426,38 @@ export const TWITCH_SCENARIOS = [
   "twitchStarting", "twitchBetting", "twitchCounting", "twitchEnding", "twitchWhoSends",
   "twitchRecent", "twitchBusy", "twitchPaused",
 ];
+// flows: the games pallago remembers, and the start that runs one.
+function initialGames(scenario: string, nowMs: number): SavedGame[] {
+  const day = 24 * 60 * 60 * 1000;
+  const bridge: SavedGame = {
+    id: "g1", game: "Stardew Valley", start: { kind: "recipe", id: RECIPE_ID }, name: "Bridge",
+    createdMs: nowMs - 3 * day, playedMs: nowMs - day, done: 62, total: 480, starting: false,
+  };
+  if (scenario === "games" || scenario === "startFilesMissing") return [bridge];
+  if (scenario === "gamesMany") {
+    return [
+      bridge,
+      { id: "g2", game: "Pokemon Emerald", start: { kind: "rom" }, name: "Bridge", createdMs: nowMs - 7 * day, playedMs: nowMs - 2 * day, done: 140, total: 391, starting: false },
+      { id: "g3", game: "A Link to the Past", start: { kind: "rom" }, name: "Bridge", createdMs: nowMs - 5 * day, playedMs: null, done: 0, total: 0, starting: false },
+      { id: "g4", game: "Super Metroid", start: { kind: "rom" }, name: "Bridge", createdMs: nowMs - 10 * day, playedMs: nowMs - 9 * day, done: 12, total: 100, starting: false },
+    ];
+  }
+  return [];
+}
+
+function freshStart(game: SavedGame): StartView {
+  const recipe = game.start.kind === "recipe";
+  const waiting: StepState = { kind: "waiting" };
+  const step = (s: StartStep, title: string, detail: string): StartStepView => ({ step: s, title, detail, state: waiting, fix: null });
+  return {
+    gameId: game.id, game: game.game, running: true, done: false, ask: null, details: null, inGame: null,
+    steps: [
+      step("shuffle", "Shuffling your game", "Deciding where every item is hidden"),
+      step("room", "Getting your game online", "On this computer. Nothing to sign up for."),
+      step("setUp", `Setting up ${game.game}`, recipe
+        ? `Adding what ${game.game} needs to connect. Remove setup puts it all back.`
+        : "Checking RetroArch, its core and your ROM"),
+      step("launch", `Launching ${game.game}`, "pallago opens it for you."),
+    ],
+  };
+}

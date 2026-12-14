@@ -181,6 +181,8 @@ struct Inner {
     recipes: Mutex<recipes::RecipesState>,
     // twitch:
     twitch: crate::twitch::TwitchService,
+    // flows:
+    flows: Mutex<flows::FlowState>,
 }
 
 /// The app as the screens see it. Cheap to clone: every clone shares the same state.
@@ -377,6 +379,8 @@ impl App {
                 recipes: Mutex::new(recipes::RecipesState::default()),
                 // twitch:
                 twitch,
+                // flows:
+                flows: Mutex::new(flows::FlowState::default()),
             }
         });
         App { inner }
@@ -447,6 +451,16 @@ fn rom_key(info: &OpenPatch) -> String {
     format!("rom.{base}")
 }
 
+// flows: already in this room as this player (connected or reconnecting), so joining again would only reconnect.
+pub(super) fn in_room_as(store: &Store, address: &str, name: &str) -> bool {
+    let state = lock(store);
+    matches!(
+        state.status,
+        ConnectionStatus::Connected | ConnectionStatus::Reconnecting
+    ) && state.room == address.trim()
+        && state.slot_name == name.trim()
+}
+
 impl Inner {
     // ---------- Notifications: each builds a fresh snapshot, never while a lock is held ----------
 
@@ -462,6 +476,8 @@ impl Inner {
         }
         // twitch:
         self.twitch_room();
+        // flows:
+        self.flows_session_changed();
     }
 
     /// Remembers the room once the first join of it reaches Connected.
@@ -949,6 +965,10 @@ impl Inner {
                   password: Option<String>|
                   -> BoxFuture<'static, Option<String>> {
                 Box::pin(async move {
+                    // flows: already in this room as this player: joining again would only reconnect.
+                    if in_room_as(&store, &address, &player) {
+                        return None;
+                    }
                     let connecting = client.clone();
                     tokio::spawn(async move {
                         connecting
@@ -1361,12 +1381,55 @@ impl Backend for App {
         self.inner.twitch.pause(paused).await;
         self.inner.twitch.view()
     }
+
+    // flows: State also arrives as `Event::Start`.
+    async fn games(&self) -> Vec<SavedGame> {
+        self.flows_games().await
+    }
+
+    async fn game_new(
+        &self,
+        game: String,
+        recipe: Option<String>,
+        name: String,
+        values: Map<String, Value>,
+    ) -> Result<SavedGame, String> {
+        self.flows_game_new(game, recipe, name, values).await
+    }
+
+    async fn game_start(&self, id: String) -> Result<(), String> {
+        self.flows_game_start(id).await
+    }
+
+    async fn game_answer(&self, yes: bool) {
+        self.flows_game_answer(yes).await
+    }
+
+    async fn game_cancel(&self) {
+        self.flows_game_cancel().await
+    }
+
+    async fn game_forget(&self, id: String) -> Result<(), String> {
+        self.flows_game_forget(id).await
+    }
+
+    async fn game_start_view(&self) -> Option<StartView> {
+        self.flows_game_start_view().await
+    }
+
+    async fn game_save_settings(&self, id: String, path: String) -> Result<(), String> {
+        self.flows_game_save_settings(id, path).await
+    }
 }
 
 // recipes:
 #[path = "app_recipes.rs"]
 mod recipes;
 use crate::api::{RecipeGame, RecipePlan, RecipeRemoval, RecipeView};
+// flows:
+#[path = "flows.rs"]
+mod flows;
+use crate::api::{SavedGame, StartView};
 
 // twitch:
 #[path = "app_twitch.rs"]
@@ -3603,6 +3666,42 @@ mod tests {
         app.shutdown();
     }
 
+    // flows:
+    #[tokio::test(start_paused = true)]
+    async fn play_start_does_not_join_again_when_the_tracker_is_already_in_the_room() {
+        let dir = temp_dir("play-start-joined");
+        let home = dir.join("home");
+        let core = home.join(".config/retroarch/cores/mgba_libretro.so");
+        let info = home.join(".config/retroarch/cores/mgba_libretro.info");
+        let good = dir.join("emerald.good.gba");
+        fs::write(&good, "rom").unwrap();
+        let mut parts = Parts::new(&home);
+        parts.present = vec![PathBuf::from(RETROARCH), core.clone(), info];
+        parts.connector = FakeConnector::new(vec![FakeTransport::new(&HANDSHAKE, false)], &[]);
+        let connector = parts.connector.clone();
+        let sink = Recorder::new();
+        let app = new_app(&dir, Some(make_helper(&dir)), &sink, &parts);
+
+        app.join(ADDRESS.into(), "Bridge".into(), None).await;
+        wait_for_session(&app, |s| s.status == Status::Connected).await;
+
+        app.play_open("/patches/linked.apemerald".into())
+            .await
+            .unwrap();
+        app.play_choose_retroarch(RETROARCH.into()).await;
+        app.play_choose_rom(good.to_string_lossy().into_owned())
+            .await;
+        app.play_set_password("hunter2".into()).await;
+        app.play_start().await;
+
+        wait_for_play(&sink, |v| {
+            v.steps.iter().all(|s| s.state == StepState::Done)
+        })
+        .await;
+        assert_eq!(connector.urls().len(), 1, "the play start joined again");
+        app.shutdown();
+    }
+
     // library:
     #[tokio::test]
     async fn play_open_remembers_the_patch_per_game() {
@@ -4081,5 +4180,11 @@ mod tests {
         }
         assert_eq!(parts.twitch.count("POST", &helix("predictions")), 1);
         app.shutdown();
+    }
+
+    // flows:
+    mod flows_tests {
+        use super::*;
+        include!("flows_tests.rs");
     }
 }

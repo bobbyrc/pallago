@@ -19,6 +19,14 @@ const emerald = async (page: Page) => {
   await expect(page.getByText("Randomize Badges")).toBeVisible();
 };
 
+// flows: Play by myself picks a game, then its settings and name (typed here: a new game has no name to start from).
+export const soloStart = async (page: Page, game = "Stardew Valley") => {
+  await page.locator("label.game", { hasText: game }).click();
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByLabel("Your name in the game").fill("Ash");
+  await page.getByRole("button", { name: "Start playing" }).click();
+};
+
 const addFiles = async (page: Page) => {
   await page.getByRole("button", { name: "Choose files…" }).click();
   await expect(page.getByText("Mara", { exact: true })).toBeVisible();
@@ -26,10 +34,6 @@ const addFiles = async (page: Page) => {
 
 export const states: State[] = [
   { name: "home", query: "screen=home" },
-  { name: "home-recent", query: "screen=home&scenario=recent",
-    reach: (p) => expect(p.getByText("RECENT ROOMS")).toBeVisible() },
-  { name: "home-not-patch", query: "screen=home&scenario=notPatch",
-    reach: async (p) => { await p.getByRole("button", { name: /Drop your patch file/ }).click(); await expect(p.getByRole("alert")).toBeVisible(); } },
 
   { name: "join-link", query: "screen=join",
     reach: (p) => p.getByLabel("Room link").fill("https://archipelago.gg/room/aBcD123") },
@@ -250,6 +254,65 @@ export const states: State[] = [
     } },
   { name: "overlay-port-in-use", query: "screen=overlay&scenario=overlayPortInUse",
     reach: (p) => expect(p.getByRole("alert")).toContainText("Port 38291 is already in use") },
+
+  // flows:
+  { name: "home-continue", query: "screen=home&scenario=games",
+    reach: (p) => expect(p.getByRole("heading", { name: "CONTINUE" })).toBeVisible() },
+  { name: "home-all-games", query: "screen=home&scenario=gamesMany",
+    reach: async (p) => { await p.getByRole("button", { name: "All games (4)" }).click(); await expect(p.getByRole("button", { name: "Fewer games" })).toBeVisible(); } },
+  { name: "home-advanced", query: "screen=home",
+    reach: async (p) => { await p.getByRole("button", { name: "Advanced" }).click(); await expect(p.getByRole("menu")).toBeVisible(); } },
+  { name: "solo-pick", query: "screen=solo" },
+  { name: "solo-pick-rom", query: "screen=solo&scenario=library",
+    reach: async (p) => { await p.locator("label.game", { hasText: "Pokemon Emerald" }).click(); await expect(p.getByRole("radio", { name: "Pokemon Emerald" })).toBeChecked(); } },
+  { name: "solo-settings", query: "screen=solo",
+    reach: async (p) => { await p.locator("label.game", { hasText: "Stardew Valley" }).click(); await p.getByRole("button", { name: "Next" }).click(); await expect(p.getByLabel("Your name in the game")).toBeVisible(); } },
+  { name: "solo-settings-choose", query: "screen=solo",
+    reach: async (p) => {
+      await p.locator("label.game", { hasText: "Stardew Valley" }).click();
+      await p.getByRole("button", { name: "Next" }).click();
+      await expect(p.getByLabel("Your name in the game")).toBeVisible();
+      await p.locator("label.opt", { hasText: "Let me choose" }).click();
+      await expect(p.locator(".choose .option").first()).toBeVisible();
+    } },
+  { name: "starting-shuffling", query: "screen=solo&hold=shuffle",
+    reach: async (p) => { await soloStart(p); await expect(p.getByRole("img", { name: "In progress" })).toBeVisible(); } },
+  { name: "starting-allow", query: "screen=solo",
+    reach: async (p) => { await soloStart(p); await expect(p.getByRole("button", { name: "Allow and continue" })).toBeVisible(); } },
+  { name: "starting-done", query: "screen=solo",
+    reach: async (p) => {
+      await soloStart(p);
+      await p.getByRole("button", { name: "Allow and continue" }).click();
+      await expect(p.getByRole("button", { name: "Open the tracker" })).toBeEnabled();
+      await expect(p.getByText(/One step in the game:/)).toBeVisible();
+    } },
+  { name: "starting-details", query: "screen=solo",
+    reach: async (p) => {
+      await soloStart(p);
+      await p.getByRole("button", { name: "Allow and continue" }).click();
+      await expect(p.getByRole("button", { name: "Open the tracker" })).toBeEnabled();
+      await p.getByText("Details (the Archipelago words for this)").click();
+      await expect(p.getByText("Room address")).toBeVisible();
+    } },
+  { name: "starting-failed", query: "screen=solo&scenario=startFail",
+    reach: async (p) => { await soloStart(p); await expect(p.getByRole("button", { name: "Try again" })).toBeVisible(); } },
+  { name: "starting-folder", query: "screen=solo&scenario=startNotFound",
+    reach: async (p) => { await soloStart(p); await expect(p.getByRole("button", { name: "Choose its folder…" })).toBeVisible(); } },
+  { name: "starting-checklist", query: "screen=solo&scenario=startChecklist",
+    reach: async (p) => { await soloStart(p, "Pokemon Emerald"); await expect(p.getByRole("button", { name: "Choose file…" })).toBeVisible(); } },
+  { name: "starting-replace", query: "screen=solo&scenario=startReplace",
+    reach: async (p) => { await soloStart(p); await expect(p.getByRole("button", { name: "Stop it and start this one" })).toBeVisible(); } },
+  { name: "continue-files-missing", query: "screen=home&scenario=startFilesMissing",
+    reach: async (p) => {
+      await p.getByRole("button", { name: "Continue Stardew Valley" }).click();
+      await expect(p.getByRole("button", { name: "Forget this game" }).first()).toBeVisible();
+    } },
+  { name: "continue-done", query: "screen=home&scenario=games",
+    reach: async (p) => {
+      await p.getByRole("button", { name: "Continue Stardew Valley" }).click();
+      await p.getByRole("button", { name: "Allow and continue" }).click();
+      await expect(p.getByRole("button", { name: "Open the tracker" })).toBeEnabled();
+    } },
 
   // recipes:
   { name: "library-pc-games", query: "screen=library&scenario=recipeReady",

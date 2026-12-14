@@ -1,0 +1,298 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import type { Backend, JsonValue, LibraryGame, OptionsLayout, RecipeGame, Shell } from "../lib/api";
+  import FlowSteps from "../lib/FlowSteps.svelte";
+  import Icon from "../lib/Icon.svelte";
+  import OptionsEditor from "../lib/OptionsEditor.svelte";
+  import Spinner from "../lib/Spinner.svelte";
+  import Tile from "../lib/Tile.svelte";
+  import { valuesOf } from "../lib/options";
+
+  // flows: Play by myself, steps 1 and 2: pick a game you own, then its settings and your name. Step 3 is Starting.
+  let { backend, shell, onDone, onStarted, onLibrary }: {
+    backend: Backend; shell: Shell; onDone: () => void; onStarted: (id: string) => void; onLibrary: () => void;
+  } = $props();
+
+  // Recipes that can be played now, and the ones that need a folder chosen first; the library works the same way.
+  const READY = ["found", "ready", "setUpAgain"];
+
+  let step = $state<1 | 2>(1);
+  let library = $state<LibraryGame[] | null>(null);
+  let recipes = $state<RecipeGame[] | null>(null);
+  let selected = $state("");
+  let error = $state("");
+  let folderError = $state<Record<string, string>>({});
+
+  // Step 2
+  let picked = $state<{ game: string; recipe: string | null } | null>(null);
+  let mode = $state<"recommended" | "choose">("recommended");
+  let layout = $state<OptionsLayout | null>(null);
+  let layoutError = $state("");
+  let changes = $state<Record<string, JsonValue>>({});
+  let name = $state("");
+  let nameProblem = $state<string | null>("Choose a player name.");
+  let prefilled = false;
+  let busy = $state(false);
+  let startError = $state("");
+
+  onMount(() => {
+    const stop = backend.onEvent((e) => { if (e.kind === "library") library = e.value.games; });
+    backend.library().then((v) => (library = v.games), () => (library = []));
+    loadRecipes();
+    return stop;
+  });
+
+  function loadRecipes() {
+    backend.recipes().then((r) => (recipes = r), () => (recipes = []));
+  }
+
+  // Each playable choice has a key for its radio: "rom:<name>" or "recipe:<id>".
+  const playable = $derived([
+    ...(library ?? []).filter((g) => g.playReady).map((g) => ({ key: `rom:${g.name}`, game: g.name, recipe: null as string | null, note: "ROM found · plays in RetroArch", pair: "pair-join" })),
+    ...(recipes ?? []).filter((r) => READY.includes(r.status.kind)).map((r) => ({ key: `recipe:${r.id}`, game: r.game, recipe: r.id, note: "Found on this computer", pair: "pair-player-file" })),
+  ]);
+  const needsRom = $derived((library ?? []).filter((g) => g.playSupported && !g.playReady));
+  const needsInstall = $derived((recipes ?? []).filter((r) => r.status.kind === "notFound"));
+  const loading = $derived(library === null || recipes === null);
+  const chosen = $derived(playable.find((p) => p.key === selected) ?? null);
+
+  async function addRomFolder() {
+    error = "";
+    const path = await shell.pickFolder("Choose the folder with your ROMs");
+    if (!path) return;
+    try { await backend.libraryAddFolder(path); } catch (e) { error = (e as Error).message; }
+  }
+
+  async function chooseInstallFolder(r: RecipeGame) {
+    const path = await shell.pickFolder(`Choose the folder ${r.game} is installed in`);
+    if (!path) return;
+    try {
+      await backend.recipeChooseFolder(r.id, path);
+      folderError[r.id] = "";
+      loadRecipes();
+    } catch (e) { folderError[r.id] = (e as Error).message; }
+  }
+
+  function next() {
+    if (!chosen) return;
+    picked = { game: chosen.game, recipe: chosen.recipe };
+    mode = "recommended";
+    layout = null;
+    layoutError = "";
+    changes = {};
+    startError = "";
+    if (!prefilled) void prefill(chosen.game);
+    step = 2;
+  }
+
+  // Once per screen: the name from the last game the player started, else the one they gave in a player file.
+  async function prefill(game: string) {
+    prefilled = true;
+    const saved = await backend.games().catch(() => []);
+    const remembered = saved[0]?.name ?? (await backend.playerFileDraft(game).catch(() => null))?.name ?? "";
+    // The player may have typed a name while this loaded; keep it.
+    if (!name) name = remembered;
+  }
+
+  async function loadLayout(game: string) {
+    layout = null;
+    layoutError = "";
+    try {
+      const l = await backend.gameOptions(game);
+      if (picked?.game === game) layout = l;
+    } catch (e) {
+      if (picked?.game === game) layoutError = (e as Error).message;
+    }
+  }
+
+  $effect(() => {
+    const asked = name;
+    backend.playerNameProblem(asked).then(
+      (p) => { if (asked === name) nameProblem = p; },
+      (e: Error) => { if (asked === name) nameProblem = e.message; });
+  });
+
+  const canStart = $derived(!busy && name.trim() !== "" && nameProblem === null && (mode === "recommended" || layout !== null));
+
+  async function start() {
+    if (!picked) return;
+    busy = true;
+    startError = "";
+    try {
+      const values = mode === "choose" && layout ? valuesOf(layout, changes) : {};
+      const saved = await backend.gameNew(picked.game, picked.recipe, name.trim(), values);
+      onStarted(saved.id);
+    } catch (e) {
+      startError = (e as Error).message;
+      busy = false;
+    }
+  }
+
+  function onKey(e: KeyboardEvent) {
+    if (e.key !== "Escape") return;
+    if (step === 1) onDone(); else step = 1;
+  }
+</script>
+
+<svelte:window onkeydown={onKey} />
+
+<div class="wrap">
+  <FlowSteps at={step === 1 ? 1 : 2} />
+
+  {#if step === 1}
+    <h1 class="rounded">Which game do you want to play?</h1>
+    <p class="sub muted">Pick one. These are the games pallago found on this computer.</p>
+
+    {#if loading}
+      <p class="row small muted"><Spinner label="Looking for games" /> Looking for games…</p>
+    {:else}
+      {#if playable.length === 0}
+        <div class="card lead">
+          <h2>pallago didn't find a game it can play yet</h2>
+          <p class="small muted">Add the folder where you keep your ROMs, or install a supported PC game, then come back.</p>
+          <button class="accent-button" onclick={addRomFolder}>Add a ROM folder…</button>
+        </div>
+      {/if}
+
+      <div class="games" role="radiogroup" aria-label="Games">
+        {#each playable as p (p.key)}
+          <label class="game">
+            <input type="radio" class="sr-only" name="game" value={p.key} bind:group={selected} />
+            <span class={p.pair}><Tile size={40} radius={12}><Icon name="play" size={16} /></Tile></span>
+            <b>{p.game}</b>
+            <small class="muted">{p.note}</small>
+            <span class="tick" aria-hidden="true"><Icon name="check" size={12} /></span>
+          </label>
+        {/each}
+      </div>
+
+      <div class="games">
+        {#each needsRom as g (g.name)}
+          <div class="game off">
+            <span class="pair-join"><Tile size={40} radius={12}><Icon name="play" size={16} /></Tile></span>
+            <span class="copy"><b>{g.name}</b><small class="muted">Needs its ROM</small></span>
+            <button class="plain small strong" onclick={addRomFolder}>Add a ROM folder…</button>
+          </div>
+        {/each}
+        {#each needsInstall as r (r.id)}
+          <div class="game off">
+            <span class="pair-player-file"><Tile size={40} radius={12}><Icon name="play" size={16} /></Tile></span>
+            <span class="copy"><b>{r.game}</b><small class="muted">Install it in Steam first</small></span>
+            <button class="plain small strong" onclick={() => chooseInstallFolder(r)}>Choose its folder…</button>
+            {#if folderError[r.id]}<p class="small hint">{folderError[r.id]}</p>{/if}
+          </div>
+        {/each}
+        <div class="game off">
+          <span class="pair-library"><Tile size={40} radius={12}><Icon name="books" size={16} /></Tile></span>
+          <span class="copy"><b>More games…</b><small class="muted">See every game and what each needs</small></span>
+          <button class="plain small strong" onclick={onLibrary}>Open the library</button>
+        </div>
+      </div>
+      {#if error}<p class="small hint" role="alert">{error}</p>{/if}
+    {/if}
+
+    <div class="foot">
+      <button class="plain back" onclick={onDone}><Icon name="chevronLeft" size={12} /> Back</button>
+      <button class="accent-button" disabled={!chosen} onclick={next}>Next</button>
+    </div>
+  {:else if picked}
+    <h1 class="rounded">How do you want to play {picked.game}?</h1>
+    <p class="sub muted">You can't break anything here. The recommended settings make a good first run.</p>
+
+    <div role="radiogroup" aria-label="Settings" class="options">
+      <label class="opt">
+        <input type="radio" class="sr-only" name="settings" value="recommended" bind:group={mode} />
+        <span class="indicator" aria-hidden="true"></span>
+        <span class="copy"><b>Recommended</b><span class="small muted">{`Archipelago's own settings for ${picked.game}. A good first run.`}</span></span>
+      </label>
+      <label class="opt">
+        <input type="radio" class="sr-only" name="settings" value="choose" bind:group={mode}
+          onchange={() => { if (!layout) void loadLayout(picked!.game); }} />
+        <span class="indicator" aria-hidden="true"></span>
+        <span class="copy"><b>Let me choose</b><span class="small muted">Open every setting for this game.</span></span>
+      </label>
+    </div>
+
+    {#if mode === "choose"}
+      <div class="card choose">
+        {#if layout}
+          <OptionsEditor {layout} bind:changes />
+        {:else if layoutError}
+          <p class="small hint">{layoutError}</p>
+        {:else}
+          <p class="row small muted"><Spinner label="Loading settings" /> Loading settings…</p>
+        {/if}
+      </div>
+    {/if}
+
+    <div class="card name-row">
+      <label for="solo-name" class="small muted">Your name in the game</label>
+      <input id="solo-name" class="field" autocomplete="off" spellcheck="false" bind:value={name} style="max-width: 220px" />
+    </div>
+    {#if name && nameProblem}<p class="small hint">{nameProblem}</p>{/if}
+
+    {#if startError}<p class="small hint" role="alert">{startError}</p>{/if}
+    <div class="foot">
+      <button class="plain back" onclick={() => (step = 1)}><Icon name="chevronLeft" size={12} /> Back</button>
+      <button class="accent-button" disabled={!canStart} onclick={start}>Start playing</button>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .wrap { width: 660px; max-width: 100%; margin: 0 auto; padding: 26px 0; }
+  h1 { font-size: 22px; margin-top: 18px; }
+  .sub { font-size: 13px; margin-top: 3px; }
+  h2 { font-size: 15px; font-weight: 600; }
+  .small { font-size: 12px; }
+  .strong { font-weight: 600; color: var(--accent-text); }
+  .row { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+  .lead { margin-top: 14px; padding: 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+  .foot { display: flex; justify-content: space-between; align-items: center; margin-top: 18px; }
+  .copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+
+  .games { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+  .game {
+    position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 14px;
+    border-radius: 14px; background: var(--panel); border: 2px solid var(--separator); box-shadow: var(--shadow-rest);
+    cursor: pointer; transform: translateY(0);
+    transition: transform var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out),
+      background-color var(--dur-base) var(--ease-out);
+  }
+  .game:hover { transform: translateY(-3px); }
+  .game :global(.tile) { margin-bottom: 10px; }
+  .game b { display: block; margin-top: 0; font-size: 13px; }
+  .game small { font-size: 12px; }
+  .game:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .game:has(:checked) {
+    border-color: var(--accent);
+    background: linear-gradient(135deg, color-mix(in srgb, var(--green) 18%, var(--panel)), var(--panel));
+  }
+  .game:has(:checked) .tick { transform: scale(1); }
+  .tick {
+    position: absolute; top: 10px; right: 10px; width: 22px; height: 22px; border-radius: 50%;
+    display: grid; place-items: center; background: var(--accent); color: var(--on-accent);
+    transform: scale(0); transition: transform var(--dur-slow) var(--ease-spring);
+  }
+  .game.off { cursor: default; transform: none; }
+  .game.off:hover { transform: none; }
+  .game.off .plain { margin-top: 6px; }
+  .game.off :global(.tile) { margin-bottom: 10px; }
+
+  .options { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+  .opt {
+    position: relative; display: flex; gap: 12px; align-items: flex-start; padding: 12px; border-radius: 12px;
+    border: 2px solid var(--separator); cursor: pointer;
+    transition: border-color var(--dur-base) var(--ease-out), background-color var(--dur-base) var(--ease-out);
+  }
+  .opt:has(:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+  .opt:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .indicator { flex: none; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--muted); margin-top: 1px; }
+  .opt:has(:checked) .indicator { border: 6px solid var(--accent); }
+  .opt .copy { gap: 2px; }
+  .card.choose { display: flex; flex-direction: column; gap: 10px; padding: 16px; margin-top: 14px; }
+  .card.name-row { display: flex; align-items: center; gap: 12px; padding: 14px 16px; margin-top: 14px; }
+  .name-row label { flex: none; }
+  .hint { margin-top: 6px; }
+  .back { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+</style>

@@ -36,6 +36,8 @@ pub mod twitch_api;
 pub mod twitch_auth;
 pub(crate) mod twitch_feed;
 pub mod twitch_net;
+// flows:
+pub mod games;
 
 #[cfg(test)]
 pub(crate) mod testing;

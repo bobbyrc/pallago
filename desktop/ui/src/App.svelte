@@ -23,6 +23,10 @@
   import Overlay from "./screens/Overlay.svelte";
   // recipes:
   import Recipe from "./screens/Recipe.svelte";
+  // flows:
+  import AdvancedMenu from "./lib/AdvancedMenu.svelte";
+  import PlayAlone from "./screens/PlayAlone.svelte";
+  import Starting from "./screens/Starting.svelte";
   // polish:
   import { fade, fly } from "svelte/transition";
   import Celebration from "./lib/Celebration.svelte";
@@ -46,6 +50,8 @@
     overlay: { kind: "overlay" },
     // recipes:
     recipe: { kind: "recipe", id: "stardew-valley" },
+    // flows:
+    solo: { kind: "solo" },
   };
 
   let session = $state<SessionView | null>(null);
@@ -89,7 +95,8 @@
 
   const status = $derived(session?.status ?? { kind: "idle" as const });
   // The room name in a room, else "Pallago": the strip shows it, and so does the native window title.
-  const title = $derived(inRoom(status) && session?.room ? session.room : "pallago");
+  // flows: while Starting is open, the bar stays "pallago" so the session address does not show there.
+  const title = $derived(inRoom(status) && session?.room && destination?.kind !== "starting" ? session.room : "pallago");
   $effect(() => { void shell.setWindowTitle(title); });
   const which = $derived(screenFor(destination, status));
   const back = () => { destination = null; };
@@ -129,9 +136,17 @@
   {#if showTitleBar}
     <header class="title-bar" class:mac-inset={macInset} data-tauri-drag-region>
       <span data-tauri-drag-region>{title}</span>
+      <!-- flows: the menu for people who know Archipelago. It is not a drag region. -->
+      {#if which !== "tracker"}
+        <div class="advanced-slot"><AdvancedMenu {backend} onOpen={(d) => (destination = d)} /></div>
+      {/if}
     </header>
   {/if}
   <div class="drift" aria-hidden="true"></div>
+  <!-- flows: with no title bar (Windows and Linux), the menu floats over Home instead. -->
+  {#if !showTitleBar && which === "home"}
+    <div class="advanced-floating"><AdvancedMenu {backend} onOpen={(d) => (destination = d)} /></div>
+  {/if}
   <main class="content">
     {#key view}
     <div class="view" in:arrive out:leave>
@@ -156,6 +171,13 @@
       <!-- recipes: -->
       {:else if destination.kind === "recipe"}
         <Recipe {backend} {shell} id={destination.id} onDone={() => (destination = { kind: "library" })} />
+      <!-- flows: -->
+      {:else if destination.kind === "solo"}
+        <PlayAlone {backend} {shell} onDone={back}
+          onStarted={(id) => (destination = { kind: "starting", id, fromSolo: true })}
+          onLibrary={() => (destination = { kind: "library" })} />
+      {:else if destination.kind === "starting"}
+        <Starting {backend} {shell} id={destination.id} fromSolo={destination.fromSolo} onDone={back} onTracker={() => (destination = null)} />
       {:else}
         <Play {backend} {shell} path={destination.path} onDone={back} />
       {/if}
@@ -174,14 +196,14 @@
         <Activity activity={session.activity} />
       </div>
     {:else}
-      <Home {backend} {shell}
+      <!-- flows: Home's goals; the screens they open are the ones above. -->
+      <Home {backend} {shell} onSolo={() => (destination = { kind: "solo" })}
+        onFriends={() => (destination = { kind: "host" })}
+        onInvited={() => (destination = { kind: "join", resume: null })}
+        onContinue={(id) => (destination = { kind: "starting", id, fromSolo: false })}
         onPatch={(path) => (destination = { kind: "play", path })}
-        onJoin={(resume) => (destination = { kind: "join", resume })}
-        onPlayerFile={() => (destination = { kind: "playerFile" })}
-        onHost={() => (destination = { kind: "host" })}
-        onLibrary={() => (destination = { kind: "library" })}
         onWorld={(file) => (destination = { kind: "community", file })}
-        onOverlay={() => (destination = { kind: "overlay" })} />
+        onHostFile={async (path) => { await backend.hostAdd([path]); destination = { kind: "host" }; }} />
     {/if}
     </div>
     {/key}
@@ -215,6 +237,9 @@
     user-select: none; -webkit-user-select: none;
   }
   .title-bar.mac-inset { padding-left: 78px; }
+  /* flows: the Advanced menu sits at the right end of the title bar, or floats over Home without one. */
+  .advanced-slot { margin-left: auto; padding-right: 12px; position: relative; }
+  .advanced-floating { position: absolute; top: 10px; right: 14px; z-index: 2; }
   .content { flex: 1; min-height: 0; display: grid; grid-template: 100% / 100%; overflow: auto; }
   /* The leaving and arriving screens share one cell while they cross. */
   .view { grid-area: 1 / 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }

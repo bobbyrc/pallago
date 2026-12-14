@@ -131,6 +131,8 @@ struct State {
     run: u64,
     /// The running `host.py`, if any, so `stop` can end it.
     channel: Option<Arc<dyn HelperChannel>>,
+    /// The generated game zip of the current run, once shuffled.
+    generated: Option<PathBuf>,
 }
 
 impl State {
@@ -185,6 +187,7 @@ impl HostService {
                 phase: HostPhase::Collecting,
                 run: 0,
                 channel: None,
+                generated: None,
             }),
             launch,
             workspace,
@@ -277,12 +280,18 @@ impl HostService {
     /// Returns when hosting started or failed; for this computer, only once the server ends or is
     /// stopped.
     pub async fn create(self: &Arc<Self>, route: HostRoute) {
-        let folder = self.workspace.join(folder_name());
+        self.create_into(route, self.workspace.join(folder_name()))
+            .await;
+    }
+
+    /// `create`, generating the game into `folder`.
+    pub async fn create_into(self: &Arc<Self>, route: HostRoute, folder: PathBuf) {
         let started = self.update(|s| {
             if s.players.is_empty() || s.busy() || s.is_hosted() {
                 return None;
             }
             s.run += 1;
+            s.generated = None;
             s.phase = HostPhase::Creating {
                 message: "Creating the game…".to_string(),
             };
@@ -301,6 +310,11 @@ impl HostService {
         let Some(HostEvent::Generated(game)) = self.step(generate, mine).await else {
             return;
         };
+        self.update(|s| {
+            if s.run == mine {
+                s.generated = Some(game.clone());
+            }
+        });
         match route {
             HostRoute::Website => {
                 let upload = vec!["upload".to_string(), path_string(&game)];
@@ -321,8 +335,41 @@ impl HostService {
                     }
                 });
             }
-            HostRoute::ThisComputer { password } => self.serve(game, password, mine).await,
+            HostRoute::ThisComputer { password } => self.serve(game, password, 38281, mine).await,
         }
+    }
+
+    /// Serves a game zip made earlier (a remembered game) on `port`, without generating it. For
+    /// this computer, like `create`, it returns only once the server ends or is stopped.
+    pub async fn serve_kept(
+        self: &Arc<Self>,
+        zip: PathBuf,
+        password: String,
+        port: u16,
+        players: Vec<HostPlayer>,
+    ) {
+        let mine = self.update(|s| {
+            if s.busy() || s.is_hosted() {
+                return None;
+            }
+            s.run += 1;
+            s.players = players;
+            s.problems.clear();
+            s.generated = Some(zip.clone());
+            s.phase = HostPhase::Creating {
+                message: "Creating the game…".to_string(),
+            };
+            Some(s.run)
+        });
+        let Some(mine) = mine else {
+            return;
+        };
+        self.serve(zip, password, port, mine).await;
+    }
+
+    /// The generated game zip of the current run, once shuffled.
+    pub fn generated(&self) -> Option<PathBuf> {
+        self.read(|s| s.generated.clone())
     }
 
     /// Stops a game hosted on this computer (a website room keeps running on the site) and goes
@@ -461,7 +508,7 @@ impl HostService {
         })
     }
 
-    async fn serve(self: &Arc<Self>, game: PathBuf, password: String, mine: u64) {
+    async fn serve(self: &Arc<Self>, game: PathBuf, password: String, port: u16, mine: u64) {
         let os = self.os;
         self.update(|s| {
             if s.run == mine {
@@ -476,7 +523,7 @@ impl HostService {
             "--host".to_string(),
             "0.0.0.0".to_string(),
             "--port".to_string(),
-            "38281".to_string(),
+            port.to_string(),
         ];
         if !password.is_empty() {
             arguments.push("--password".to_string());
@@ -820,6 +867,69 @@ mod tests {
         creating.await.unwrap();
         assert_eq!(phase(&svc), HostPhase::Collecting); // the stream ending after stop() is not a crash
         assert_eq!(svc.view().players.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn create_into_generates_into_the_given_folder_and_remembers_the_zip() {
+        let (svc, launches) = with_players(
+            vec![
+                launched(FakeChannel::finished(&[GENERATED_LINE])),
+                launched(FakeChannel::finished(&[
+                    r#"{"event":"room","url":"https://archipelago.gg/room/R1","address":"archipelago.gg:38281"}"#,
+                ])),
+            ],
+            DEADLINE,
+        )
+        .await;
+        svc.create_into(HostRoute::Website, PathBuf::from("/tmp/hosted/chosen"))
+            .await;
+        assert_eq!(launches.calls()[1][2], "/tmp/hosted/chosen");
+        assert_eq!(
+            svc.generated(),
+            Some(PathBuf::from("/tmp/hosted/g/AP_1.zip"))
+        );
+    }
+
+    #[tokio::test]
+    async fn serve_kept_serves_the_zip_on_the_given_port_without_generating() {
+        let (server, lines) = FakeChannel::new();
+        let (svc, launches) = service(vec![launched((server.clone(), lines))], DEADLINE);
+        let player = HostPlayer {
+            id: "p1".into(),
+            file: "/k/ash.yaml".into(),
+            name: "Ash".into(),
+            game: "Pokemon Emerald".into(),
+        };
+        let serving = tokio::spawn({
+            let svc = svc.clone();
+            let players = vec![player.clone()];
+            async move {
+                svc.serve_kept(PathBuf::from("/k/AP_1.zip"), String::new(), 40000, players)
+                    .await
+            }
+        });
+        server.push(r#"{"event":"serving","port":40000,"addresses":[]}"#);
+        eventually(|| matches!(phase(&svc), HostPhase::Hosted { .. })).await;
+        assert_eq!(
+            launches.calls(),
+            vec![vec![
+                "serve",
+                "/k/AP_1.zip",
+                "--host",
+                "0.0.0.0",
+                "--port",
+                "40000"
+            ]]
+        );
+        assert_eq!(svc.view().players, vec![player]);
+        assert!(matches!(
+            phase(&svc),
+            HostPhase::Hosted { game } if game.join_address == "127.0.0.1:40000"
+        ));
+        svc.stop();
+        assert!(server.is_stopped());
+        server.finish();
+        serving.await.unwrap();
     }
 
     #[tokio::test]

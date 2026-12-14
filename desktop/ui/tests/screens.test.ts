@@ -17,21 +17,26 @@ function start(scenario = "", appScreen = "home") {
 afterEach(() => { cleanup(); fakes.splice(0).forEach((f) => f.dispose()); });
 
 const button = (name: string | RegExp) => screen.findByRole("button", { name });
+// flows: the screens for people who know Archipelago open from the Advanced menu in the title bar.
+const advanced = async (item: string | RegExp) => {
+  await fireEvent.click(await button("Advanced"));
+  await fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+};
 
 describe("App routing", () => {
   it("starts at Home", async () => {
     start();
-    expect(await screen.findByRole("heading", { name: "Ready to play?" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "What do you want to do?" })).toBeTruthy();
   });
 
   it("shows the tracker while connected and Home after disconnecting", async () => {
     const fake = start();
-    await screen.findByRole("heading", { name: "Ready to play?" });
+    await screen.findByRole("heading", { name: "What do you want to do?" });
     fake.connect();
     expect(await screen.findByRole("heading", { name: "61 of 194 checks" })).toBeTruthy();
     expect(screen.getByText("archipelago.gg:38281")).toBeTruthy();   // the title bar shows the room
     await fireEvent.click(await button("Disconnect"));
-    expect(await screen.findByRole("heading", { name: "Ready to play?" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "What do you want to do?" })).toBeTruthy();
   });
 
   it("names the native window after the room, and only when the title changes", async () => {
@@ -59,7 +64,7 @@ describe("App routing", () => {
 
   it("opens Play for a patch file dropped on the window", async () => {
     const fake = start();
-    await screen.findByRole("heading", { name: "Ready to play?" });
+    await screen.findByRole("heading", { name: "What do you want to do?" });
     fake.dropFiles({ kind: "drop", paths: ["/tmp/AP_1_P1_Bridge.apemerald"] });
     expect(await screen.findByText("Your Pokemon Emerald ROM")).toBeTruthy();
     expect(fake.calls.find((c) => c.method === "playOpen")?.args).toEqual(["/tmp/AP_1_P1_Bridge.apemerald"]);
@@ -67,7 +72,7 @@ describe("App routing", () => {
 
   it("opens Play for a patch file opened from the file manager", async () => {
     const fake = start();
-    await screen.findByRole("heading", { name: "Ready to play?" });
+    await screen.findByRole("heading", { name: "What do you want to do?" });
     fake.openFiles(["/tmp/notes.txt", "/tmp/AP_1_P1_Bridge.apemerald"]);
     expect(await screen.findByText("Your Pokemon Emerald ROM")).toBeTruthy();
     expect(fake.calls.find((c) => c.method === "playOpen")?.args).toEqual(["/tmp/AP_1_P1_Bridge.apemerald"]);
@@ -75,10 +80,40 @@ describe("App routing", () => {
 });
 
 describe("Home", () => {
-  it("says when a chosen file isn't a patch file", async () => {
-    start("notPatch");
-    await fireEvent.click(await button(/Drop your patch file here/));
-    expect((await screen.findByRole("alert")).textContent).toMatch(/notes.txt isn't a patch file/);
+  it("says when a dropped file is none of patch, .apworld or .yaml", async () => {
+    const fake = start();
+    await screen.findByRole("heading", { name: "What do you want to do?" });
+    fake.dropFiles({ kind: "drop", paths: ["/home/player/Downloads/notes.txt"] });
+    expect((await screen.findByRole("alert")).textContent).toBe("pallago can't open notes.txt here.");
+  });
+  it("shows a remembered game under CONTINUE, and Continue opens the Play step", async () => {
+    start("games");
+    await button("Continue Stardew Valley");
+    expect(screen.getByRole("heading", { name: "CONTINUE" })).toBeTruthy();
+    await fireEvent.click(await button("Continue Stardew Valley"));
+    expect(await button("Open the tracker")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "What do you want to do?" })).toBeNull();
+  });
+  it("lists all four remembered games when there are more than three", async () => {
+    start("gamesMany");
+    await fireEvent.click(await button("All games (4)"));
+    for (const game of ["Stardew Valley", "Pokemon Emerald", "A Link to the Past", "Super Metroid"]) {
+      expect(await button(`Continue ${game}`)).toBeTruthy();
+    }
+  });
+  it("explains Archipelago under NEW HERE? until a game has been played", async () => {
+    start();
+    expect(await screen.findByRole("heading", { name: "NEW HERE?" })).toBeTruthy();
+    cleanup();
+    start("games");
+    await button("Continue Stardew Valley");
+    expect(screen.queryByRole("heading", { name: "NEW HERE?" })).toBeNull();
+  });
+  it("offers to host a dropped .yaml settings file", async () => {
+    const fake = start();
+    await screen.findByRole("heading", { name: "What do you want to do?" });
+    fake.dropFiles({ kind: "drop", paths: ["/home/player/Downloads/Bridge.yaml"] });
+    expect(await button("Host a game with this")).toBeTruthy();
   });
   it("shows the room's host:port on Join after a link lookup", async () => {
     start("", "join");
@@ -86,10 +121,13 @@ describe("Home", () => {
     await fireEvent.click(await button("Continue"));
     expect(await screen.findByText("Room: archipelago.gg:38281")).toBeTruthy();
   });
-  it("lists recent rooms with Resume", async () => {
-    start("recent");
-    expect(await button("Resume Pokemon Emerald as Bridge on archipelago.gg room")).toBeTruthy();
-    expect(screen.getByText("as Bridge · archipelago.gg room")).toBeTruthy();
+  it("lists recent rooms with Resume in the Advanced menu, and Resume opens Join with that room", async () => {
+    const fake = start("recent");
+    await fireEvent.click(await button("Advanced"));
+    expect(await screen.findByRole("menuitem", { name: "Resume Pokemon Emerald as Bridge on https://archipelago.gg/room/aBcD123" })).toBeTruthy();
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Resume A Link to the Past as Mara on 127.0.0.1:38281" }));
+    // Resume opens Join with the room filled in, and joins it.
+    await waitFor(() => expect(fake.calls.find((c) => c.method === "join")?.args).toEqual(["127.0.0.1:38281", "Mara", null]));
   });
   it("gives two recent rooms with the same game and player distinct Resume names", async () => {
     const fake = new Fake({ scenario: "", delayMs: 0, now: () => 0 });
@@ -99,8 +137,9 @@ describe("Home", () => {
       { target: "127.0.0.1:38281", name: "Bridge", game: "Pokemon Emerald" },
     ];
     render(App, { connection: { backend: fake.backend, shell: fake.shell, fake }, screen: "home" });
-    expect(await button("Resume Pokemon Emerald as Bridge on archipelago.gg:38281")).toBeTruthy();
-    expect(await button("Resume Pokemon Emerald as Bridge on 127.0.0.1:38281")).toBeTruthy();
+    await fireEvent.click(await button("Advanced"));
+    expect(await screen.findByRole("menuitem", { name: "Resume Pokemon Emerald as Bridge on archipelago.gg:38281" })).toBeTruthy();
+    expect(await screen.findByRole("menuitem", { name: "Resume Pokemon Emerald as Bridge on 127.0.0.1:38281" })).toBeTruthy();
   });
 });
 
@@ -302,7 +341,7 @@ describe("Library", () => {
 
   it("opens from Home, rescans, and adds a folder", async () => {
     const fake = start();
-    await fireEvent.click(await button(/Library/));
+    await advanced("Library");
     expect(await screen.findByRole("heading", { name: "Library" })).toBeTruthy();
     await waitFor(() => expect(fake.calls.some((c) => c.method === "libraryRescan")).toBe(true));
     expect(screen.getByText(/Add the folders where you keep your ROMs/)).toBeTruthy();
@@ -418,7 +457,7 @@ describe("Community games", () => {
 
   it("routes a dropped .apworld from Home to the confirmation", async () => {
     const fake = start("community");
-    await screen.findByRole("heading", { name: "Ready to play?" });
+    await screen.findByRole("heading", { name: "What do you want to do?" });
     fake.dropFiles({ kind: "drop", paths: ["/home/player/Downloads/sburbelago.apworld"] });
     expect(await screen.findByRole("heading", { name: "Install SBURBelago 2.1.0?" })).toBeTruthy();
     expect(screen.getByText("From the file sburbelago.apworld.")).toBeTruthy();

@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en" data-a="dark">
+<head>
+<meta charset="utf-8">
+<title>pallago: goals-first flow mockup</title>
+<style>
+:root{--window:#fbf7ef;--bar:#f3ecdf;--panel:#fff;--sep:#e6dccb;--text:#2a2620;--muted:#6f6859;--accent:#0f7a5a;--on:#fff;--track:#e9dfcd;
+ --shadow:0 1px 2px rgb(60 40 10/.06),0 6px 18px rgb(60 40 10/.08);--lift:0 2px 4px rgb(60 40 10/.08),0 14px 32px rgb(60 40 10/.14);
+ --blue:#1f8fe5;--cyan:#22c3e6;--orange:#f2811d;--gold:#f5b62a;--green:#18a077;--lime:#7ed957;--pink:#e0528a;--violet:#7a5cd6;
+ --ease:cubic-bezier(.2,.8,.2,1);--spring:cubic-bezier(.34,1.56,.64,1)}
+[data-a=dark]{--window:#1c1814;--bar:#241f19;--panel:#2a251d;--sep:#3b3429;--text:#f3ebdc;--muted:#a39a88;--accent:#3ecf9d;--on:#14110d;--track:#3b3429;
+ --shadow:0 1px 2px rgb(0 0 0/.3),0 6px 18px rgb(0 0 0/.25);--lift:0 2px 4px rgb(0 0 0/.35),0 16px 36px rgb(0 0 0/.45)}
+*{box-sizing:border-box}
+body{margin:0;background:#0e0c0a;color:#ddd;font:13px -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased;padding:24px}
+h1{font-size:18px;margin:0 0 4px}.note{color:#9a927f;max-width:900px;line-height:1.5;margin:0 0 14px}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 16px;align-items:center}
+.bar button{font:inherit;color:#eee;background:#2a2620;border:1px solid #473f33;border-radius:8px;padding:6px 12px;cursor:pointer}
+.bar span{color:#8d8574;margin:0 4px 0 10px}
+.win{width:900px;height:600px;border-radius:12px;overflow:hidden;background:var(--window);color:var(--text);box-shadow:0 30px 80px rgb(0 0 0/.6);position:relative;display:flex;flex-direction:column}
+.title{height:38px;flex:none;background:var(--bar);border-bottom:1px solid var(--sep);display:flex;align-items:center;padding:0 16px;color:var(--muted);font-size:12px;gap:10px}
+.title b{color:var(--text)}.title .adv{margin-left:auto;cursor:pointer}.title .adv:hover{color:var(--text)}
+.screen{flex:1;position:relative;overflow:hidden}
+.screen::before,.screen::after{content:"";position:absolute;width:620px;height:620px;border-radius:50%;pointer-events:none;opacity:.5}
+.screen::before{left:-220px;top:-260px;background:radial-gradient(closest-side,rgb(31 143 229/.38),transparent);animation:d1 16s ease-in-out infinite alternate}
+.screen::after{right:-240px;bottom:-300px;background:radial-gradient(closest-side,rgb(242 129 29/.34),transparent);animation:d2 19s ease-in-out infinite alternate}
+@keyframes d1{to{transform:translate(160px,110px) scale(1.15)}}@keyframes d2{to{transform:translate(-180px,-120px) scale(1.2)}}
+.view{position:absolute;inset:0;z-index:1;opacity:0;transform:translateX(18px);pointer-events:none;transition:opacity .22s var(--ease),transform .32s var(--ease);overflow:auto}
+.view.show{opacity:1;transform:none;pointer-events:auto}
+.wrap{width:660px;margin:0 auto;padding:26px 0}
+.rounded{font-family:ui-rounded,"SF Pro Rounded",-apple-system,system-ui,sans-serif;font-weight:700}
+.hero{display:flex;align-items:center;gap:14px;margin-bottom:18px}
+.hero img{width:56px;height:56px;filter:drop-shadow(0 6px 14px rgb(31 143 229/.45));animation:bob 4s ease-in-out infinite}
+@keyframes bob{50%{transform:translateY(-5px) rotate(-5deg)}}
+.grad{background:linear-gradient(90deg,var(--cyan),var(--lime) 45%,var(--gold) 75%,var(--orange));-webkit-background-clip:text;color:transparent}
+[data-a=light] .grad{background-image:linear-gradient(90deg,var(--blue),var(--green) 45%,#c98a06 75%,var(--orange))}
+h2{font-size:26px;margin:0}.sub{margin:3px 0 0;color:var(--muted)}
+.goals{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.card{position:relative;background:linear-gradient(135deg,color-mix(in srgb,var(--c) 20%,var(--panel)),var(--panel) 62%);border:1px solid color-mix(in srgb,var(--c) 28%,var(--sep));border-radius:16px;
+ padding:18px;cursor:pointer;box-shadow:var(--shadow);transition:transform .22s var(--ease),box-shadow .22s var(--ease),border-color .22s}
+.card:hover{transform:translateY(-4px);box-shadow:0 14px 34px color-mix(in srgb,var(--c) 38%,transparent),var(--shadow);border-color:var(--c)}
+.card:active{transform:scale(.985)}
+.ico{width:46px;height:46px;border-radius:14px;display:grid;place-items:center;color:#fff;font-size:20px;background:linear-gradient(150deg,var(--c2),var(--c));
+ box-shadow:0 8px 18px color-mix(in srgb,var(--c) 55%,transparent),inset 0 1px 0 rgb(255 255 255/.45);transition:transform .35s var(--spring);margin-bottom:12px}
+.card:hover .ico{transform:rotate(-10deg) scale(1.14)}
+.card b{display:block;font-size:15px;margin-bottom:4px}.card span{color:var(--muted);font-size:12px;line-height:1.4;display:block}
+.eyebrow{font-size:11px;letter-spacing:.08em;color:var(--muted);margin:22px 2px 8px}
+.cont{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;background:var(--panel);border:1px solid var(--sep);box-shadow:var(--shadow);cursor:pointer;transition:transform .2s var(--ease)}
+.cont:hover{transform:translateX(4px)}
+.cont .ico{width:36px;height:36px;border-radius:11px;font-size:15px;margin:0}
+.mini{flex:1;height:6px;border-radius:9px;background:var(--track);overflow:hidden;max-width:150px}.mini i{display:block;height:100%;width:13%;background:linear-gradient(90deg,var(--green),var(--cyan))}
+.btn{font:inherit;font-weight:600;border:0;border-radius:999px;padding:9px 22px;cursor:pointer;color:var(--on);background:linear-gradient(90deg,var(--green),var(--cyan));box-shadow:0 6px 16px rgb(24 160 119/.45);transition:transform .2s var(--spring)}
+.btn:hover{transform:translateY(-2px) scale(1.03)}.btn[disabled]{opacity:.4;cursor:default;transform:none}
+.ghost{font:inherit;background:none;border:0;color:var(--muted);cursor:pointer;padding:9px 12px}.ghost:hover{color:var(--text)}
+.steps{display:flex;gap:8px;align-items:center;color:var(--muted);font-size:12px;margin-bottom:14px}
+.steps i{font-style:normal;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;background:var(--track);font-weight:700;font-size:11px}
+.steps .on i{background:linear-gradient(150deg,var(--lime),var(--green));color:#fff}.steps .on{color:var(--text)}.steps em{flex:none;width:26px;height:2px;background:var(--track)}
+.games{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:14px}
+.game{position:relative;border-radius:14px;padding:14px;background:var(--panel);border:2px solid var(--sep);cursor:pointer;transition:all .2s var(--ease);box-shadow:var(--shadow)}
+.game:hover{transform:translateY(-3px)}
+.game.sel{border-color:var(--accent);background:linear-gradient(135deg,color-mix(in srgb,var(--green) 18%,var(--panel)),var(--panel))}
+.game .tick{position:absolute;right:10px;top:10px;width:22px;height:22px;border-radius:50%;background:var(--accent);color:var(--on);display:grid;place-items:center;font-size:12px;transform:scale(0);transition:transform .3s var(--spring)}
+.game.sel .tick{transform:scale(1)}
+.game.off{opacity:.55;cursor:default}.game.off:hover{transform:none}
+.game b{display:block;margin-top:10px}.game small{color:var(--muted)}
+.art{height:54px;border-radius:10px;background:linear-gradient(135deg,var(--c2),var(--c));display:grid;place-items:center;font-size:24px}
+.foot{display:flex;justify-content:space-between;align-items:center;margin-top:18px}
+.panel{background:var(--panel);border:1px solid var(--sep);border-radius:14px;padding:16px;box-shadow:var(--shadow);margin-top:14px}
+.opt{display:flex;gap:12px;align-items:flex-start;padding:12px;border-radius:12px;border:2px solid var(--sep);cursor:pointer;margin-top:10px;transition:all .2s}
+.opt.sel{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.opt .r{flex:none;width:18px;height:18px;border-radius:50%;border:2px solid var(--muted);margin-top:1px}.opt.sel .r{border:6px solid var(--accent)}
+.opt b{display:block}.opt span{color:var(--muted);font-size:12px}
+.field{width:100%;font:inherit;color:var(--text);background:var(--window);border:1px solid var(--sep);border-radius:9px;padding:9px 11px}
+.todo{display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid var(--sep)}.todo:last-child{border:0}
+.st{flex:none;width:22px;height:22px;border-radius:50%;border:2px solid var(--track);display:grid;place-items:center;font-size:11px;color:var(--on);transition:all .3s var(--spring)}
+.todo.run .st{border-color:var(--cyan);border-top-color:transparent;animation:spin .8s linear infinite}
+.todo.ok .st{background:var(--accent);border-color:var(--accent);transform:scale(1.1)}
+.todo small{color:var(--muted);display:block}.todo.wait{opacity:.5}
+@keyframes spin{to{transform:rotate(360deg)}}
+.ask{margin-top:10px;padding:12px;border-radius:12px;background:color-mix(in srgb,var(--gold) 14%,transparent);border:1px solid color-mix(in srgb,var(--gold) 45%,transparent);display:none}
+.ask.on{display:block;animation:rise .4s var(--ease)}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}
+.link{display:flex;gap:8px;margin-top:8px}.link code{flex:1;background:var(--window);border:1px solid var(--sep);border-radius:9px;padding:9px 11px;font-size:12px}
+.who{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--sep)}.who:last-child{border:0}
+.av{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:700;font-size:12px;background:linear-gradient(150deg,var(--c2),var(--c))}
+.tag{margin-left:auto;font-size:11px;padding:3px 9px;border-radius:99px;background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent);font-weight:600}
+.tag.w{background:var(--track);color:var(--muted)}
+details{margin-top:14px;color:var(--muted);font-size:12px}details code{color:var(--text)}
+</style>
+</head>
+<body>
+<h1>pallago: goals-first flow</h1>
+<p class="note">Home asks what you want to do. Click a goal and follow it. Nothing here asks for a player file, a room address or a slot name; "Details" shows where those went. "Advanced" (top right) is where today's separate screens live for people who know Archipelago.</p>
+<div class="bar"><span>Jump to</span><button onclick="go('home')">Home</button><button onclick="go('solo1')">Play by myself</button><button onclick="go('fr0')">Play with friends</button><button onclick="go('inv')">I was invited</button><span>View</span><button onclick="document.documentElement.dataset.a=document.documentElement.dataset.a=='dark'?'light':'dark'">Light / dark</button></div>
+
+<div class="win"><div class="title"><b>pallago</b><span id="crumb"></span><span class="adv" title="Player files, hosting, joining by address, library, stream overlay, Twitch">Advanced ▾</span></div>
+<div class="screen">
+
+<div class="view show" id="home"><div class="wrap">
+ <div class="hero"><img src="../logos/mark.png" alt=""><div><h2 class="rounded grad">What do you want to do?</h2><p class="sub">Pick one. pallago sets everything up for you.</p></div></div>
+ <div class="goals">
+  <div class="card" style="--c:var(--green);--c2:var(--lime)" onclick="go('solo1')"><div class="ico">▶</div><b>Play by myself</b><span>Pick a game you own and start a randomized run in a couple of clicks.</span></div>
+  <div class="card" style="--c:var(--orange);--c2:var(--gold)" onclick="go('fr0')"><div class="ico">☺</div><b>Play with friends</b><span>Everyone picks a game. Your items are hidden in each other's worlds.</span></div>
+  <div class="card" style="--c:var(--blue);--c2:var(--cyan)" onclick="go('inv')"><div class="ico">✉</div><b>I was invited</b><span>A friend sent you a link or a file. Paste or drop it here.</span></div>
+ </div>
+ <div class="eyebrow">CONTINUE</div>
+ <div class="cont" style="--c:var(--green);--c2:var(--lime)"><div class="ico">❀</div><div><b>Stardew Valley</b><div class="sub" style="margin:0;font-size:12px">By myself · yesterday</div></div><div class="mini"><i></i></div><span style="color:var(--muted)">62 of 480</span><button class="btn" style="margin-left:auto;padding:7px 18px">Continue</button></div>
+ <div class="eyebrow">NEW HERE?</div>
+ <p class="sub" style="margin:0 2px;line-height:1.5">pallago shuffles where the items in your games are hidden, and can hide them across several games and players at once. It is built on <b style="color:var(--text)">Archipelago</b>, a free community project.</p>
+</div></div>
+
+<div class="view" id="solo1"><div class="wrap">
+ <div class="steps"><span class="on" style="display:flex;gap:6px;align-items:center"><i>1</i>Pick games</span><em></em><span style="display:flex;gap:6px;align-items:center"><i>2</i>Settings</span><em></em><span style="display:flex;gap:6px;align-items:center"><i>3</i>Play</span></div>
+ <h2 class="rounded" style="font-size:22px">Which game do you want to play?</h2><p class="sub">Pick one, or several to link them together. These are the games pallago found on this computer.</p>
+ <div class="games">
+  <div class="game sel" style="--c:var(--green);--c2:var(--lime)" onclick="tog(this)"><div class="tick">✓</div><div class="art">❀</div><b>Stardew Valley</b><small>Found in Steam</small></div>
+  <div class="game" style="--c:var(--blue);--c2:var(--cyan)" onclick="tog(this)"><div class="tick">✓</div><div class="art">◓</div><b>Pokemon Emerald</b><small>ROM found · plays in RetroArch</small></div>
+  <div class="game" style="--c:var(--orange);--c2:var(--gold)" onclick="tog(this)"><div class="tick">✓</div><div class="art">⚔</div><b>A Link to the Past</b><small>ROM found · plays in RetroArch</small></div>
+  <div class="game off" style="--c:#777;--c2:#999"><div class="art">☗</div><b>Super Metroid</b><small>Needs its ROM · <u>Add it</u></small></div>
+  <div class="game off" style="--c:#777;--c2:#999"><div class="art">☠</div><b>Elden Ring</b><small>Not supported yet</small></div>
+  <div class="game off" style="--c:#777;--c2:#999"><div class="art">＋</div><b>More games…</b><small>See all 80 and what each needs</small></div>
+ </div>
+ <div class="foot"><button class="ghost" onclick="go('home')">← Back</button><button class="btn" onclick="go('solo2')">Next</button></div>
+</div></div>
+
+<div class="view" id="solo2"><div class="wrap">
+ <div class="steps"><span class="on" style="display:flex;gap:6px;align-items:center"><i>✓</i>Pick games</span><em></em><span class="on" style="display:flex;gap:6px;align-items:center"><i>2</i>Settings</span><em></em><span style="display:flex;gap:6px;align-items:center"><i>3</i>Play</span></div>
+ <h2 class="rounded" style="font-size:22px">How do you want to play Stardew Valley?</h2><p class="sub">You can't break anything here. The recommended settings make a good first run.</p>
+ <div class="opt sel" onclick="pick(this)"><div class="r"></div><div><b>Recommended</b><span>A balanced run of about 20 hours. Good for a first time.</span></div></div>
+ <div class="opt" onclick="pick(this)"><div class="r"></div><div><b>Short</b><span>Fewer things to find, an easier goal. A weekend.</span></div></div>
+ <div class="opt" onclick="pick(this)"><div class="r"></div><div><b>Let me choose</b><span>Open every setting for this game (goal, seasons, shuffled items, traps…).</span></div></div>
+ <div class="panel" style="display:flex;gap:12px;align-items:center"><div style="flex:none;color:var(--muted)">Your name in the game</div><input class="field" value="kaniwalla" style="max-width:220px"></div>
+ <div class="foot"><button class="ghost" onclick="go('solo1')">← Back</button><button class="btn" onclick="start()">Start playing</button></div>
+</div></div>
+
+<div class="view" id="solo3"><div class="wrap">
+ <div class="steps"><span class="on" style="display:flex;gap:6px;align-items:center"><i>✓</i>Pick games</span><em></em><span class="on" style="display:flex;gap:6px;align-items:center"><i>✓</i>Settings</span><em></em><span class="on" style="display:flex;gap:6px;align-items:center"><i>3</i>Play</span></div>
+ <h2 class="rounded" style="font-size:22px" id="s3h">Getting everything ready…</h2><p class="sub" id="s3p">This takes about a minute the first time.</p>
+ <div class="panel" id="todos">
+  <div class="todo wait"><div class="st"></div><div><b>Shuffling your game</b><small>Deciding where every item is hidden</small></div></div>
+  <div class="todo wait"><div class="st"></div><div><b>Starting your game's room</b><small>Runs on this computer; nothing to sign up for</small></div></div>
+  <div class="todo wait"><div class="st"></div><div><b>Setting up Stardew Valley</b><small>Adds the mod loader and the Archipelago mod. Remove puts it all back.</small></div></div>
+  <div class="todo wait"><div class="st"></div><div><b>Launching Stardew Valley</b><small>pallago opens the game for you.</small></div></div>
+ </div>
+ <div class="ask" id="ask"><b>pallago needs to add files to your Stardew Valley folder.</b><div class="sub" style="margin:4px 0 10px">It runs the official mod loader's installer and adds the Archipelago mod. Everything is recorded and can be removed. <u>Show the list</u></div><button class="btn" onclick="cont()">Allow and continue</button><button class="ghost" onclick="go('solo2')">Not now</button></div>
+ <details><summary>Details (the Archipelago words for this)</summary><p style="line-height:1.6">Room address <code>localhost:38281</code> · Slot name <code>kaniwalla</code> · No password · Your settings file is kept by pallago; <u>save a copy</u>.</p></details>
+ <div class="foot"><span></span><button class="btn" id="open" disabled onclick="alert('→ the tracker')">Open the tracker</button></div>
+</div></div>
+
+<div class="view" id="fr0"><div class="wrap">
+ <h2 class="rounded" style="font-size:22px">Play with friends</h2><p class="sub">One of you sets the game up. Everyone else joins it.</p>
+ <div class="two">
+  <div class="card" style="--c:var(--orange);--c2:var(--gold)" onclick="go('fr1')"><div class="ico">⌂</div><b>I'm setting it up</b><span>You invite your friends, and press Start when everyone is in.</span></div>
+  <div class="card" style="--c:var(--blue);--c2:var(--cyan)" onclick="go('inv')"><div class="ico">✉</div><b>A friend is setting it up</b><span>They send you an invite. Paste it and pick your game.</span></div>
+ </div>
+ <div class="foot"><button class="ghost" onclick="go('home')">← Back</button><span></span></div>
+</div></div>
+
+<div class="view" id="fr1"><div class="wrap">
+ <h2 class="rounded" style="font-size:22px">Invite your friends</h2><p class="sub">Send them this. When they open it in pallago they pick their own game.</p>
+ <div class="panel"><b>Your invite</b><div class="link"><code>pallago.app/join/sunny-otter-42</code><button class="btn" style="padding:7px 18px">Copy</button></div></div>
+ <div class="panel"><b>Who's in</b>
+  <div class="who"><div class="av" style="--c:var(--green);--c2:var(--lime)">K</div><div><b>kaniwalla</b> (you)<div class="sub" style="margin:0;font-size:12px">Stardew Valley · Recommended</div></div><span class="tag">Ready</span></div>
+  <div class="who"><div class="av" style="--c:var(--blue);--c2:var(--cyan)">M</div><div><b>Mara</b><div class="sub" style="margin:0;font-size:12px">A Link to the Past · Short</div></div><span class="tag">Ready</span></div>
+  <div class="who"><div class="av" style="--c:var(--pink);--c2:var(--orange)">S</div><div><b>Sam</b><div class="sub" style="margin:0;font-size:12px">Choosing a game…</div></div><span class="tag w">Waiting</span></div>
+ </div>
+ <p class="sub" style="font-size:12px">This live list needs the lobby service (a later project). Until then, this step asks each friend to send you one small file, and walks them through it.</p>
+ <div class="foot"><button class="ghost" onclick="go('fr0')">← Back</button><button class="btn">Start the game</button></div>
+</div></div>
+
+<div class="view" id="inv"><div class="wrap">
+ <h2 class="rounded" style="font-size:22px">You were invited</h2><p class="sub">Paste the link your friend sent, or drop the file they sent.</p>
+ <div class="panel"><input class="field" placeholder="Paste a link, like pallago.app/join/… or archipelago.gg/room/…" value=""><div class="sub" style="font-size:12px;margin-top:8px">Got a file instead (it might end in .apemerald, .aplttp or .yaml)? Drop it anywhere on this window.</div></div>
+ <div class="panel" style="display:flex;gap:12px;align-items:center"><div class="av" style="--c:var(--orange);--c2:var(--gold)">J</div><div><b>Jun's game</b><div class="sub" style="margin:0;font-size:12px">4 players so far · pallago will ask which game you want next</div></div><button class="btn" style="margin-left:auto" onclick="go('solo1')">Join</button></div>
+ <div class="foot"><button class="ghost" onclick="go('home')">← Back</button><span></span></div>
+</div></div>
+
+</div></div>
+<script>
+const names={home:"",solo1:"Play by myself",solo2:"Play by myself",solo3:"Play by myself",fr0:"Play with friends",fr1:"Play with friends",inv:"I was invited"};
+function go(id){document.querySelectorAll(".view").forEach(v=>v.classList.toggle("show",v.id==id));document.getElementById("crumb").textContent=names[id]?"›  "+names[id]:"";}
+function tog(el){el.classList.toggle("sel")}
+function pick(el){document.querySelectorAll(".opt").forEach(o=>o.classList.remove("sel"));el.classList.add("sel")}
+let T=[];
+function reset(){T.forEach(clearTimeout);T=[];document.querySelectorAll(".todo").forEach(t=>t.className="todo wait");document.getElementById("ask").classList.remove("on");document.getElementById("open").disabled=true;document.getElementById("s3h").textContent="Getting everything ready…";document.getElementById("s3p").textContent="This takes about a minute the first time.";}
+function step(i,st){const t=document.querySelectorAll(".todo")[i];t.className="todo "+st;if(st=="ok")t.querySelector(".st").textContent="✓";else t.querySelector(".st").textContent="";}
+function start(){go("solo3");reset();step(0,"run");T.push(setTimeout(()=>{step(0,"ok");step(1,"run")},1100));T.push(setTimeout(()=>{step(1,"ok");step(2,"run");document.getElementById("ask").classList.add("on")},2100));}
+function cont(){document.getElementById("ask").classList.remove("on");T.push(setTimeout(()=>{step(2,"ok");step(3,"run")},1600));T.push(setTimeout(()=>{step(3,"ok");document.getElementById("open").disabled=false;document.getElementById("s3h").textContent="Stardew Valley is running";document.getElementById("s3p").innerHTML="One step in the game: create a new farm and type these on its first screen. <b>Server</b> localhost:38281 <u>Copy</u> · <b>Name</b> kaniwalla <u>Copy</u>. (Games that can be connected automatically skip this.)";},2800));}
+</script>
+</body></html>
