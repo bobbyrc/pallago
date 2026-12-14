@@ -70,7 +70,7 @@ installer from a run of the [Windows signed build](.github/workflows/sign-window
 
 | OS | Package | Signing |
 |---|---|---|
-| macOS | `Pallago.dmg`: drag Pallago to Applications. A universal app | Developer ID, notarized |
+| macOS | `pallago.dmg`: drag Pallago to Applications. A universal app | Developer ID, notarized |
 | Windows | NSIS installer, per user, no admin needed | Azure Artifact Signing from `sign-windows.yml`; local builds are unsigned |
 | Linux | AppImage or `.deb` (glibc 2.35+, WebKitGTK 4.1) | Unsigned |
 
@@ -133,7 +133,7 @@ becomes the room's server console:
 | `mise run test` | Rust fmt, clippy and tests; the screens' type check, component tests and Playwright; helper and packaging tests |
 | `mise run screenshots` | Rewrites the committed screenshots in `desktop/ui/screenshots/` |
 | `mise run installer` | Builds this OS's installer into `build/installers/` |
-| `mise run dmg` | macOS: builds `build/installers/Pallago.dmg` |
+| `mise run dmg` | macOS: builds `build/installers/pallago.dmg` |
 | `mise run clean` | Deletes `build/`, keeps `helper/.dev` and `desktop/target` |
 
 `mise run test` writes its screenshots to the ignored `test-results/` folder. Only
@@ -146,7 +146,7 @@ Version pins (Python, the Archipelago commit, the Universal Tracker tag) live in
 
 ```sh
 mise run installer   # this OS's installer: dmg, NSIS .exe, or AppImage and .deb
-mise run dmg         # macOS only: build/installers/Pallago.dmg
+mise run dmg         # macOS only: build/installers/pallago.dmg
 ```
 
 ### macOS signing
@@ -174,7 +174,7 @@ signature. The Azure and GitHub setup is in
 | Script | What it does |
 |---|---|
 | `build-runtime.sh`, `build-runtime.ps1`, `build_runtime.py` | Build the portable Python runtime into `build/runtime`. They rerun only when the pins or the helper change |
-| `build-tauri-macos.sh` | Builds the universal `Pallago.app` and `build/installers/Pallago.dmg` |
+| `build-tauri-macos.sh` | Builds the universal `pallago.app` and `build/installers/pallago.dmg` |
 | `build-tauri-windows.ps1` | Builds the NSIS installer, and signs it when the signing variables are set |
 | `build-tauri-linux.sh` | Builds the AppImage and `.deb` in an Ubuntu 22.04 container (Podman) |
 | `sign-macos.sh` | Signs each Mach-O under the app one by one, then the app. Never `--deep` |

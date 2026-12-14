@@ -44,15 +44,28 @@ fn env_map() -> BTreeMap<String, String> {
         .collect()
 }
 
-/// Pallago's own files (settings, recent rooms): `~/Library/Application Support/Pallago`,
-/// `%APPDATA%\Pallago`, or `$XDG_DATA_HOME/pallago`.
+/// Pallago's own files (settings, recent rooms): `~/Library/Application Support/pallago`,
+/// `%APPDATA%\pallago`, or `$XDG_DATA_HOME/pallago`.
 pub fn app_data_dir(os: Os, home: &Path, env: &BTreeMap<String, String>) -> PathBuf {
+    data_dir_named(os, home, env, "pallago")
+}
+
+/// Where versions before the lowercase rename kept those files: "Pallago" on macOS and Windows.
+/// Linux always used "pallago", so it has none.
+pub fn legacy_app_data_dir(os: Os, home: &Path, env: &BTreeMap<String, String>) -> Option<PathBuf> {
+    match os {
+        Os::Linux => None,
+        _ => Some(data_dir_named(os, home, env, "Pallago")),
+    }
+}
+
+fn data_dir_named(os: Os, home: &Path, env: &BTreeMap<String, String>, name: &str) -> PathBuf {
     let home = home.to_string_lossy();
     match os {
-        Os::MacOs => join(os, &home, &["Library", "Application Support", "Pallago"]),
+        Os::MacOs => join(os, &home, &["Library", "Application Support", name]),
         Os::Windows => match env_value(env, "APPDATA") {
-            Some(appdata) => join(os, appdata, &["Pallago"]),
-            None => join(os, &home, &["AppData", "Roaming", "Pallago"]),
+            Some(appdata) => join(os, appdata, &[name]),
+            None => join(os, &home, &["AppData", "Roaming", name]),
         },
         Os::Linux => match env_value(env, "XDG_DATA_HOME").filter(|v| v.starts_with('/')) {
             Some(data) => join(os, data, &["pallago"]),
@@ -61,10 +74,16 @@ pub fn app_data_dir(os: Os, home: &Path, env: &BTreeMap<String, String>) -> Path
     }
 }
 
-/// `app_data_dir` for this machine, or `None` when there is no home folder.
+/// `app_data_dir` for this machine, or `None` when there is no home folder. Carries an older
+/// version's "Pallago" folder over first (data_folder::adopt_legacy), so call it before reading settings.
 pub fn default_app_data_dir() -> Option<PathBuf> {
     let home = std::env::home_dir()?;
-    Some(app_data_dir(Os::current(), &home, &env_map()))
+    let (os, env) = (Os::current(), env_map());
+    let new = app_data_dir(os, &home, &env);
+    Some(match legacy_app_data_dir(os, &home, &env) {
+        Some(old) => crate::data_folder::adopt_legacy(&old, &new),
+        None => new,
+    })
 }
 
 /// Where RetroArch and its cores live. File checks go through `file_exists`, so tests can fake the disk.
@@ -471,7 +490,7 @@ mod tests {
         let dir = app_data_dir(Os::MacOs, Path::new("/Users/p"), &env(&[("APPDATA", "x")]));
         assert_eq!(
             dir.to_str(),
-            Some("/Users/p/Library/Application Support/Pallago")
+            Some("/Users/p/Library/Application Support/pallago")
         );
     }
 
@@ -479,13 +498,41 @@ mod tests {
     fn app_data_dir_windows_prefers_appdata() {
         let vars = env(&[("APPDATA", r"C:\Users\p\AppData\Roaming")]);
         let dir = app_data_dir(Os::Windows, Path::new(r"C:\Users\p"), &vars);
-        assert_eq!(dir.to_str(), Some(r"C:\Users\p\AppData\Roaming\Pallago"));
+        assert_eq!(dir.to_str(), Some(r"C:\Users\p\AppData\Roaming\pallago"));
     }
 
     #[test]
     fn app_data_dir_windows_falls_back_to_roaming() {
         let dir = app_data_dir(Os::Windows, Path::new(r"C:\Users\p"), &env(&[]));
-        assert_eq!(dir.to_str(), Some(r"C:\Users\p\AppData\Roaming\Pallago"));
+        assert_eq!(dir.to_str(), Some(r"C:\Users\p\AppData\Roaming\pallago"));
+    }
+
+    #[test]
+    fn legacy_app_data_dir_is_capitalised_on_macos_and_windows() {
+        let dir = legacy_app_data_dir(Os::MacOs, Path::new("/Users/p"), &env(&[]));
+        assert_eq!(
+            dir.as_deref().and_then(Path::to_str),
+            Some("/Users/p/Library/Application Support/Pallago")
+        );
+        let vars = env(&[("APPDATA", r"C:\Users\p\AppData\Roaming")]);
+        let dir = legacy_app_data_dir(Os::Windows, Path::new(r"C:\Users\p"), &vars);
+        assert_eq!(
+            dir.as_deref().and_then(Path::to_str),
+            Some(r"C:\Users\p\AppData\Roaming\Pallago")
+        );
+        let dir = legacy_app_data_dir(Os::Windows, Path::new(r"C:\Users\p"), &env(&[]));
+        assert_eq!(
+            dir.as_deref().and_then(Path::to_str),
+            Some(r"C:\Users\p\AppData\Roaming\Pallago")
+        );
+    }
+
+    #[test]
+    fn legacy_app_data_dir_is_none_on_linux() {
+        assert_eq!(
+            legacy_app_data_dir(Os::Linux, Path::new("/home/p"), &env(&[])),
+            None
+        );
     }
 
     #[test]

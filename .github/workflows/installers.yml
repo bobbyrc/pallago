@@ -79,11 +79,11 @@ jobs:
           $installer = (Get-ChildItem build/installers -Filter '*-setup.exe').FullName
           $p = Start-Process $installer -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode) { throw "installer exited $($p.ExitCode)" }
-          $dir = Join-Path $env:LOCALAPPDATA 'Pallago'
+          $dir = Join-Path $env:LOCALAPPDATA 'pallago'
           $exe = Get-ChildItem $dir -Filter '*.exe' -File | Where-Object Name -notlike 'uninstall*' | Select-Object -First 1
           if (-not $exe) { throw "no app exe in $dir" }
           if (-not (Test-Path (Join-Path $dir 'python\python.exe'))) { throw 'the runtime is not beside the app' }
-          $link = Get-ChildItem (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs') -Recurse -Filter 'Pallago*.lnk'
+          $link = Get-ChildItem (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs') -Recurse -Filter 'pallago*.lnk'
           if (-not $link) { throw 'no Start-menu entry' }
           if (-not (Test-Path 'HKCU:\Software\Classes\.apemerald')) { throw 'no per-user .apemerald association' }
           Write-Host "installed $($exe.FullName); Start menu: $($link.FullName)"
@@ -114,7 +114,7 @@ jobs:
         shell: pwsh
         run: |
           # Stand-in user data: the uninstaller must leave it.
-          $data = Join-Path $env:APPDATA 'Pallago'
+          $data = Join-Path $env:APPDATA 'pallago'
           New-Item -ItemType Directory -Force $data | Out-Null
           Set-Content (Join-Path $data 'keep.txt') 'user data'
           $p = Start-Process (Join-Path $env:APP_DIR 'uninstall.exe') -ArgumentList '/S' -Wait -PassThru

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: packaging/check-bundle.sh path/to/Pallago.app
+# Usage: packaging/check-bundle.sh path/to/pallago.app
 # Copies the app aside and proves the copy runs, is still validly signed afterwards, and is universal.
 set -uo pipefail
 STEP=init
@@ -12,7 +12,7 @@ trap 'rc=$?; [ $rc -ne 0 ] && echo "check-bundle: FAILED at step: $STEP" >&2; [ 
 set -e
 
 TMP="$(mktemp -d)"
-COPY="$TMP/Pallago copy"
+COPY="$TMP/pallago copy"
 step "copy app"
 ditto "$APP" "$COPY"
 for arch in arm64 x86_64; do

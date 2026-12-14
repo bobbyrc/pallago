@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds build/installers/Pallago_<version>_amd64.deb and .AppImage, plus SHA256SUMS-linux.txt.
+# Builds build/installers/pallago_<version>_amd64.deb and .AppImage, plus SHA256SUMS-linux.txt.
 #
 # On the host it builds the packaging/linux container (Ubuntu 22.04, so glibc 2.35 is the floor) and
 # runs itself inside it. Podman by default; PALLAGO_CONTAINER_ENGINE=docker for Docker. The container

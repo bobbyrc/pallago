@@ -91,7 +91,7 @@ jobs:
           # Silent install, as in installers.yml.
           $p = Start-Process $installer -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode) { throw "installer exited $($p.ExitCode)" }
-          $dir = Join-Path $env:LOCALAPPDATA 'Pallago'
+          $dir = Join-Path $env:LOCALAPPDATA 'pallago'
           $exe = Get-ChildItem $dir -Filter '*.exe' -File | Where-Object Name -notlike 'uninstall*' | Select-Object -First 1
           if (-not $exe) { throw "no app exe in $dir" }
           Assert-Signed $exe.FullName
