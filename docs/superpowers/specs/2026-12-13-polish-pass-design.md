@@ -9,7 +9,7 @@ something should look or move, the mockup wins. Where the mockup is silent, the 
 
 ## Intent
 
-Pallago is clean but still. The only animation in the app is the loading spinner; nothing reacts
+pallago is clean but still. The only animation in the app is the loading spinner; nothing reacts
 to hover or press, screens swap instantly, and the moments players care about (an item arriving, a
 location checked, the goal reached) only change some text. The logo is a blue, orange and green
 swirl, and none of that colour appears in the interface.

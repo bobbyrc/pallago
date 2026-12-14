@@ -3,7 +3,7 @@
 //! state after every change; `snapshot` and `changes` turn the state into the feed's events
 //! (documented in `docs/overlay-feed.md`). Everything here is pure: time is passed in.
 
-use crate::api::{ConnectionStatus, ItemKind};
+use crate::api::{ConnectionStatus, ItemKind, Moment};
 use crate::helper::Availability;
 use crate::packets::NetworkItem;
 use crate::session::{SessionState, item_kind, item_name, location_name};
@@ -363,11 +363,22 @@ pub fn observe(state: &mut SessionState, now_ms: i64) {
         }
         _ => {}
     }
+    // polish: the goal moment is news only when it is reached live, not when a finished room opens.
+    let reached = matches!(stats.goal_seen, Some(false)) && goal;
     if let Some(seen) = stats.goal_seen {
         if goal && !seen {
             stats.recap = true;
         }
         stats.goal_seen = Some(goal);
+    }
+    if reached {
+        state.moments.push(Moment::Goal {
+            game: state.game.clone(),
+            slot_name: state.slot_name.clone(),
+            checks: state.done_count(),
+            total: state.total_count(),
+            items_sent: state.overlay.sent_out,
+        });
     }
 }
 
@@ -877,6 +888,57 @@ mod tests {
         );
         observe(&mut state, 0);
         assert!(!snapshot(&state).recap);
+    }
+
+    #[test]
+    fn opening_a_finished_room_or_reconnecting_to_it_is_no_goal_moment() {
+        let mut state = make_base();
+        let finished = ServerPacket::Retrieved {
+            keys: BTreeMap::from([(client_status_key(0, 1), json!(30))]),
+        };
+        apply(&finished, &mut state, 0);
+        observe(&mut state, 0);
+        assert!(state.moments.is_empty());
+
+        apply(&finished, &mut state, 0);
+        observe(&mut state, 0);
+        assert!(state.moments.is_empty());
+    }
+
+    #[test]
+    fn reaching_the_goal_live_is_one_goal_moment() {
+        let mut state = make_base();
+        apply(&item_send(2, 1, 0), &mut state, 0);
+        apply(
+            &ServerPacket::Retrieved {
+                keys: BTreeMap::from([(client_status_key(0, 1), json!(20))]),
+            },
+            &mut state,
+            0,
+        );
+        observe(&mut state, 0);
+        assert!(state.moments.is_empty());
+
+        apply(
+            &ServerPacket::SetReply {
+                key: client_status_key(0, 1),
+                value: json!(30),
+            },
+            &mut state,
+            0,
+        );
+        observe(&mut state, 0);
+        observe(&mut state, 0);
+        assert_eq!(
+            state.moments,
+            [Moment::Goal {
+                game: "Pokemon Emerald".into(),
+                slot_name: "Bridge".into(),
+                checks: state.done_count(),
+                total: state.total_count(),
+                items_sent: 1,
+            }]
+        );
     }
 
     #[test]

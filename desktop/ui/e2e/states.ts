@@ -27,7 +27,7 @@ const addFiles = async (page: Page) => {
 export const states: State[] = [
   { name: "home", query: "screen=home" },
   { name: "home-recent", query: "screen=home&scenario=recent",
-    reach: (p) => expect(p.getByText("RECENT")).toBeVisible() },
+    reach: (p) => expect(p.getByText("RECENT ROOMS")).toBeVisible() },
   { name: "home-not-patch", query: "screen=home&scenario=notPatch",
     reach: async (p) => { await p.getByRole("button", { name: /Drop your patch file/ }).click(); await expect(p.getByRole("alert")).toBeVisible(); } },
 

@@ -4,6 +4,9 @@ import App from "../src/App.svelte";
 import KeysOption from "../src/lib/KeysOption.svelte";
 import { Fake } from "../src/lib/fake/fake";
 
+// polish: "reduce motion" on, as the screenshots run.
+import "./jsdom-motion";
+
 const fakes: Fake[] = [];
 function start(scenario = "", appScreen = "home") {
   const fake = new Fake({ scenario, delayMs: 0, now: () => 0 });
@@ -34,14 +37,14 @@ describe("App routing", () => {
   it("names the native window after the room, and only when the title changes", async () => {
     const fake = start();
     const titles = () => fake.calls.filter((c) => c.method === "setWindowTitle").map((c) => c.args[0]);
-    await waitFor(() => expect(titles()).toEqual(["Pallago"]));
+    await waitFor(() => expect(titles()).toEqual(["pallago"]));
     fake.connect();
-    await waitFor(() => expect(titles()).toEqual(["Pallago", "archipelago.gg:38281"]));
+    await waitFor(() => expect(titles()).toEqual(["pallago", "archipelago.gg:38281"]));
     fake.connect("Pokemon Red", "Other");   // another session event, same room
     await screen.findByText("Playing as Other");
-    expect(titles()).toEqual(["Pallago", "archipelago.gg:38281"]);
+    expect(titles()).toEqual(["pallago", "archipelago.gg:38281"]);
     await fireEvent.click(await button("Disconnect"));
-    await waitFor(() => expect(titles()).toEqual(["Pallago", "archipelago.gg:38281", "Pallago"]));
+    await waitFor(() => expect(titles()).toEqual(["pallago", "archipelago.gg:38281", "pallago"]));
   });
 
   it("goes from Join to the tracker once connected", async () => {
@@ -86,7 +89,7 @@ describe("Home", () => {
   it("lists recent rooms with Resume", async () => {
     start("recent");
     expect(await button("Resume Pokemon Emerald as Bridge on archipelago.gg room")).toBeTruthy();
-    expect(screen.getByText("Bridge · archipelago.gg room")).toBeTruthy();
+    expect(screen.getByText("as Bridge · archipelago.gg room")).toBeTruthy();
   });
   it("gives two recent rooms with the same game and player distinct Resume names", async () => {
     const fake = new Fake({ scenario: "", delayMs: 0, now: () => 0 });
@@ -127,7 +130,7 @@ describe("Tracker", () => {
     const off = start("off");
     off.connect();
     expect(await screen.findByRole("radio", { name: "Left" })).toBeTruthy();
-    expect(screen.getByText("Pallago can't tell what's available in this game yet.")).toBeTruthy();
+    expect(screen.getByText("pallago can't tell what's available in this game yet.")).toBeTruthy();
   });
   it("asks the back end to filter, and toggles a region open", async () => {
     const fake = start();
@@ -410,7 +413,7 @@ describe("Community games", () => {
     expect(await screen.findByRole("button", { name: "Update to 1.0.13" })).toBeTruthy();
     expect(screen.getAllByText("Couldn't load")).toHaveLength(2);
     expect(screen.getByText("ModuleNotFoundError: No module named 'worlds.timerifters.Options'")).toBeTruthy();
-    expect(screen.getByText(/Pallago moved it to .*worlds-disabled/)).toBeTruthy();
+    expect(screen.getByText(/pallago moved it to .*worlds-disabled/)).toBeTruthy();
   });
 
   it("routes a dropped .apworld from Home to the confirmation", async () => {

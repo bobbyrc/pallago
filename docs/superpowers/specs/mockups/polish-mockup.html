@@ -2,7 +2,7 @@
 <html lang="en" data-a="dark">
 <head>
 <meta charset="utf-8">
-<title>Pallago polish pass: mockup</title>
+<title>pallago polish pass: mockup</title>
 <style>
 :root{
   --window:#fbf7ef;--bar:#f3ecdf;--panel:#fff;--panel2:#fdfaf4;--sep:#e6dccb;--text:#2a2620;--muted:#6f6859;
@@ -283,7 +283,7 @@ h1{font-size:18px;margin:0 0 4px} .note{color:#9a927f;max-width:900px;line-heigh
 </style>
 </head>
 <body>
-<h1>Pallago polish pass: v4: colourful frame, calm region list</h1>
+<h1>pallago polish pass: v4: colourful frame, calm region list</h1>
 <p class="note">Same structure and calm base as today. New: the logo's blue, orange and green as accents, soft depth, a reworked Home, and motion. Hover and click things. The buttons below trigger the moments that happen during play. "Reduce motion" shows what people who turn animation off will get.</p>
 <div class="bar">
   <span>Screen</span><button id="bHome" class="on">Home</button><button id="bTracker">Tracker</button>
@@ -292,7 +292,7 @@ h1{font-size:18px;margin:0 0 4px} .note{color:#9a927f;max-width:900px;line-heigh
 </div>
 
 <div class="win" id="win">
-  <div class="title" id="ttl">Pallago</div>
+  <div class="title" id="ttl">pallago</div>
   <div class="screen">
     <div class="view show" id="vHome"><div class="home">
       <div class="hero"><img src="mark.png" alt=""><div><h2 class="rounded">Ready to play?</h2><p>Drop a patch file, or pick up where you left off.</p></div></div>
@@ -335,7 +335,7 @@ $("regions").innerHTML=regions.map((r,i)=>`<div class="region" data-i="${i}" sty
 const feed=[["Received","Hyper Potion","from Bridge · 1 min ago"],["You sent","Ice Beam","to Mara · 2 min ago"],["Received","Potion","from Server · 3 min ago"],["You sent","Hookshot","to Mara · 4 min ago"]];
 $("feed").innerHTML=feed.map(f=>`<div class="ev"><i class="ek" style="font-style:normal;${f[0]=="Received"?"--c:#1f8fe5;--c2:#22c3e6":"--c:#f2811d;--c2:#f5b62a"}">${f[0]=="Received"?"↓":"↑"}</i><div>${f[0]} <b>${f[1]}</b><small>${f[2]}</small></div></div>`).join("");
 function fills(){ $("total").style.width=(done/194*100)+"%"; document.querySelectorAll(".region").forEach((el,i)=>{const r=regions[i];el.querySelector(".fill").style.width=(r[1]/r[2]*100)+"%";el.querySelector(".cnt").textContent=r[1]+" / "+r[2];}); }
-function show(t){ $("vHome").classList.toggle("show",!t); $("vTracker").classList.toggle("show",t); $("bHome").classList.toggle("on",!t); $("bTracker").classList.toggle("on",t); $("ttl").textContent=t?"archipelago.gg:38281":"Pallago";
+function show(t){ $("vHome").classList.toggle("show",!t); $("vTracker").classList.toggle("show",t); $("bHome").classList.toggle("on",!t); $("bTracker").classList.toggle("on",t); $("ttl").textContent=t?"archipelago.gg:38281":"pallago";
   if(t){document.querySelectorAll(".fill").forEach(f=>f.style.width=0); setTimeout(fills,120);} }
 $("bHome").onclick=()=>show(false); $("bTracker").onclick=()=>show(true);
 document.querySelectorAll("[data-go]").forEach(e=>e.onclick=()=>show(true));

@@ -12,6 +12,7 @@ for (const appearance of ["light", "dark"] as const) {
       await expect(page.locator(".window")).toBeVisible();
       await state.reach?.(page);
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await page.mouse.move(0, 0);   // polish: no hover state left on the last control clicked
       const file = `${state.name}-${appearance}.png`;
       const path = process.env.npm_lifecycle_event === "screenshots" ? `screenshots/${file}` : testInfo.outputPath(file);
       await page.screenshot({ path, animations: "disabled" });

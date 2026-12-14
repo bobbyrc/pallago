@@ -1,8 +1,18 @@
 <script lang="ts">
+  import { pop } from "./motion";
+
   let { text, style = "accent" }: { text: string; style?: "accent" | "muted" | "hint" | "onDark" } = $props();
+
+  // polish: a small pop when the text (its number) changes, never on the first render.
+  let el = $state<HTMLElement>();
+  let last: string | undefined;
+  $effect(() => {
+    if (last !== undefined && last !== text) pop(el);
+    last = text;
+  });
 </script>
 
-<span class="pill {style}">{text}</span>
+<span class="pill {style}" bind:this={el}>{text}</span>
 
 <style>
   .pill {

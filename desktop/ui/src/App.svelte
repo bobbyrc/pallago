@@ -23,6 +23,10 @@
   import Overlay from "./screens/Overlay.svelte";
   // recipes:
   import Recipe from "./screens/Recipe.svelte";
+  // polish:
+  import { fade, fly } from "svelte/transition";
+  import Celebration from "./lib/Celebration.svelte";
+  import { BASE, SLOW, ms } from "./lib/motion";
 
   let { connection, screen = "home" }: { connection: Connection; screen?: string } = $props();
   // svelte-ignore state_referenced_locally
@@ -85,7 +89,7 @@
 
   const status = $derived(session?.status ?? { kind: "idle" as const });
   // The room name in a room, else "Pallago": the strip shows it, and so does the native window title.
-  const title = $derived(inRoom(status) && session?.room ? session.room : "Pallago");
+  const title = $derived(inRoom(status) && session?.room ? session.room : "pallago");
   $effect(() => { void shell.setWindowTitle(title); });
   const which = $derived(screenFor(destination, status));
   const back = () => { destination = null; };
@@ -93,6 +97,32 @@
   const macInset = inTauri() && currentOs() === "macos";
   // Windows and Linux draw a native title bar, so the strip would be a second one.
   const showTitleBar = !inTauri() || currentOs() === "macos";
+
+  // polish: screen changes. Home is the root; going back to it slides the other way. A new key is a new screen.
+  const view = $derived(which === "destination" && destination ? `${destination.kind}` : which);
+  let depth = 0;
+  let backwards = $state(false);
+  $effect.pre(() => {
+    const next = view === "home" ? 0 : 1;
+    backwards = next < depth;
+    depth = next;
+  });
+  const ease = (t: number) => 1 - Math.pow(1 - t, 3);   // the --ease-out curve, near enough for a slide
+  function arrive(node: Element) {
+    return fly(node, { x: backwards ? -18 : 18, duration: ms(SLOW), easing: ease });
+  }
+  function leave(node: Element) {
+    (node as HTMLElement).style.pointerEvents = "none";
+    (node as HTMLElement).setAttribute("inert", "");
+    return fade(node, { duration: ms(BASE - 60) });
+  }
+
+  // polish: always-on motion waits while the window is hidden.
+  onMount(() => {
+    const hidden = () => document.documentElement.classList.toggle("window-hidden", document.hidden);
+    document.addEventListener("visibilitychange", hidden);
+    return () => document.removeEventListener("visibilitychange", hidden);
+  });
 </script>
 
 <div class="window">
@@ -101,7 +131,10 @@
       <span data-tauri-drag-region>{title}</span>
     </header>
   {/if}
+  <div class="drift" aria-hidden="true"></div>
   <main class="content">
+    {#key view}
+    <div class="view" in:arrive out:leave>
     {#if which === "destination" && destination}
       {#if destination.kind === "join"}
         <Join {backend} {status} resume={destination.resume} onDone={back} />
@@ -150,17 +183,40 @@
         onWorld={(file) => (destination = { kind: "community", file })}
         onOverlay={() => (destination = { kind: "overlay" })} />
     {/if}
+    </div>
+    {/key}
   </main>
+  <Celebration {backend} />
 </div>
 
 <style>
-  .window { display: flex; flex-direction: column; height: 100%; min-width: 860px; min-height: 560px; background: var(--window); }
+  .window {
+    position: relative; isolation: isolate; overflow: hidden;
+    display: flex; flex-direction: column; height: 100%; min-width: 860px; min-height: 560px; background: var(--window);
+  }
+  /* polish: the drifting background colour, the logo's blue and orange, behind every screen. */
+  .drift { position: absolute; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }
+  .drift::before, .drift::after {
+    content: ""; position: absolute; width: 620px; height: 620px; border-radius: 50%; opacity: var(--drift);
+  }
+  .drift::before {
+    left: -220px; top: -260px; background: radial-gradient(closest-side, var(--blue), transparent);
+    animation: drift-a 16s ease-in-out infinite alternate;
+  }
+  .drift::after {
+    right: -240px; bottom: -300px; background: radial-gradient(closest-side, var(--orange), transparent);
+    animation: drift-b 19s ease-in-out infinite alternate;
+  }
+  @keyframes drift-a { to { transform: translate(160px, 110px) scale(1.15); } }
+  @keyframes drift-b { to { transform: translate(-180px, -120px) scale(1.2); } }
   .title-bar {
     flex: none; height: 38px; display: flex; align-items: center; padding-left: 16px;
     font-size: 12px; color: var(--muted); background: var(--title-bar); border-bottom: 1px solid var(--separator);
     user-select: none; -webkit-user-select: none;
   }
   .title-bar.mac-inset { padding-left: 78px; }
-  .content { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
+  .content { flex: 1; min-height: 0; display: grid; grid-template: 100% / 100%; overflow: auto; }
+  /* The leaving and arriving screens share one cell while they cross. */
+  .view { grid-area: 1 / 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   .tracker-window { flex: 1; min-height: 0; display: flex; }
 </style>

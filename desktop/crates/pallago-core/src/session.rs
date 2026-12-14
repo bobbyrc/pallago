@@ -4,7 +4,7 @@
 use crate::api::ConnectionStatus;
 use crate::api::{
     ActivityView, AvailabilityView, ChatMessageView, ChatPartKind, ChatPartView, CheckView,
-    HintView, ItemGroupView, ItemKind, RegionView, SessionView, TrackerFilter,
+    HintView, ItemGroupView, ItemKind, Moment, RegionView, SessionView, TrackerFilter,
 };
 use crate::helper::Availability;
 use crate::packets::ServerPacket;
@@ -42,6 +42,8 @@ pub struct Activity {
     pub other_player: String,
     /// Unix time in milliseconds.
     pub at_ms: i64,
+    // polish:
+    pub item_kind: ItemKind,
 }
 
 /// One entry of the server's `_read_hints_<team>_<slot>` list, by id.
@@ -99,6 +101,9 @@ pub struct SessionState {
     pub client_status: BTreeMap<i64, i64>,
     /// The stream overlay's statistics and item events for this session.
     pub overlay: crate::overlay::OverlayStats,
+    // polish:
+    /// Moments not yet sent; `App` drains them after each change.
+    pub moments: Vec<crate::api::Moment>,
 }
 
 impl Default for SessionState {
@@ -128,6 +133,7 @@ impl Default for SessionState {
             hints: Vec::new(),
             client_status: BTreeMap::new(),
             overlay: crate::overlay::OverlayStats::default(),
+            moments: Vec::new(),
         }
     }
 }
@@ -286,7 +292,8 @@ pub fn apply(packet: &ServerPacket, state: &mut SessionState, now_ms: i64) {
                         continue;
                     };
                     let (name, from) = (stored.name.clone(), stored.from.clone());
-                    record(state, ActivityKind::Received, name, from, now_ms);
+                    let kind = item_kind(stored.network.flags);
+                    record(state, ActivityKind::Received, name, from, kind, now_ms);
                 }
             }
             state.items_loaded = true;
@@ -337,20 +344,21 @@ pub fn apply(packet: &ServerPacket, state: &mut SessionState, now_ms: i64) {
                 state.slot_games.get(&receiving).map(String::as_str),
                 &state.data,
             );
+            let kind = item_kind(item.flags);
             if receiving == state.slot {
                 let from = state
                     .players
                     .get(&item.player)
                     .cloned()
                     .unwrap_or_else(|| "Server".to_string());
-                record(state, ActivityKind::Received, name, from, now_ms);
+                record(state, ActivityKind::Received, name, from, kind, now_ms);
             } else if item.player == state.slot {
                 let to = state
                     .players
                     .get(&receiving)
                     .cloned()
                     .unwrap_or_else(|| "Server".to_string());
-                record(state, ActivityKind::Sent, name, to, now_ms);
+                record(state, ActivityKind::Sent, name, to, kind, now_ms);
             }
         }
 
@@ -544,10 +552,19 @@ fn record(
     kind: ActivityKind,
     item: String,
     other_player: String,
+    item_kind: ItemKind,
     now_ms: i64,
 ) {
     let id = state.next_activity_id;
     state.next_activity_id += 1;
+    // polish: a key item we receive live is a moment for the screens.
+    if kind == ActivityKind::Received && item_kind == ItemKind::Progression {
+        state.moments.push(Moment::KeyItem {
+            item: item.clone(),
+            from: other_player.clone(),
+            item_kind,
+        });
+    }
     state.activity.insert(
         0,
         Activity {
@@ -556,6 +573,7 @@ fn record(
             item,
             other_player,
             at_ms: now_ms,
+            item_kind,
         },
     );
     state.activity.truncate(ACTIVITY_CAP);
@@ -627,6 +645,7 @@ pub fn session_view(state: &SessionState, filter: TrackerFilter) -> SessionView 
                 item: a.item.clone(),
                 other_player: a.other_player.clone(),
                 at_ms: a.at_ms,
+                item_kind: a.item_kind,
             })
             .collect(),
         chat: state.chat.clone(),
@@ -850,6 +869,108 @@ mod tests {
         assert_eq!(state.activity.len(), 3);
         assert_eq!(state.activity[0].kind, ActivityKind::Received);
         assert_eq!(state.activity[0].other_player, "Bridge");
+    }
+
+    #[test]
+    fn live_progression_item_from_another_player_is_one_moment() {
+        let mut state = make_base();
+        apply(&item_send(1, item(5, 10, 2, 1)), &mut state, 0);
+        assert_eq!(
+            state.moments,
+            [Moment::KeyItem {
+                item: "Rare Candy".into(),
+                from: "Mara".into(),
+                item_kind: ItemKind::Progression,
+            }]
+        );
+
+        // A useful item and an item we sent make no moment; every entry keeps its class.
+        apply(&item_send(1, item(5, 10, 2, 2)), &mut state, 0);
+        apply(&item_send(2, item(5, 11, 1, 1)), &mut state, 0);
+        assert_eq!(state.moments.len(), 1);
+        let kinds: Vec<ItemKind> = state.activity.iter().map(|a| a.item_kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                ItemKind::Progression,
+                ItemKind::Useful,
+                ItemKind::Progression
+            ]
+        );
+    }
+
+    // The server re-sends the whole list after a reconnect; only new console items are news.
+    #[test]
+    fn re_sent_items_after_a_reconnect_make_no_moment() {
+        let mut state = make_base();
+        let key = item(5, -2, 0, 1);
+        apply(
+            &ServerPacket::ReceivedItems {
+                index: 0,
+                items: vec![found()],
+            },
+            &mut state,
+            0,
+        );
+        apply(
+            &ServerPacket::ReceivedItems {
+                index: 1,
+                items: vec![key],
+            },
+            &mut state,
+            0,
+        );
+        assert_eq!(state.moments.len(), 1);
+        state.moments.clear();
+
+        apply(
+            &ServerPacket::Connected {
+                team: 0,
+                slot: 1,
+                players: vec![
+                    crate::packets::NetworkPlayer {
+                        team: 0,
+                        slot: 1,
+                        alias: "Bridge".to_string(),
+                        name: "Bridge".to_string(),
+                    },
+                    crate::packets::NetworkPlayer {
+                        team: 0,
+                        slot: 2,
+                        alias: "Mara".to_string(),
+                        name: "Mara".to_string(),
+                    },
+                ],
+                missing: vec![11, 12],
+                checked: vec![10],
+                slot_games: BTreeMap::from([
+                    (1, "Pokemon Emerald".to_string()),
+                    (2, "Other".to_string()),
+                ]),
+                slot_data: Value::Null,
+            },
+            &mut state,
+            0,
+        );
+        apply(
+            &ServerPacket::ReceivedItems {
+                index: 0,
+                items: vec![found(), key],
+            },
+            &mut state,
+            0,
+        );
+        assert!(state.moments.is_empty());
+
+        apply(
+            &ServerPacket::ReceivedItems {
+                index: 2,
+                items: vec![item(5, -2, 0, 1)],
+            },
+            &mut state,
+            0,
+        );
+        assert_eq!(state.moments.len(), 1);
     }
 
     fn console() -> NetworkItem {
