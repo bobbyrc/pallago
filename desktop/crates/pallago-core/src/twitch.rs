@@ -41,6 +41,7 @@ const NO_LONGER_ACCEPTS: &str = "Twitch no longer accepts this login.";
 const REFUSED: &str = "Twitch refused the request.";
 const TICK: Duration = Duration::from_secs(1);
 const HOURLY: Duration = Duration::from_secs(3600);
+const RETRY: Duration = Duration::from_secs(30);
 /// How long a shutdown waits for the prediction to be cancelled at Twitch.
 const SETTLE: Duration = Duration::from_secs(3);
 
@@ -101,6 +102,8 @@ struct SvcState {
     login_generation: u64,
     stream: Option<EventStream>,
     saved: TwitchSaved,
+    /// Set when the saved account was shown without Twitch: the login is checked again every 30 s.
+    retry_login: bool,
 }
 
 struct Svc {
@@ -154,6 +157,7 @@ impl TwitchService {
                     login_generation: 0,
                     stream: None,
                     saved,
+                    retry_login: false,
                 }),
                 save,
                 notify,
@@ -199,6 +203,14 @@ impl TwitchService {
             loop {
                 hourly.tick().await;
                 validator.validate_now().await;
+            }
+        }));
+        let retrier = svc.clone();
+        svc.track(tokio::spawn(async move {
+            let mut every_retry = interval_at(Instant::now() + RETRY, RETRY);
+            loop {
+                every_retry.tick().await;
+                retrier.retry().await;
             }
         }));
         (svc.notify)();
@@ -281,7 +293,9 @@ impl TwitchService {
     pub async fn disconnect(&self) {
         let svc = &self.inner;
         svc.change(None, |st| st.login_generation += 1);
+        svc.feed(Input::Twitch(TwitchInput::Ready(false)));
         svc.feed_inline(Input::Cancel).await;
+        let _ = timeout(SETTLE, svc.settle()).await;
         svc.stop_stream();
         let forgot = svc.tokens.revoke_and_forget().await;
         svc.change(None, |st| {
@@ -293,6 +307,7 @@ impl TwitchService {
             if matches!(st.account, Account::KeychainUnavailable) {
                 st.account_error = Some(KEYCHAIN_DOWN.to_string());
             }
+            st.retry_login = false;
             forget_user(&mut st.saved);
             (svc.save)(st.saved.clone());
         });
@@ -337,7 +352,13 @@ impl TwitchService {
     /// On quit: cancels the open prediction (waits at most 3 s) and closes the event stream.
     pub async fn shutdown(&self) {
         let svc = &self.inner;
-        let _ = timeout(SETTLE, svc.feed_inline(Input::Quit)).await;
+        let _ = timeout(SETTLE, async {
+            // Ready(false) stops new starts, auto-start included; it leaves an open one alone.
+            svc.feed(Input::Twitch(TwitchInput::Ready(false)));
+            svc.feed_inline(Input::Quit).await;
+            svc.settle().await;
+        })
+        .await;
         svc.stop_stream();
         for task in svc.tasks.lock().unwrap().drain(..) {
             task.abort();
@@ -398,11 +419,13 @@ impl Svc {
     /// Applies `input` to the engine, saves what changed, and returns the commands for Twitch.
     fn step(&self, input: Input) -> Vec<Command> {
         let now = self.now_ms();
-        let (commands, open, settings, auto, paused) = {
+        let (commands, before, open, settings, auto, paused) = {
             let mut engine = self.engine.lock().unwrap();
+            let before = engine.open_id();
             let commands = engine.step(input, now);
             (
                 commands,
+                before,
                 engine.open_id(),
                 engine.settings(),
                 engine.auto(),
@@ -411,14 +434,21 @@ impl Svc {
         };
         {
             let mut st = self.state.lock().unwrap();
-            // Without a login the engine can lose its prediction only through a failed Resolve or
-            // Cancel, which leaves it open at Twitch: keep the id so the next connect cancels it.
-            let keep = open.is_none() && !matches!(st.account, Account::Connected { .. });
+            let connected = matches!(st.account, Account::Connected { .. });
             let saved = &mut st.saved;
             let mut dirty = false;
-            if !keep && saved.open_prediction != open {
-                saved.open_prediction = open;
-                dirty = true;
+            // A prediction the engine let go of is forgotten only with a live login: while Twitch
+            // is unreachable the record stays, so the next check can still cancel it.
+            match &open {
+                Some(_) if saved.open_prediction != open => {
+                    saved.open_prediction = open.clone();
+                    dirty = true;
+                }
+                None if before.is_some() && connected && saved.open_prediction == before => {
+                    saved.open_prediction = None;
+                    dirty = true;
+                }
+                _ => {}
             }
             if saved.predictions != settings {
                 saved.predictions = settings;
@@ -456,6 +486,7 @@ impl Svc {
 
     /// Reads the saved login at app start: validates it, reads the account and opens the stream.
     async fn check_login(self: &Arc<Self>) {
+        self.state.lock().unwrap().retry_login = false;
         let scopes = match self.validated().await {
             Ok(validated) => validated.scopes,
             Err(AuthError::SignedOut) => {
@@ -515,6 +546,7 @@ impl Svc {
                 },
                 None => Account::Disconnected,
             };
+            st.retry_login = matches!(st.account, Account::Connected { .. });
         });
     }
 
@@ -527,19 +559,53 @@ impl Svc {
         let Some(id) = left else {
             return;
         };
-        if let Ok(Some(prediction)) = self.helix.prediction(&user.id, Some(&id)).await
-            && matches!(
-                prediction.status,
-                PredictionStatus::Active | PredictionStatus::Locked
-            )
-        {
-            let _ = self.helix.end_prediction(&user.id, &id, None).await;
-        }
-        if self.engine.lock().unwrap().open_id().as_deref() != Some(id.as_str()) {
+        // Forgotten only once Twitch shows it over: a failed read or cancel keeps the id for a retry.
+        let over = match self.helix.prediction(&user.id, Some(&id)).await {
+            Ok(None) => true,
+            Ok(Some(prediction)) => match prediction.status {
+                PredictionStatus::Active | PredictionStatus::Locked => {
+                    self.helix.end_prediction(&user.id, &id, None).await.is_ok()
+                }
+                PredictionStatus::Resolved | PredictionStatus::Canceled => true,
+            },
+            Err(_) => false,
+        };
+        if over && self.engine.lock().unwrap().open_id().as_deref() != Some(id.as_str()) {
             self.change(None, |st| {
                 st.saved.open_prediction = None;
                 (self.save)(st.saved.clone());
             });
+        }
+    }
+
+    /// Waits until the engine holds no prediction, one being opened at Twitch included. The caller
+    /// bounds the wait.
+    async fn settle(self: &Arc<Self>) {
+        loop {
+            let now = self.now_ms();
+            if self.engine.lock().unwrap().now_view(now).is_none() {
+                return;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// Every 30 s: a saved account shown without Twitch is checked again, and a prediction left
+    /// open is cancelled once the account is connected and the engine has none.
+    async fn retry(self: &Arc<Self>) {
+        let (retry, waiting, connected, left) = {
+            let st = self.state.lock().unwrap();
+            (
+                st.retry_login,
+                matches!(st.account, Account::Waiting { .. }),
+                matches!(st.account, Account::Connected { .. }),
+                st.saved.open_prediction.is_some(),
+            )
+        };
+        if retry && !waiting {
+            self.check_login().await;
+        } else if connected && left && self.engine.lock().unwrap().open_id().is_none() {
+            self.cancel_left_open().await;
         }
     }
 
@@ -627,6 +693,7 @@ impl Svc {
         self.change(None, |st| {
             st.account = Account::SignedOut;
             st.account_error = Some(SIGNED_OUT.to_string());
+            st.retry_login = false;
             forget_user(&mut st.saved);
             (self.save)(st.saved.clone());
         });
@@ -906,7 +973,7 @@ fn blocked_by(account: &Account) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::seams::no_notify;
+    use crate::seams::{FetchError, no_notify};
     use crate::testing::{
         FakeConnector, FakeKeychain, FakeTransport, FakeTwitch, es_notification, es_revocation,
         es_welcome,
@@ -1662,6 +1729,198 @@ mod tests {
         sleep_secs(3600).await;
         assert_eq!(fake.count("GET", &validate_url()), 2);
         assert_eq!(rig.service.view().account, TwitchAccount::SignedOut);
+    }
+
+    fn saved_open(rig: &Rig) -> Option<String> {
+        rig.service
+            .inner
+            .state
+            .lock()
+            .unwrap()
+            .saved
+            .open_prediction
+            .clone()
+    }
+
+    /// A saved login for the affiliate account, with `open` left open at Twitch.
+    fn saved_login_with_open(open: &str) -> TwitchSaved {
+        TwitchSaved {
+            user_id: Some("100".to_string()),
+            login: "bridgeplays".to_string(),
+            display_name: "BridgePlays".to_string(),
+            broadcaster_type: "affiliate".to_string(),
+            scopes: vec!["channel:manage:predictions".to_string()],
+            open_prediction: Some(open.to_string()),
+            ..TwitchSaved::default()
+        }
+    }
+
+    fn validate_ok(fake: &FakeTwitch) {
+        fake.reply(
+            "GET",
+            &validate_url(),
+            200,
+            json!({"client_id": "test-client", "login": "bridgeplays", "user_id": "100",
+                "scopes": ["channel:manage:predictions"], "expires_in": 3600}),
+        );
+    }
+
+    fn affiliate_user_ok(fake: &FakeTwitch) {
+        fake.reply(
+            "GET",
+            &users_url(),
+            200,
+            json!({"data": [{"id": "100", "login": "bridgeplays", "display_name": "BridgePlays",
+                "broadcaster_type": "affiliate"}]}),
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_left_open_prediction_is_kept_while_twitch_is_offline_at_start() {
+        let fake = FakeTwitch::new();
+        let keychain = FakeKeychain::new();
+        keychain
+            .set(KEYCHAIN_KEY, r#"{"access":"acc-1","refresh":"ref-1"}"#)
+            .unwrap();
+        fake.fail("GET", &validate_url(), FetchError::Offline);
+        let rig = rig(&fake, &keychain, vec![], saved_login_with_open("p9"));
+        rig.service.start().await;
+        sleep_secs(5).await;
+        assert_eq!(saved_open(&rig), Some("p9".to_string()));
+        assert_eq!(fake.count("PATCH", &predictions_url()), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_fallback_login_retries_and_cancels_the_left_open_prediction_once_twitch_is_back() {
+        let fake = FakeTwitch::new();
+        let keychain = FakeKeychain::new();
+        keychain
+            .set(KEYCHAIN_KEY, r#"{"access":"acc-1","refresh":"ref-1"}"#)
+            .unwrap();
+        // The start-up validate fails offline; the retry 30 s later gets the replies below.
+        fake.fail("GET", &validate_url(), FetchError::Offline);
+        validate_ok(&fake);
+        affiliate_user_ok(&fake);
+        // The by-id read finds p9 still open; the Ready-time read after the stream opens gets none.
+        fake.reply(
+            "GET",
+            &predictions_url(),
+            200,
+            json!({"data": [{"id": "p9", "status": "ACTIVE", "outcomes": []}]}),
+        );
+        fake.reply("GET", &predictions_url(), 200, json!({"data": []}));
+        fake.reply("PATCH", &predictions_url(), 200, json!({"data": []}));
+        fake.reply("POST", &subscriptions_url(), 202, Value::Null);
+        let rig = rig(
+            &fake,
+            &keychain,
+            vec![welcome_transport()],
+            saved_login_with_open("p9"),
+        );
+        rig.service.start().await;
+        sleep_secs(31).await;
+        let patches = bodies(&fake, "PATCH", &predictions_url());
+        assert_eq!(patches.len(), 1);
+        assert_eq!(patches[0]["id"], "p9");
+        assert_eq!(patches[0]["status"], "CANCELED");
+        assert_eq!(saved_open(&rig), None);
+        assert!(!rig.connector.urls().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_read_of_the_left_open_prediction_keeps_the_record() {
+        let fake = FakeTwitch::new();
+        let keychain = FakeKeychain::new();
+        keychain
+            .set(KEYCHAIN_KEY, r#"{"access":"acc-1","refresh":"ref-1"}"#)
+            .unwrap();
+        validate_ok(&fake);
+        affiliate_user_ok(&fake);
+        fake.reply(
+            "GET",
+            &predictions_url(),
+            500,
+            json!({"status": 500, "message": "down"}),
+        );
+        fake.reply("POST", &subscriptions_url(), 202, Value::Null);
+        let rig = rig(
+            &fake,
+            &keychain,
+            vec![welcome_transport()],
+            saved_login_with_open("p9"),
+        );
+        rig.service.start().await;
+        sleep_secs(2).await;
+        assert_eq!(fake.count("PATCH", &predictions_url()), 0);
+        assert_eq!(saved_open(&rig), Some("p9".to_string()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn quitting_while_a_create_is_in_flight_cancels_the_prediction_it_opens() {
+        let fake = FakeTwitch::new();
+        let keychain = FakeKeychain::new();
+        fake.reply("PATCH", &predictions_url(), 200, json!({"data": []}));
+        outcomes_reply(&fake);
+        fake.delay("POST", &predictions_url(), Duration::from_secs(1));
+        let (rig, _transport) = ready_service(&fake, &keychain).await;
+        rig.service
+            .start_question(TwitchQuestion::KeyItemSoon)
+            .await;
+        // Let the create reach Twitch and wait for its answer.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        rig.service.shutdown().await;
+        let patches = bodies(&fake, "PATCH", &predictions_url());
+        assert_eq!(patches.len(), 1);
+        assert_eq!(patches[0]["id"], "p1");
+        assert_eq!(patches[0]["status"], "CANCELED");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn quitting_does_not_let_an_auto_start_open_another_prediction() {
+        let fake = FakeTwitch::new();
+        let keychain = FakeKeychain::new();
+        connected(&fake, &keychain);
+        outcomes_reply(&fake);
+        // Cancelling the auto-started prediction takes a second, so the engine is free only later.
+        fake.reply("PATCH", &predictions_url(), 200, json!({"data": []}));
+        fake.delay("PATCH", &predictions_url(), Duration::from_secs(1));
+        let saved = TwitchSaved {
+            auto: BTreeSet::from([TwitchQuestion::KeyItemSoon]),
+            predictions: PredictionSettings {
+                gap_seconds: 0,
+                ..PredictionSettings::default()
+            },
+            ..TwitchSaved::default()
+        };
+        let rig = rig(&fake, &keychain, vec![welcome_transport()], saved);
+        rig.service.start().await;
+        sleep_secs(2).await;
+        rig.service.room(vec![], room_link(), StuckReading::Full);
+        sleep_secs(2).await;
+        assert_eq!(fake.count("POST", &predictions_url()), 1);
+        rig.service.shutdown().await;
+        let posts = fake.count("POST", &predictions_url());
+        sleep_secs(10).await;
+        assert_eq!(fake.count("POST", &predictions_url()), posts);
+        assert_eq!(bodies(&fake, "PATCH", &predictions_url()).len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn disconnecting_a_fallback_login_is_not_undone_by_the_retry() {
+        let fake = FakeTwitch::new();
+        let keychain = FakeKeychain::new();
+        keychain
+            .set(KEYCHAIN_KEY, r#"{"access":"acc-1","refresh":"ref-1"}"#)
+            .unwrap();
+        fake.fail("GET", &validate_url(), FetchError::Offline);
+        fake.reply("POST", &revoke_url(), 200, Value::Null);
+        let rig = rig(&fake, &keychain, vec![], saved_login_with_open("p9"));
+        rig.service.start().await;
+        sleep_secs(1).await;
+        rig.service.disconnect().await;
+        sleep_secs(31).await;
+        assert_eq!(rig.service.view().account, TwitchAccount::Disconnected);
+        assert_eq!(rig.service.view().account_error, None);
     }
 
     async fn sleep_secs(seconds: u64) {
