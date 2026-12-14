@@ -27,6 +27,10 @@
   import AdvancedMenu from "./lib/AdvancedMenu.svelte";
   import PlayAlone from "./screens/PlayAlone.svelte";
   import Starting from "./screens/Starting.svelte";
+  // friends:
+  import FriendsFork from "./screens/FriendsFork.svelte";
+  import Inviting from "./screens/Inviting.svelte";
+  import { FRIENDS_STEPS } from "./lib/routing";
   // twitch-screen:
   import Twitch from "./screens/Twitch.svelte";
   import { backLabel } from "./lib/routing";
@@ -62,6 +66,10 @@
     // invited:
     invited: { kind: "invited", file: null },
     noLink: { kind: "noLink" },
+    // friends:
+    friends: { kind: "friends" },
+    friendsPick: { kind: "friendsPick" },
+    inviting: { kind: "inviting", id: "g1" },
   };
 
   let session = $state<SessionView | null>(null);
@@ -195,7 +203,18 @@
         <PlayAlone {backend} {shell} forFriend onDone={() => (destination = { kind: "invited", file: null })}
           onStarted={() => {}} onLibrary={() => (destination = { kind: "library" })} />
       {:else if destination.kind === "starting"}
-        <Starting {backend} {shell} id={destination.id} fromSolo={destination.fromSolo} onDone={back} onTracker={() => (destination = null)} />
+        <Starting {backend} {shell} id={destination.id} fromSolo={destination.fromSolo} onDone={back} onTracker={() => (destination = null)} labels={destination.labels}
+          onInvite={(id) => (destination = { kind: "inviting", id })} /><!-- friends: onInvite -->
+      <!-- friends: -->
+      {:else if destination.kind === "friends"}
+        <FriendsFork onDone={back} onSetUp={() => (destination = { kind: "friendsPick" })}
+          onInvited={() => (destination = { kind: "invited", file: null })} />
+      {:else if destination.kind === "friendsPick"}
+        <PlayAlone {backend} {shell} withFriends onDone={() => (destination = { kind: "friends" })}
+          onStarted={(id) => (destination = { kind: "inviting", id })} onLibrary={() => (destination = { kind: "library" })} />
+      {:else if destination.kind === "inviting"}
+        <Inviting {backend} {shell} id={destination.id} onDone={back}
+          onStarted={(id) => (destination = { kind: "starting", id, fromSolo: true, labels: FRIENDS_STEPS })} />
       <!-- twitch-screen: -->
       {:else if destination.kind === "twitch"}
         <Twitch {backend} {shell} onDone={back} backLabel={backLabel(status)} />
@@ -220,9 +239,13 @@
     {:else}
       <!-- flows: Home's goals; the screens they open are the ones above. -->
       <Home {backend} {shell} onSolo={() => (destination = { kind: "solo" })}
-        onFriends={() => (destination = { kind: "host" })}
+        onFriends={() => (destination = { kind: "friends" })}
         onInvited={() => (destination = { kind: "invited", file: null })}
-        onContinue={(id) => (destination = { kind: "starting", id, fromSolo: false })}
+        onContinue={async (id) => {
+          // friends: a game still collecting its friends goes back to Invite, not to Starting.
+          const saved = (await backend.games().catch(() => [])).find((g) => g.id === id);
+          destination = saved?.collecting ? { kind: "inviting", id } : { kind: "starting", id, fromSolo: false };
+        }}
         onPatch={(path) => (destination = { kind: "invited", file: path })}
         onWorld={(file) => (destination = { kind: "community", file })}
         onHostFile={async (path) => { await backend.hostAdd([path]); destination = { kind: "host" }; }} />

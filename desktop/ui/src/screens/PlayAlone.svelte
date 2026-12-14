@@ -7,12 +7,15 @@
   import Spinner from "../lib/Spinner.svelte";
   import Tile from "../lib/Tile.svelte";
   import { valuesOf } from "../lib/options";
+  // friends:
+  import { FRIENDS_STEPS } from "../lib/routing";
 
   // flows: Play by myself, steps 1 and 2: pick a game you own, then its settings and your name. Step 3 is Starting.
   // invited: `forFriend` ends in the file to send the friend who is setting up, not in a start.
-  let { backend, shell, onDone, onStarted, onLibrary, forFriend = false }: {
+  // friends: `withFriends` is the set-up path of Play with friends; its Next step goes on to Invite.
+  let { backend, shell, onDone, onStarted, onLibrary, forFriend = false, withFriends = false }: {
     backend: Backend; shell: Shell; onDone: () => void; onStarted: (id: string) => void; onLibrary: () => void;
-    forFriend?: boolean;
+    forFriend?: boolean; withFriends?: boolean;
   } = $props();
 
   // Recipes that can be played now, and the ones that need a folder chosen first; the library works the same way.
@@ -148,7 +151,10 @@
     startError = "";
     try {
       const values = chosenValues();
-      const saved = await backend.gameNew(picked.game, picked.recipe, name.trim(), values);
+      // friends: a game with friends is remembered, not started, and goes on to Invite.
+      const saved = withFriends
+        ? await backend.friendsNew(picked.game, picked.recipe, name.trim(), values)
+        : await backend.gameNew(picked.game, picked.recipe, name.trim(), values);
       onStarted(saved.id);
     } catch (e) {
       startError = (e as Error).message;
@@ -165,7 +171,7 @@
 <svelte:window onkeydown={onKey} />
 
 <div class="wrap">
-  <FlowSteps at={step} last={forFriend ? "Send it" : "Play"} />
+  <FlowSteps at={step} last={forFriend ? "Send it" : "Play"} labels={withFriends ? FRIENDS_STEPS : undefined} />
 
   {#if step === 1}
     <h1 class="rounded">Which game do you want to play?</h1>
@@ -262,7 +268,7 @@
     {#if startError}<p class="small hint" role="alert">{startError}</p>{/if}
     <div class="foot">
       <button class="plain back" onclick={() => (step = 1)}><Icon name="chevronLeft" size={12} /> Back</button>
-      <button class="accent-button" disabled={!canStart} onclick={start}>{forFriend ? "Make the file" : "Start playing"}</button>
+      <button class="accent-button" disabled={!canStart} onclick={start}>{forFriend ? "Make the file" : withFriends ? "Next" : "Start playing"}</button>
     </div>
   {:else if step === 3 && picked}
     <!-- invited: the file is made; the friend setting up the game needs it. -->

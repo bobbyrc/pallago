@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import App from "../src/App.svelte";
 import KeysOption from "../src/lib/KeysOption.svelte";
 import { Fake } from "../src/lib/fake/fake";
@@ -589,5 +589,78 @@ describe("I was invited", () => {
     await fireEvent.click((await screen.findAllByRole("button", { name: "Continue Stardew Valley" }))[0]);
     expect(await screen.findByText("This game is gone from archipelago.gg.")).toBeTruthy();
     expect((await screen.findAllByRole("button", { name: "Forget this game" })).length).toBeGreaterThan(0);
+  });
+});
+
+// friends: Play with friends, from the fork to the Invite list and the start.
+describe("Play with friends", () => {
+  const setUpFriends = async () => {
+    await fireEvent.click(await button(/Play with friends/));
+    await fireEvent.click(await button(/I'm setting it up/));
+    await fireEvent.click(await screen.findByRole("radio", { name: /Stardew Valley/ }));
+    await fireEvent.click(await button("Next"));
+    await fireEvent.input(await screen.findByLabelText("Your name in the game"), { target: { value: "Ash" } });
+    await fireEvent.click(await button("Next"));
+    await screen.findByRole("heading", { name: "Invite your friends" });
+  };
+  const addFriends = async () => fireEvent.click(await button("Add a friend's file…"));
+
+  it("the fork's second choice opens I was invited", async () => {
+    start();
+    await fireEvent.click(await button(/Play with friends/));
+    await fireEvent.click(await button(/A friend is setting it up/));
+    expect(await screen.findByLabelText("Link from your friend")).toBeTruthy();
+  });
+
+  it("setting up makes the game with friendsNew, then Invite lists the player", async () => {
+    const fake = start();
+    await setUpFriends();
+    expect(fake.calls.find((c) => c.method === "friendsNew")?.args).toEqual(["Stardew Valley", "stardew-valley", "Ash", {}]);
+    const who = screen.getByRole("region", { name: "Who's in" });
+    expect(within(who).getByText("Ash")).toBeTruthy();
+    expect(within(who).getByText("You")).toBeTruthy();
+  });
+
+  it("a refused file shows its reason and adds no one", async () => {
+    start("friendUnknown");
+    await setUpFriends();
+    await addFriends();
+    expect((await screen.findByRole("alert")).textContent).toContain("Kirby's Dream Land");
+    expect(screen.queryByRole("button", { name: /^Remove/ })).toBeNull();
+  });
+
+  it("remove takes a friend out", async () => {
+    const fake = start("friendsCollecting", "inviting");
+    await addFriends();
+    await fireEvent.click(await button("Remove Bridge"));
+    expect(fake.calls.find((c) => c.method === "friendsRemove")?.args).toEqual(["g1", "Bridge"]);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Remove Bridge" })).toBeNull());
+  });
+
+  it("Start is disabled until a friend is in, and starts on the chosen place", async () => {
+    const fake = start();
+    await setUpFriends();
+    expect((await button("Start the game")).hasAttribute("disabled")).toBe(true);
+    await addFriends();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Start the game" }).hasAttribute("disabled")).toBe(false));
+    await fireEvent.click(await screen.findByRole("radio", { name: /On this computer/ }));
+    await fireEvent.click(await button("Start the game"));
+    expect(fake.calls.find((c) => c.method === "friendsStart")?.args).toEqual([expect.any(String), false]);
+  });
+
+  it("the archipelago.gg line about sending the game is shown only for archipelago.gg", async () => {
+    start("friendsCollecting", "inviting");
+    const line = /Start sends your shuffled game to archipelago\.gg/;
+    expect(await screen.findByText(line)).toBeTruthy();
+    await fireEvent.click(await screen.findByRole("radio", { name: /On this computer/ }));
+    expect(screen.queryByText(line)).toBeNull();
+    await fireEvent.click(await screen.findByRole("radio", { name: /On archipelago\.gg/ }));
+    expect(await screen.findByText(line)).toBeTruthy();
+  });
+
+  it("Continue on a game still collecting opens Invite", async () => {
+    start("friendsCollecting");
+    await fireEvent.click(await button("Continue Stardew Valley"));
+    expect(await screen.findByRole("heading", { name: "Invite your friends" })).toBeTruthy();
   });
 });

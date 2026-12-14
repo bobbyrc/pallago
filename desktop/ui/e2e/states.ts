@@ -38,6 +38,17 @@ const addFiles = async (page: Page) => {
   await expect(page.getByText("Mara", { exact: true })).toBeVisible();
 };
 
+// friends: Play with friends, set up by "I'm setting it up": the game and name, then Next, which makes the game and goes to Invite.
+export const friendsSetUp = async (page: Page, game = "Stardew Valley") => {
+  await page.getByRole("button", { name: "Play with friends" }).click();
+  await page.getByRole("button", { name: "I'm setting it up" }).click();
+  await page.locator("label.game", { hasText: game }).click();
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByLabel("Your name in the game").fill("Ash");
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(page.getByRole("heading", { name: "Invite your friends" })).toBeVisible();
+};
+
 export const states: State[] = [
   { name: "home", query: "screen=home" },
 
@@ -465,6 +476,76 @@ export const states: State[] = [
     reach: async (p) => { await p.getByRole("button", { name: "Twitch", exact: true }).click(); await expect(p.getByRole("button", { name: "Back" })).toBeVisible(); } },
   { name: "overlay-over-tracker", query: "screen=tracker",
     reach: async (p) => { await p.getByRole("button", { name: "Stream overlay" }).click(); await expect(p.getByRole("button", { name: "Back" })).toBeVisible(); } },
+
+  // friends: Play with friends, from the fork to the start of the game.
+  { name: "friends-fork", query: "screen=friends",
+    reach: (p) => expect(p.getByRole("heading", { name: "Play with friends" })).toBeVisible() },
+  { name: "friends-pick", query: "screen=friendsPick",
+    reach: (p) => expect(p.getByRole("list", { name: "Steps" }).getByRole("listitem")).toHaveCount(4) },
+  { name: "friends-invite-empty", query: "screen=home",
+    reach: (p) => friendsSetUp(p) },
+  { name: "friends-invite-reading", query: "screen=home&hold=reading",
+    reach: async (p) => {
+      await friendsSetUp(p);
+      await p.getByRole("button", { name: "Add a friend's file…" }).click();
+      await expect(p.getByText("Reading the file…")).toBeVisible();
+    } },
+  { name: "friends-invite-two", query: "screen=home",
+    reach: async (p) => {
+      await friendsSetUp(p);
+      await p.getByRole("button", { name: "Add a friend's file…" }).click();
+      await expect(p.getByRole("region", { name: "Who's in" }).getByText("Bridge", { exact: true })).toBeVisible();
+      await expect(p.getByRole("region", { name: "Who's in" }).getByText("Mara", { exact: true })).toBeVisible();
+    } },
+  { name: "friends-invite-unknown", query: "screen=home&scenario=friendUnknown",
+    reach: async (p) => {
+      await friendsSetUp(p);
+      await p.getByRole("button", { name: "Add a friend's file…" }).click();
+      await expect(p.getByRole("alert")).toContainText("Kirby's Dream Land");
+    } },
+  { name: "friends-invite-duplicate", query: "screen=inviting&scenario=friendsCollecting",
+    reach: async (p) => {
+      await p.getByRole("button", { name: "Add a friend's file…" }).click();
+      await expect(p.getByRole("alert")).toContainText("is already in this game");
+    } },
+  { name: "friends-this-computer", query: "screen=inviting&scenario=friendsCollecting",
+    reach: async (p) => {
+      await p.locator("label.opt", { hasText: "On this computer" }).click();
+      await expect(p.getByRole("radio", { name: /On this computer/ })).toBeChecked();
+    } },
+  { name: "friends-starting-website", query: "screen=inviting&scenario=friendsCollecting",
+    reach: async (p) => {
+      await p.getByRole("button", { name: "Start the game" }).click();
+      await p.getByRole("button", { name: "Allow and continue" }).click();
+      await expect(p.getByLabel("Your game's link")).toContainText("https://archipelago.gg/room/aBcD123");
+      await expect(p.getByRole("button", { name: "Open the tracker" })).toBeEnabled();
+    } },
+  { name: "friends-starting-this-computer", query: "screen=inviting&scenario=friendsCollecting",
+    reach: async (p) => {
+      await p.locator("label.opt", { hasText: "On this computer" }).click();
+      await p.getByRole("button", { name: "Start the game" }).click();
+      await p.getByRole("button", { name: "Allow and continue" }).click();
+      await expect(p.getByLabel("Your game's link")).toContainText("192.168.1.20:38281");
+      await expect(p.getByRole("region", { name: "Files for your friends" }).getByText("The file for Sam")).toBeVisible();
+      await expect(p.getByRole("button", { name: "Open the tracker" })).toBeEnabled();
+    } },
+  { name: "friends-invite-missing", query: "screen=inviting&scenario=friendsMissing",
+    reach: (p) => expect(p.getByRole("region", { name: "Who's in" }).getByText("Their file is missing from this computer.")).toBeVisible() },
+  { name: "friends-start-missing", query: "screen=inviting&scenario=friendsMissing",
+    reach: async (p) => {
+      await p.getByRole("button", { name: "Start the game" }).click();
+      await expect(p.getByRole("button", { name: "Back to your friends" })).toBeVisible();
+    } },
+  { name: "friends-replace", query: "screen=home&scenario=startReplace",
+    reach: async (p) => {
+      await friendsSetUp(p);
+      await p.getByRole("button", { name: "Add a friend's file…" }).click();
+      await expect(p.getByRole("region", { name: "Who's in" }).getByText("Mara", { exact: true })).toBeVisible();
+      await p.getByRole("button", { name: "Start the game" }).click();
+      await expect(p.getByRole("button", { name: "Stop it and start this one" })).toBeVisible();
+    } },
+  { name: "home-friends", query: "screen=home&scenario=friendsPlayed",
+    reach: (p) => expect(p.getByText(/^With friends/)).toBeVisible() },
 ];
 
 // twitch-screen: what each Twitch scenario must show before its screenshot.

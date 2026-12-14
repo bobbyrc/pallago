@@ -3,8 +3,9 @@
 
   // flows: the three steps of Play by myself. Steps before `at` are done (a check); `at` is the one on screen.
   // invited: making the file for a friend ends in "Send it" instead.
-  let { at, last = "Play" }: { at: 1 | 2 | 3; last?: string } = $props();
-  const labels = $derived(["Pick a game", "Settings", last]);
+  // friends: the friends path has four steps.
+  let { at, last = "Play", labels: given }: { at: 1 | 2 | 3 | 4; last?: string; labels?: string[] } = $props();
+  const labels = $derived(given ?? ["Pick a game", "Settings", last]);
 </script>
 
 <ol class="flow-steps" aria-label="Steps">

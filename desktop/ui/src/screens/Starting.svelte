@@ -6,8 +6,11 @@
   import Spinner from "../lib/Spinner.svelte";
 
   // flows: the Play step. It starts a remembered game (or watches one that is starting) and shows its steps.
-  let { backend, shell, id, fromSolo, onDone, onTracker }: {
+  // friends: `labels` is the four-step list of Play with friends; the Play step is the fourth.
+  // friends: `onInvite` goes back to Invite, where a friend whose file is missing is shown.
+  let { backend, shell, id, fromSolo, onDone, onTracker, labels, onInvite }: {
     backend: Backend; shell: Shell; id: string; fromSolo: boolean; onDone: () => void; onTracker: () => void;
+    labels?: string[]; onInvite?: (id: string) => void;
   } = $props();
 
   let view = $state<StartView | null>(null);
@@ -168,7 +171,7 @@
 {/snippet}
 
 <div class="wrap">
-  {#if fromSolo}<FlowSteps at={3} />{/if}
+  {#if fromSolo}<FlowSteps at={labels ? 4 : 3} {labels} />{/if}
   <h1 class="rounded">{heading}</h1>
   <p class="sub muted">{subline}</p>
 
@@ -198,6 +201,9 @@
                   </form>
                 {:else if step.fix === "chooseFile"}
                   <button class="accent-button" onclick={chooseFriendsFile}>Choose the file…</button>
+                <!-- friends: -->
+                {:else if step.fix === "invite" && onInvite}
+                  <button class="accent-button" onclick={() => onInvite(id)}>Back to your friends</button>
                 {:else}
                   <button class="accent-button" onclick={retry}>Try again</button>
                 {/if}
@@ -206,6 +212,35 @@
           </li>
         {/each}
       </ol>
+    </div>
+  {/if}
+
+  <!-- friends: the link the friends paste. A game on this computer is reachable only through the router. -->
+  {#if view?.invite}
+    <div class="card in-game" aria-label="Your game's link">
+      <p class="small">Send everyone this link. Your friends paste it in pallago under "I was invited".</p>
+      {@render copyRow("Link", view.invite)}
+      {#if /^https?:\/\//.test(view.invite)}
+        <p class="small muted">Friends whose game needs a file get it from this link.</p>
+      {:else}
+        <p class="small muted">Friends on other networks can join only if your router forwards this port to this computer.</p>
+      {/if}
+    </div>
+  {/if}
+
+  <!-- friends: on this computer, the file each friend's game needs, to send them with the link. -->
+  {#if view?.friendFiles.length}
+    <div class="card in-game" role="region" aria-label="Files for your friends">
+      <div class="title">Files for your friends</div>
+      <p class="small muted">Send each friend their file. pallago asks them for it when they join.</p>
+      <ul class="files-for">
+        {#each view.friendFiles as file (file.path)}
+          <li class="link">
+            <span class="small">The file for {file.name}</span>
+            <button class="plain small strong" onclick={() => shell.showInFolder(file.path)}>Show in folder</button>
+          </li>
+        {/each}
+      </ul>
     </div>
   {/if}
 
@@ -352,6 +387,8 @@
     flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px;
     background: var(--window); border: 1px solid var(--separator); border-radius: 9px; padding: 7px 10px;
   }
+  .files-for { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .files-for .link { justify-content: space-between; }
   .password { margin-top: 0; flex-wrap: nowrap; }
   .password .field { width: 150px; }
   .details { margin-top: 14px; font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 8px; }

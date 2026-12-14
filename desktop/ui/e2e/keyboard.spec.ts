@@ -239,3 +239,79 @@ test("I don't have a link yet, to the file for a friend", async ({ page }) => {
   await page.keyboard.press("Enter");
   await expect(page.getByRole("button", { name: "Show in folder" })).toBeFocused();
 });
+
+// friends: Play with friends, set up by the host, from Home to the tracker.
+test("play with friends, from Home to the tracker", async ({ page }) => {
+  await page.goto("/?delay=20");
+  await tabTo(page, page.getByRole("button", { name: "Play with friends" }));
+  await page.keyboard.press("Enter");
+  await tabTo(page, page.getByRole("button", { name: "I'm setting it up" }));
+  await page.keyboard.press("Enter");
+  const stardew = page.getByRole("radio", { name: "Stardew Valley" });
+  await tabTo(page, stardew);
+  await page.keyboard.press("Space");
+  await expect(stardew).toBeChecked();
+  await tabTo(page, page.getByRole("button", { name: "Next" }));
+  await page.keyboard.press("Enter");
+  await tabTo(page, page.getByLabel("Your name in the game"));
+  await page.keyboard.type("Ash");
+  await tabTo(page, page.getByRole("button", { name: "Next" }));
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Invite your friends" })).toBeVisible();
+  const who = page.getByRole("region", { name: "Who's in" });
+  await tabTo(page, page.getByRole("button", { name: "Copy the invite" }));
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Copy the invite" })).toHaveText("Copied");
+  await tabTo(page, page.getByRole("button", { name: "Add a friend's file…" }));
+  await page.keyboard.press("Enter");
+  await expect(who.getByText("Mara", { exact: true })).toBeVisible();
+  await tabTo(page, page.getByRole("button", { name: "Remove Bridge" }));
+  await page.keyboard.press("Enter");
+  await expect(who.getByText("Bridge", { exact: true })).toHaveCount(0);
+  await tabTo(page, page.getByRole("radio", { name: /On archipelago\.gg/ }));
+  await page.keyboard.press("Space");
+  await tabTo(page, page.getByRole("button", { name: "Start the game" }));
+  await page.keyboard.press("Enter");
+  const allow = page.getByRole("button", { name: "Allow and continue" });
+  await expect(allow).toBeVisible();
+  await tabTo(page, allow);
+  await page.keyboard.press("Enter");
+  await tabTo(page, page.getByRole("button", { name: "Copy the link" }));
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Copy the link" })).toHaveText("Copied");
+  const open = page.getByRole("button", { name: "Open the tracker" });
+  await expect(open).toBeEnabled();
+  await tabTo(page, open);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: /of 194 checks/ })).toBeVisible();
+});
+
+// friends: a friend whose file is gone stops the start; its fix goes back to Invite, where they are added again.
+test("play with friends, a missing friend's file back to Invite and started again", async ({ page }) => {
+  await page.goto("/?screen=inviting&scenario=friendsMissing&delay=20");
+  const who = page.getByRole("region", { name: "Who's in" });
+  await expect(who.getByText("Their file is missing from this computer.")).toBeVisible();
+  await tabTo(page, page.getByRole("button", { name: "Start the game" }));
+  await page.keyboard.press("Enter");
+  const back = page.getByRole("button", { name: "Back to your friends" });
+  await expect(back).toBeVisible();
+  await tabTo(page, back);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Invite your friends" })).toBeVisible();
+  await tabTo(page, page.getByRole("button", { name: "Remove Sam" }));
+  await page.keyboard.press("Enter");
+  await expect(who.getByText("Sam", { exact: true })).toHaveCount(0);
+  // The radio group takes one Tab stop, on the chosen option; an arrow moves to the other.
+  await tabTo(page, page.getByRole("radio", { name: /On archipelago\.gg/ }));
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("radio", { name: /On this computer/ })).toBeChecked();
+  await tabTo(page, page.getByRole("button", { name: "Start the game" }));
+  await page.keyboard.press("Enter");
+  const allow = page.getByRole("button", { name: "Allow and continue" });
+  await expect(allow).toBeVisible();
+  await tabTo(page, allow);
+  await page.keyboard.press("Enter");
+  const files = page.getByRole("region", { name: "Files for your friends" });
+  await expect(files.getByText("The file for Mara")).toBeVisible();
+  await tabTo(page, files.getByRole("button", { name: "Show in folder" }));
+});

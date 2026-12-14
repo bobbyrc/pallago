@@ -136,6 +136,11 @@ function tauriBackend(): Backend {
     gameJoinFile: (path) => c("gameJoinFile", { path }),
     gameSetPassword: (id, password) => c("gameSetPassword", { id, password }),
     gameAddFile: (id, path) => c("gameAddFile", { id, path }),
+    // friends:
+    friendsNew: (game, recipe, name, values) => c("friendsNew", { game, recipe, name, values }),
+    friendsAdd: (id, path) => c("friendsAdd", { id, path }),
+    friendsRemove: (id, name) => c("friendsRemove", { id, name }),
+    friendsStart: (id, website) => c("friendsStart", { id, website }),
     onEvent(handler) {
       // Every event arrives on one Tauri event, `pallago`, with the serialized `{kind, value}` as payload.
       const stop = listen<PallagoEvent>("pallago", (e) => handler(e.payload));

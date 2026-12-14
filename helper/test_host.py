@@ -42,6 +42,9 @@ class InspectTests(unittest.TestCase):
         self.assertEqual([p["file"] for p in result["problems"]], [bad, unknown, empty])
         self.assertIn("bad.yaml", result["problems"][0]["message"])
         self.assertIn("Not A Game", result["problems"][1]["message"])
+        self.assertEqual(result["problems"][1]["game"], "Not A Game")
+        self.assertNotIn("game", result["problems"][0])
+        self.assertNotIn("game", result["problems"][2])
 
     def test_several_players_in_one_file_and_weighted_games(self):
         path = player_file(self.dir.name, "two.yaml",

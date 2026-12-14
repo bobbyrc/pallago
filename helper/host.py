@@ -3,7 +3,7 @@
 Usage (one command per run; every line on stdout is one JSON object, the last one says how it ended):
 
   host.py inspect FILE...
-      {"event": "players", "players": [{"file", "name", "game"}], "problems": [{"file", "message"}]}
+      {"event": "players", "players": [{"file", "name", "game"}], "problems": [{"file", "message", "game"?}]}
   host.py generate --out DIR FILE...
       {"event": "progress", "message"}*  then  {"event": "generated", "path": "DIR/AP_....zip"}
   host.py upload ZIP [--site https://archipelago.gg]
@@ -80,9 +80,14 @@ def inspect(files: list[str], games: set[str]) -> dict:
             found = read_players(path)
             for name, game in found:
                 if game != "Random game" and game not in games:
-                    raise HostError(f"{os.path.basename(path)} is for {game}, a game pallago doesn't have.", name)
+                    err = HostError(f"{os.path.basename(path)} is for {game}, a game pallago doesn't have.", name)
+                    err.game = game  # friends: the friends path names the game the player would have to add
+                    raise err
         except HostError as e:
-            problems.append({"file": path, "message": e.message})
+            problem = {"file": path, "message": e.message}
+            if getattr(e, "game", None) is not None:
+                problem["game"] = e.game
+            problems.append(problem)
             continue
         players += [{"file": path, "name": name, "game": game} for name, game in found]
     return {"event": "players", "players": players, "problems": problems}

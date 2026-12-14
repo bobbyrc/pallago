@@ -560,6 +560,15 @@ export interface Backend {
   gameSetPassword(id: string, password: string): Promise<void>;
   /** Keeps a copy of the friend's file for a joined game, then starts it again (the "chooseFile" fix). */
   gameAddFile(id: string, path: string): Promise<void>;
+  // friends:
+  /** Remembers a new game to play with friends, without starting it. Same arguments as gameNew. */
+  friendsNew(game: string, recipe: string | null, name: string, values: Record<string, JsonValue>): Promise<SavedGame>;
+  /** Checks a friend's file and adds them to the game's "Who's in"; rejects with a plain sentence. */
+  friendsAdd(id: string, path: string): Promise<SavedGame>;
+  /** Takes the friend called `name` out of the game. */
+  friendsRemove(id: string, name: string): Promise<SavedGame>;
+  /** Keeps where the game runs (true: archipelago.gg), then starts it as gameStart does. */
+  friendsStart(id: string, website: boolean): Promise<void>;
 
   /** Subscribe to snapshots; returns an unsubscribe function. */
   onEvent(handler: (event: PallagoEvent) => void): () => void;
@@ -760,6 +769,18 @@ export interface TwitchView {
 /** How the local player's title starts. */
 export type GameStart = { kind: "rom" } | { kind: "recipe"; id: string };
 
+// friends:
+/** A friend in a game set up here, as its "Who's in" list shows them. */
+export interface Friend {
+  name: string;
+  game: string;
+  /** Their kept file is gone from this computer: add it again, or remove them. */
+  missing: boolean;
+}
+
+/** On this computer: the file one friend's game needs, pulled out of the shuffle. */
+export interface FriendFile { name: string; path: string }
+
 /** One game pallago remembers, as Home's Continue lists it. */
 export interface SavedGame {
   id: string;
@@ -780,6 +801,13 @@ export interface SavedGame {
   // invited:
   /** Someone else runs it: pallago joins it rather than hosting it. */
   joined: boolean;
+  // friends:
+  /** The friends of a game set up here; null for a game played alone or joined. */
+  friends: Friend[] | null;
+  /** Its players can still change: no one can have played it yet. It continues on the Invite screen. */
+  collecting: boolean;
+  /** It runs on archipelago.gg rather than this computer. */
+  website: boolean;
 }
 
 export type StartStep = "shuffle" | "room" | "setUp" | "launch";
@@ -787,7 +815,9 @@ export type StartStep = "shuffle" | "room" | "setUp" | "launch";
 /** The one action that fixes a failed step. */
 export type StartFix = "retry" | "chooseFolder" | "checklist" | "forget"
   // invited:
-  | "password" | "chooseFile";
+  | "password" | "chooseFile"
+  // friends: a friend's file is missing; back to Invite, where they are shown.
+  | "invite";
 
 export interface StartStepView {
   step: StartStep;
@@ -832,4 +862,9 @@ export interface StartView {
   done: boolean;
   details: GameDetails | null;
   inGame: InGameStep | null;
+  // friends:
+  /** The one link to send everyone, once a game with friends is online. */
+  invite: string | null;
+  /** On this computer: the files to send the friends whose games need one. */
+  friendFiles: FriendFile[];
 }

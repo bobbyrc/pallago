@@ -604,6 +604,37 @@ async fn game_add_file(app: State<'_, App>, id: String, path: String) -> Result<
     app.game_add_file(id, path).await
 }
 
+// friends: a game set up here for friends.
+#[tauri::command]
+async fn friends_new(
+    app: State<'_, App>,
+    game: String,
+    recipe: Option<String>,
+    name: String,
+    values: Map<String, Value>,
+) -> Result<SavedGame, String> {
+    app.friends_new(game, recipe, name, values).await
+}
+
+#[tauri::command]
+async fn friends_add(app: State<'_, App>, id: String, path: String) -> Result<SavedGame, String> {
+    app.friends_add(id, path).await
+}
+
+#[tauri::command]
+async fn friends_remove(
+    app: State<'_, App>,
+    id: String,
+    name: String,
+) -> Result<SavedGame, String> {
+    app.friends_remove(id, name).await
+}
+
+#[tauri::command]
+async fn friends_start(app: State<'_, App>, id: String, website: bool) -> Result<(), String> {
+    app.friends_start(id, website).await
+}
+
 /// flows: issue #34: the save dialog starts in Documents, not in whatever folder was used last.
 #[tauri::command]
 fn default_save_path(app: AppHandle, name: String) -> String {
@@ -768,6 +799,11 @@ fn main() {
             game_join_file,
             game_set_password,
             game_add_file,
+            // friends:
+            friends_new,
+            friends_add,
+            friends_remove,
+            friends_start,
         ])
         .setup(|app| {
             let data_dir = pallago_core::platform::default_app_data_dir()
