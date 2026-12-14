@@ -143,14 +143,107 @@ async fn a_recipe_game_is_found_set_up_played_and_removed() {
     assert!(removal.removed.contains(&"Mods/Archi/manifest.json".to_string()));
     assert_eq!(removal.problem, None);
     let left: Vec<&str> = removal.left.iter().map(|l| l.path.as_str()).collect();
-    assert_eq!(left, ["Mods/"]);
+    assert_eq!(left[0], "Mods/");
+    assert!(!removal.matches);
     assert_eq!(installer.calls().last().unwrap().args[0], "--uninstall");
-    fs::remove_dir(game.join("Mods")).unwrap();
-    assert_eq!(crate::recipe_setup::fingerprint(&game), before);
     let view = app.recipe_open("fake".into()).await.unwrap();
     assert_eq!(view.status, RecipeStatus::Found);
     assert!(!view.set_up);
+    assert_eq!(view.leftovers, left, "the offer to delete them stands");
+
+    // The offer outlives the app.
+    drop(app);
+    let (app, _sink, _game) = recipe_app(&dir, "7.4.25", &installer);
+    let view = app.recipe_open("fake".into()).await.unwrap();
+    assert_eq!(view.leftovers, left);
+    let deleted = app.recipe_delete_leftovers("fake".into()).await.unwrap();
+    assert!(deleted.matches);
+    assert_eq!((deleted.left, deleted.problem), (vec![], None));
+    assert_eq!(crate::recipe_setup::fingerprint(&game), before);
+    let view = app.recipe_open("fake".into()).await.unwrap();
+    assert!(view.leftovers.is_empty());
+    assert!(app.recipe_delete_leftovers("fake".into()).await.is_err());
     fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn keeping_the_leftovers_forgets_the_offer() {
+    let dir = temp_dir("app-recipe-keep");
+    let game = fake_game(&dir);
+    let installer = Arc::new(FakeInstaller::new(false));
+    let (app, _sink, _game) = recipe_app(&dir, "7.4.25", &installer);
+    app.recipe_choose_folder("fake".into(), game.to_string_lossy().into())
+        .await
+        .unwrap();
+    app.recipe_install("fake".into()).await.unwrap();
+    app.recipe_remove("fake".into()).await.unwrap();
+    let left = crate::recipe_setup::fingerprint(&game);
+    let view = app.recipe_keep_leftovers("fake".into()).await.unwrap();
+    assert!(view.leftovers.is_empty());
+    assert_eq!(view.busy, None);
+    assert_eq!(crate::recipe_setup::fingerprint(&game), left);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn play_fills_in_the_room_joined_or_hosted_for_the_game() {
+    use crate::api::{HostPhase, HostPlayer, HostView, HostedGame, RecentRoom};
+    use crate::app::recipes::suggest_room;
+    let player = |name: &str, game: &str| HostPlayer {
+        id: name.into(),
+        file: String::new(),
+        name: name.into(),
+        game: game.into(),
+    };
+    let hosted = |on_this_computer: bool| HostView {
+        players: vec![player("Ash", "Pokemon Emerald"), player("Farmer", "Fake Game")],
+        problems: vec![],
+        phase: HostPhase::Hosted {
+            game: HostedGame {
+                link: String::new(),
+                address: "192.168.1.5:38281".into(),
+                join_address: if on_this_computer {
+                    "127.0.0.1:38281".into()
+                } else {
+                    "archipelago.gg:51234".into()
+                },
+                password: Some("pw".into()),
+                on_this_computer,
+            },
+        },
+        busy: false,
+    };
+    let idle = HostView {
+        players: vec![player("Farmer", "Fake Game")],
+        problems: vec![],
+        phase: HostPhase::Collecting,
+        busy: false,
+    };
+    let recent = [RecentRoom {
+        target: "old.example:1".into(),
+        name: "Old".into(),
+        game: "Fake Game".into(),
+    }];
+    let room = |a: &str, s: &str, p: &str| (a.to_string(), s.to_string(), p.to_string());
+    assert_eq!(
+        suggest_room("Fake Game", None, &hosted(true), &recent),
+        room("localhost:38281", "Farmer", "pw")
+    );
+    assert_eq!(
+        suggest_room("Fake Game", None, &hosted(false), &[]),
+        room("archipelago.gg:51234", "Farmer", "pw")
+    );
+    let joined = Some(("Fake Game".into(), "x.example:2".into(), "Me".into(), "s3".into()));
+    assert_eq!(
+        suggest_room("Fake Game", joined, &hosted(true), &recent),
+        room("x.example:2", "Me", "s3")
+    );
+    let other = Some(("Pokemon Emerald".into(), "x.example:2".into(), "Me".into(), String::new()));
+    assert_eq!(
+        suggest_room("Fake Game", other, &idle, &recent),
+        room("old.example:1", "Old", "")
+    );
+    assert_eq!(suggest_room("Other", None, &hosted(true), &[]), room("", "", ""));
 }
 
 #[tokio::test]

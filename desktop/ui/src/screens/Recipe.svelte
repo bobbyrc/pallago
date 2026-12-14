@@ -19,6 +19,10 @@
   let plan = $state<RecipePlan | null>(null);
   let confirmingRemove = $state(false);
   let removal = $state<RecipeRemoval | null>(null);
+  /** The result panel's heading: Remove setup's, or deleting what it left over. */
+  let removalTitle = $state("Setup removed");
+  /** The confirmation for deleting what Remove left over is open. */
+  let confirmingDelete = $state(false);
   let address = $state("");
   let slot = $state("");
   let password = $state("");
@@ -34,6 +38,7 @@
     if (view && !prefilled && (view.address || view.slot)) {
       address = view.address;
       slot = view.slot;
+      password = view.password;
       prefilled = true;
     }
   });
@@ -41,6 +46,13 @@
   const message = (e: unknown) => String(e instanceof Error ? e.message : e);
   const busy = $derived(view?.busy ?? null);
   const canPlay = $derived(address.trim() !== "" && slot.trim() !== "" && !(view?.running) && busy === null);
+  /** Why Play is off; the running game already says so in its own line. */
+  const playWhyNot = $derived(
+    view?.running ? "" :
+    busy !== null ? "Play is off while pallago is busy with this game." :
+    address.trim() === "" || slot.trim() === "" ? "Enter the room's address and slot name first." : "",
+  );
+  const leftovers = $derived(view?.leftovers ?? []);
 
   async function chooseFolder() {
     if (!view) return;
@@ -67,7 +79,22 @@
 
   async function remove() {
     error = "";
+    removalTitle = "Setup removed";
     try { removal = await backend.recipeRemove(id); } catch (e) { error = message(e); } finally { confirmingRemove = false; }
+  }
+
+  async function deleteLeftovers() {
+    error = "";
+    try {
+      const result = await backend.recipeDeleteLeftovers(id);
+      removalTitle = "Leftovers deleted";
+      removal = result;
+    } catch (e) { error = message(e); } finally { confirmingDelete = false; }
+  }
+
+  async function keepLeftovers() {
+    error = "";
+    try { view = await backend.recipeKeepLeftovers(id); removal = null; } catch (e) { error = message(e); }
   }
 </script>
 
@@ -192,16 +219,48 @@
           </div>
           <div class="actions">
             {#if view.running}<p class="note muted">{view.game} is running. pallago's tracker follows your slot.</p>{/if}
-            <button class="accent-button" onclick={play} disabled={!canPlay}>Play</button>
+            {#if playWhyNot}<p class="note muted" id="recipe-play-why">{playWhyNot}</p>{/if}
+            <button class="accent-button" onclick={play} disabled={!canPlay}
+              aria-describedby={playWhyNot ? "recipe-play-why" : undefined}>Play</button>
           </div>
         {/if}
 
-        {#if (view.setUp || removal) && busy === null}
-          {#if removal}
+        {#snippet leftoverActions()}
+          <div class="actions">
+            <button class="plain" onclick={keepLeftovers}>Keep them</button>
+            <button class="accent-button" onclick={() => (confirmingDelete = true)}>Delete these too…</button>
+          </div>
+        {/snippet}
+
+        {#if (view.setUp || removal || leftovers.length) && busy === null}
+          {#if confirmingDelete}
             <section class="panel">
-              <h2 class="rounded">Setup removed</h2>
-              <p>Deleted {removal.removed.length} files · put back {removal.restored.length}</p>
-              {#if removal.left.length}
+              <h2 class="rounded">Delete these too?</h2>
+              <p class="note">pallago deletes these {leftovers.length} files and folders from the game folder. None of them was there before setup, and pallago won't touch anything that was.</p>
+              <!-- Scrolls when long, so keyboard users can reach it. -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+<ul class="files" tabindex="0" aria-label="Files and folders to delete">
+                {#each leftovers as path}<li>{path}</li>{/each}
+              </ul>
+              <div class="actions">
+                <button class="plain" onclick={() => (confirmingDelete = false)}>Cancel</button>
+                <button class="accent-button" onclick={deleteLeftovers}>Delete</button>
+              </div>
+            </section>
+          {:else if removal}
+            <section class="panel">
+              <h2 class="rounded">{removalTitle}</h2>
+              <p>Deleted {removal.removed.length} files{#if removal.restored.length} · put back {removal.restored.length}{/if}</p>
+              {#if removal.matches}<p class="note">The game folder matches how it was before setup.</p>{/if}
+              {#if removal.left.length && leftovers.length}
+                <h3 class="label caps">STILL DIFFERENT FROM BEFORE SETUP</h3>
+                <!-- Scrolls when long, so keyboard users can reach it. -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+<ul class="files" tabindex="0" aria-label="Still different from before setup">
+                  {#each removal.left as left}<li>{left.path} — {left.why}</li>{/each}
+                </ul>
+                <p class="note muted">pallago left these alone. It can delete the ones that weren't there before setup.</p>
+              {:else if removal.left.length}
                 <h3 class="label caps">STILL DIFFERENT FROM BEFORE SETUP</h3>
                 <!-- Scrolls when long, so keyboard users can reach it. -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -211,7 +270,22 @@
                 <p class="note muted">pallago left these alone. Delete them yourself if you don't want them.</p>
               {/if}
               {#if removal.problem}<p class="note hint" role="alert">{removal.problem}</p>{/if}
-              <div class="actions"><button class="plain" onclick={() => (removal = null)}>Done</button></div>
+              {#if leftovers.length}
+                {@render leftoverActions()}
+              {:else}
+                <div class="actions"><button class="plain" onclick={() => (removal = null)}>Done</button></div>
+              {/if}
+            </section>
+          {:else if leftovers.length}
+            <section class="panel">
+              <h2 class="rounded">Left over from setup</h2>
+              <p class="note">When you last removed setup, these were in the game folder but weren't there before setup.</p>
+              <!-- Scrolls when long, so keyboard users can reach it. -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+<ul class="files" tabindex="0" aria-label="Left over from setup">
+                {#each leftovers as path}<li>{path}</li>{/each}
+              </ul>
+              {@render leftoverActions()}
             </section>
           {:else if confirmingRemove}
             <section class="panel">
@@ -222,7 +296,7 @@
                 <button class="accent-button" onclick={remove}>Remove setup</button>
               </div>
             </section>
-          {:else}
+          {:else if view.setUp}
             <button class="plain muted" onclick={() => (confirmingRemove = true)}>Remove setup…</button>
           {/if}
         {/if}

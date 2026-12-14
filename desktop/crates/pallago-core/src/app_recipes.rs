@@ -2,9 +2,10 @@
 //! the checklist, setup and Remove, and Play. A child of `app`, so it shares `Inner`.
 
 use super::{App, Inner, lock};
+use crate::api::RecentRoom;
 use crate::api::{
-    self, Backend, ConnectionStatus, Event, RecipeGame, RecipeLeft, RecipePlan, RecipeRemoval,
-    RecipeRow, RecipeRowKind, RecipeRunView, RecipeStatus, RecipeView,
+    self, Backend, ConnectionStatus, Event, HostPhase, HostView, RecipeGame, RecipeLeft,
+    RecipePlan, RecipeRemoval, RecipeRow, RecipeRowKind, RecipeRunView, RecipeStatus, RecipeView,
 };
 use crate::recipe::{self, Recipe, RecipeError, world_matches};
 use crate::recipe_setup::{self, Folders, Loader, Room};
@@ -23,12 +24,18 @@ pub(super) struct RecipesState {
     running: BTreeSet<String>,
     /// Each game's Archipelago world version, once the catalog has said.
     world_versions: Option<BTreeMap<String, String>>,
+    /// The password of the room last joined, so Play can fill it in. Kept in memory only.
+    join_password: Option<String>,
 }
 
 const NO_ARCHIPELAGO: &str =
     "pallago's copy of Archipelago isn't installed, so it can't check this recipe.";
 
 impl Inner {
+    pub(super) fn remember_join_password(&self, password: Option<String>) {
+        lock(&self.recipes).join_password = password;
+    }
+
     fn recipe_text(&self, id: &str) -> Option<&str> {
         self.recipe_texts.iter().map(String::as_str).find(|text| {
             serde_json::from_str::<serde_json::Value>(text)
@@ -164,7 +171,10 @@ impl Inner {
             .and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok())
             .and_then(|v| v.get("game")?.as_str().map(str::to_string))
             .unwrap_or_default();
-        let (address, slot) = self.suggested_room(&game);
+        let (address, slot, password) = self.suggested_room(&game);
+        let leftovers = recipe_setup::pending_leftovers(&self.folders(id, PathBuf::new()).data)
+            .map(|l| l.paths)
+            .unwrap_or_default();
         let state = lock(&self.recipes);
         let mut view = RecipeView {
             id: id.to_string(),
@@ -174,6 +184,8 @@ impl Inner {
             rows: Vec::new(),
             address,
             slot,
+            password,
+            leftovers,
             note: String::new(),
             manual: true,
             busy: state.busy.get(id).cloned(),
@@ -269,22 +281,20 @@ impl Inner {
         view
     }
 
-    /// The room joined for this game, else the last room remembered for it.
-    fn suggested_room(&self, game: &str) -> (String, String) {
+    /// The room's address, slot and password for Play to fill in (see `suggest_room`).
+    fn suggested_room(&self, game: &str) -> (String, String, String) {
         let session = session_view(&lock(&self.store), api::TrackerFilter::All);
         let joined = matches!(
             session.status,
             ConnectionStatus::Connected | ConnectionStatus::Reconnecting
         );
-        if joined && session.game == game {
-            return (session.room, session.slot_name);
-        }
-        lock(&self.settings)
-            .recent_rooms
-            .iter()
-            .find(|r| r.game == game)
-            .map(|r| (r.target.clone(), r.name.clone()))
-            .unwrap_or_default()
+        let password = lock(&self.recipes)
+            .join_password
+            .clone()
+            .unwrap_or_default();
+        let connected = joined.then_some((session.game, session.room, session.slot_name, password));
+        let recent = lock(&self.settings).recent_rooms.clone();
+        suggest_room(game, connected, &self.host.view(), &recent)
     }
 
     async fn emit_recipe(&self, id: &str) {
@@ -329,6 +339,54 @@ impl Inner {
         recipe_setup::fetch_downloads(self.recipe_fetch.as_ref(), recipe, &names, &folders.cache)
             .await
     }
+}
+
+fn removal_view(removal: recipe_setup::Removal) -> RecipeRemoval {
+    RecipeRemoval {
+        removed: removal.removed,
+        restored: removal.restored,
+        left: removal
+            .left
+            .into_iter()
+            .map(|l| RecipeLeft {
+                path: l.path,
+                why: l.why,
+            })
+            .collect(),
+        problem: removal.problem,
+        matches: removal.matches,
+    }
+}
+
+/// The room Play fills in: the one joined for this game (with the password it was joined with),
+/// else the room Pallago hosts when it has a slot for this game (`localhost:<port>` when this
+/// computer runs it), else the last room remembered for it.
+pub(super) fn suggest_room(
+    game: &str,
+    connected: Option<(String, String, String, String)>,
+    host: &HostView,
+    recent: &[RecentRoom],
+) -> (String, String, String) {
+    if let Some((joined_game, room, slot, password)) = connected
+        && joined_game == game
+    {
+        return (room, slot, password);
+    }
+    if let HostPhase::Hosted { game: hosted } = &host.phase
+        && let Some(player) = host.players.iter().find(|p| p.game == game)
+    {
+        let address = match hosted.join_address.rsplit_once(':') {
+            Some((_, port)) if hosted.on_this_computer => format!("localhost:{port}"),
+            _ => hosted.join_address.clone(),
+        };
+        let password = hosted.password.clone().unwrap_or_default();
+        return (address, player.name.clone(), password);
+    }
+    recent
+        .iter()
+        .find(|r| r.game == game)
+        .map(|r| (r.target.clone(), r.name.clone(), String::new()))
+        .unwrap_or_default()
 }
 
 /// Runs `work` with the recipe marked busy, records its error, and sends the new state.
@@ -488,21 +546,30 @@ impl App {
             let removal =
                 recipe_setup::remove(&recipe, &folders, &downloads, inner.recipe_runner.as_ref())
                     .await;
-            Ok(RecipeRemoval {
-                removed: removal.removed,
-                restored: removal.restored,
-                left: removal
-                    .left
-                    .into_iter()
-                    .map(|l| RecipeLeft {
-                        path: l.path,
-                        why: l.why,
-                    })
-                    .collect(),
-                problem: removal.problem,
-            })
+            Ok(removal_view(removal))
         })
         .await
+    }
+
+    /// "Delete these too": what the last Remove left over.
+    pub(super) async fn recipe_tidy(&self, id: String) -> Result<RecipeRemoval, String> {
+        let inner = &self.inner;
+        busy(inner, &id, "Deleting…", async {
+            let data = inner.folders(&id, PathBuf::new()).data;
+            // shortcut: hashing the game folder again runs on this task, as Remove's does.
+            recipe_setup::delete_leftovers(&data).map(removal_view)
+        })
+        .await
+    }
+
+    pub(super) async fn recipe_keep(&self, id: String) -> Result<RecipeView, String> {
+        let inner = &self.inner;
+        busy(inner, &id, "Saving…", async {
+            recipe_setup::keep_leftovers(&inner.folders(&id, PathBuf::new()).data);
+            Ok(())
+        })
+        .await?;
+        Ok(inner.recipe_view(&id).await)
     }
 
     pub(super) async fn recipe_start(

@@ -109,6 +109,8 @@ function tauriBackend(): Backend {
     recipeInstall: (id) => c("recipeInstall", { id }),
     recipeRemove: (id) => c("recipeRemove", { id }),
     recipePlay: (id, address, slot, password) => c("recipePlay", { id, address, slot, password }),
+    recipeDeleteLeftovers: (id) => c("recipeDeleteLeftovers", { id }),
+    recipeKeepLeftovers: (id) => c("recipeKeepLeftovers", { id }),
     onEvent(handler) {
       // Every event arrives on one Tauri event, `pallago`, with the serialized `{kind, value}` as payload.
       const stop = listen<PallagoEvent>("pallago", (e) => handler(e.payload));

@@ -93,6 +93,9 @@ re-litigate one.
 - recipes: **A recipe reproduces the game's official Archipelago setup guide file for file.** Do not
   invent a different layout (another mods folder, a hand-copied loader). Tests use a fake
   installer through the `Runner` seam; never run a real installer or touch a real game folder.
+  A recipe lists in `protect` every game-folder file its installer or uninstaller replaces or
+  deletes, found by a real before-and-after checksum run, never by reading source alone (that
+  missed SMAPI rewriting and then deleting `steam_appid.txt`).
 
 ## Conventions
 

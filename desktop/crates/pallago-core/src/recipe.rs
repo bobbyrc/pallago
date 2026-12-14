@@ -74,6 +74,9 @@ struct RawRecipe {
     steps: Vec<RawStep>,
     #[serde(default)]
     undo_run: Option<RawRun>,
+    /// Game-folder files the official installer is known to replace or delete.
+    #[serde(default)]
+    protect: Option<PerOs<Vec<String>>>,
     launch: RawLaunch,
     connect: RawConnect,
 }
@@ -279,6 +282,9 @@ pub struct Recipe {
     pub steps: Vec<Step>,
     /// Run by Remove to undo the recipe's own runs.
     pub undo_run: Option<Run>,
+    /// Files in the game folder, relative to it, that the recipe's runs are known to replace or
+    /// delete: kept before the first run and put back exactly after `undo_run`.
+    pub protect: Vec<String>,
     pub program: Place,
     pub args: Vec<String>,
     pub connect: Connect,
@@ -498,6 +504,9 @@ fn check(raw: &RawRecipe) -> Result<(), String> {
         )
         .map_err(|e| format!("undo_run {e}"))?;
     }
+    for path in raw.protect.iter().flat_map(|p| p.values()).flatten() {
+        check_rel(path, false).map_err(|e| format!("protect: {e}"))?;
+    }
     for program in raw.launch.program.values() {
         to_place(program, false).map_err(|e| format!("launch program: {e}"))?;
     }
@@ -649,6 +658,10 @@ fn resolve(raw: RawRecipe, os: Os) -> Result<Recipe, RecipeError> {
         undo_run: match &raw.undo_run {
             None => None,
             Some(u) => Some(run(&u.program, &u.args, u.timeout)?),
+        },
+        protect: match &raw.protect {
+            None => Vec::new(),
+            Some(p) => p.get(os).ok_or_else(unsupported)?,
         },
         program: place(&raw.launch.program, false)?,
         args: args(&raw.launch.args)?,
@@ -1050,6 +1063,15 @@ pub(crate) mod tests {
             matches!(&mac.steps[2], Step { part: Part::Mod, action: Action::Unpack { into, .. } }
             if into.show() == "game:Contents/MacOS/Mods")
         );
+        // Measured on the real macOS run: SMAPI's installer replaces the launcher and rewrites
+        // steam_appid.txt, and its uninstaller deletes steam_appid.txt.
+        assert_eq!(
+            mac.protect,
+            [
+                "Contents/MacOS/StardewValley",
+                "Contents/MacOS/steam_appid.txt"
+            ]
+        );
         let windows = bundled("stardew-valley", Os::Windows).unwrap().unwrap();
         assert_eq!(windows.program.show(), "game:StardewModdingAPI.exe");
         assert_eq!(
@@ -1100,6 +1122,15 @@ pub(crate) mod tests {
         assert!(invalid(|v| v["launch"]["program"] = "/bin/sh".into()).contains("launch program"));
         assert!(invalid(|v| v["find"]["marker"]["windows"] = "..\\x".into()).contains("marker"));
         assert!(invalid(|v| v["steps"][0]["inner"] = "../x".into()).contains("inner"));
+        for bad in ["../x", "/etc/passwd", "", "game:x", "a\\b"] {
+            let m = invalid(|v| v["protect"] = serde_json::json!([bad]));
+            assert!(m.contains("protect"), "{bad}: {m}");
+        }
+        let r = parse(
+            &sample(|v| v["protect"] = serde_json::json!(["a/launcher"])),
+            Os::Linux,
+        );
+        assert_eq!(r.unwrap().protect, ["a/launcher"]);
     }
 
     #[test]

@@ -78,6 +78,7 @@ validation is not offered, and the failure is a test failure in CI for bundled r
     { "do": "unpack", "part": "mod", "from": "mod", "into": { "macos": "game:Contents/MacOS/Mods", "windows": "game:Mods", "linux": "game:Mods" } }
   ],
   "undo_run": { "program": "…the same installer…", "args": ["--uninstall", "--game-path", "{game}", "--no-prompt"] },
+  "protect": { "macos": ["Contents/MacOS/StardewValley", "Contents/MacOS/steam_appid.txt"], "…": "…" },
   "launch": { "program": { "macos": "game:Contents/MacOS/StardewModdingAPI", "windows": "game:StardewModdingAPI.exe", "linux": "game:StardewModdingAPI" }, "args": [] },
   "connect": { "how": "manual", "note": "Create a new farm, then enter these on the character screen." }
 }
@@ -117,6 +118,10 @@ Meaning:
     code is checked. Its output goes to a log in Pallago's logs folder. The program's SHA-256 is
     checked again just before it starts.
   - A top-level `undo_run` (same rules) is what Remove runs to undo the recipe's runs.
+  - A top-level `protect` lists, per OS, the game-folder files (relative paths, same rules as
+    every other path) that the official installer or uninstaller is known to replace or delete.
+    The list comes from a real before-and-after checksum run of the installer, never from
+    reading its source alone.
   Per-OS values are objects keyed `macos`, `windows`, `linux`; a missing key means the recipe does
   not support that OS.
 - `loader` names the mod loader's version file and the minimum version the mod needs, so a loader
@@ -151,6 +156,20 @@ Meaning:
   `undo_run`, then fingerprints the folder again and names every path that differs: left over,
   missing or changed since setup. A setup that fails is removed the same way, and the error says
   whether the folder is back as it was.
+- A fingerprint has checksums but no content, so it can name a file the installer replaced or
+  deleted but not put it back. For the recipe's `protect` files, Pallago copies each one that
+  exists into `data:backup/` just before the first run and records its checksum, or that it
+  didn't exist, in the journal. After `undo_run`, and equally after a failed setup, each is put
+  back exactly: restored when missing or different, deleted when it didn't exist before. The
+  fingerprint comparison stays as the safety net for anything not listed.
+- When the comparison finds paths that weren't there before setup, Remove keeps the fingerprint
+  and that list as `data:leftovers.json` (everything else in the data folder goes), so the offer
+  survives an app restart. The result lists them and offers **Delete these too**, behind a
+  confirmation that shows the list. It deletes only listed paths the fingerprint doesn't have
+  (in any letter case, since macOS disks usually ignore case), never through a link and never
+  outside the game folder, then the folders left empty; anything added since stays. It compares
+  again and says "The game folder matches how it was before setup" only when that is true, then
+  drops the record. **Keep them**, or setting up again, drops the record and changes nothing.
 
 ## What Play does for a recipe game
 
@@ -190,10 +209,34 @@ Meaning:
   checklist says to update it and Play stays off.
 - The room details are typed on the new-farm screen. Unless the builder finds a supported way for
   the mod to read them, `connect.how` is `manual`.
-- Launching the normal way (through Steam) still starts the unmodded game. Remove takes SMAPI out.
-- Risk to settle in the real run: on macOS the game folder is inside the game's `.app`. SMAPI's
-  own installer writes there too, so it is expected to work, but whether the added files need an
-  ad-hoc signature to start is unknown until tried.
+- On macOS and Linux SMAPI's installer replaces the game's launcher (`StardewValley`) with its
+  own script and keeps the original as `StardewValley-original`, so starting the game through
+  Steam starts the modded game until Remove. Remove's uninstaller puts the launcher back. Windows
+  has not been measured.
+
+## What the real run settled (2026-12-13, macOS, SMAPI 4.5.2, StardewArchipelago 7.4.28, game 1.6.15)
+
+Checksums of every file in the owner's game folder were taken before setup, after setup and
+after Remove.
+
+- Setup, Play and connecting worked. SMAPI starts from inside the `.app` with no extra signature.
+- Setup added 310 files and changed two: `Contents/MacOS/StardewValley` (the launcher, replaced
+  as above) and `Contents/MacOS/steam_appid.txt` (rewritten from `480` to `413150`).
+- After Remove the launcher was back, byte-identical, but `steam_appid.txt` was gone: SMAPI's
+  uninstaller deletes it. Both are now in the recipe's `protect` list. Reading SMAPI's source had
+  missed the `steam_appid.txt` change.
+- Left behind: `Mods/ConsoleCommands/*` and `Mods/SaveBackup/*` (the uninstaller leaves them),
+  `Mods/StardewArchipelago/config.json` (written by the mod while running, so not in the journal)
+  and `save-backups/<date> - SMAPI 4.5.2 with Stardew Valley 1.6.15.zip` (written by SMAPI's
+  SaveBackup at first launch; it holds a copy of the player's saves). The result screen named all
+  of them correctly; "Delete these too" now offers to clear them.
+- Outside the game folder the game created a new save and `startup_preferences` under
+  `~/.config/StardewValley`. Those are the player's, and Pallago never touches them.
+- Play stayed off, with no reason given, until the address and slot were typed, although Pallago
+  was hosting the room. Play now fills in the room Pallago hosts or has joined
+  (`localhost:<port>` when this computer hosts it) and says why when it is off.
+- Still unmeasured: Windows and Linux (the Linux `protect` list mirrors macOS's; Windows lists
+  none), and whether SMAPI's installer on those OSes changes anything else.
 
 ## Screens
 
@@ -239,10 +282,9 @@ Meaning:
 
 ## Left to the builder
 
-- The exact SMAPI and mod versions, URLs, sizes and checksums, the per-OS paths inside the game
-  folder, and whether macOS needs anything more for SMAPI to start (for example an ad-hoc
-  signature); found by reading SMAPI's installer and testing against a fake folder, then
-  confirmed in the owner-approved real run.
+- The exact SMAPI and mod versions, URLs, sizes and checksums, and the per-OS paths inside the
+  game folder; found by reading SMAPI's installer and testing against a fake folder, then
+  confirmed in the owner-approved real run (see "What the real run settled").
 - How Steam's library list is read on each OS, and the types and module layout of the engine.
 - Whether the mod can take the room details without typing.
 - How the app bundles `recipes/`, and how the checklist reuses the existing Play checklist code.
