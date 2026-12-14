@@ -21,7 +21,7 @@ export function snapshot(s: SessionView): Snapshot {
 
 /** The ids `next` checked since `prev`, or null when `next` is a baseline. A check the new snapshot no
  * longer shows counts as checked only as far as the done count grew (the "available" and "left" filters
- * drop a check once it is done). */
+ * drop a check once it is done); under "done" a checked location is one that newly appears, done. */
 export function checkedSince(prev: Snapshot | null, next: Snapshot): number[] | null {
   if (!prev || !next.connected || prev.key !== next.key) return null;
   const gained = next.doneCount - prev.doneCount;
@@ -33,5 +33,6 @@ export function checkedSince(prev: Snapshot | null, next: Snapshot): number[] | 
     if (now === true) sure.push(id);
     else if (now === undefined) dropped.push(id);
   }
+  for (const [id, now] of next.done) if (now && !prev.done.has(id)) sure.push(id);
   return [...sure, ...dropped].slice(0, Math.max(gained, sure.length));
 }

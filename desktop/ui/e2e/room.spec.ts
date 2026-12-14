@@ -72,7 +72,7 @@ test("a checked location ticks, sparks and leaves the Available list", async ({ 
   await expect(page.locator('[data-region="Petalburg City"] .check.done')).toHaveCount(1);   // kept while it leaves
   await expect(page.getByRole("heading", { name: "62 of 194 checks" })).toBeVisible();
   await expect(page.locator('[data-region="Petalburg City"] .check')).toHaveCount(2);
-  expect(await seen(page)).toBeGreaterThan(0);
+  expect(await seen(page)).toBe(10);   // one burst: the leaving row sparks once, not again from the in-place pass
 });
 
 test("with motion off, a checked location is simply gone and nothing sparks", async ({ page }) => {

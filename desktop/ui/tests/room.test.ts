@@ -33,6 +33,18 @@ describe("checkedSince", () => {
     expect(after.done.get(ids[0])).toBe(true);
   });
 
+  it("finds a check that appears under Done", () => {
+    const f = room();
+    f.backend.setTrackerFilter("done");
+    const before = snapshot(session(f));
+    f.checkLocations(1);
+    const after = snapshot(session(f));
+    const ids = checkedSince(before, after)!;
+    expect(ids).toHaveLength(1);
+    expect(before.done.has(ids[0])).toBe(false);
+    expect(after.done.get(ids[0])).toBe(true);
+  });
+
   it("finds nothing when the count did not grow", () => {
     const f = room();
     const s = snapshot(session(f));

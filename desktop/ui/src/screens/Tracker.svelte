@@ -5,7 +5,7 @@
   import type { RegionView, SessionView, TrackerFilter } from "../lib/api";
   import { checkedSince, snapshot, type Snapshot } from "../lib/checked";
   import Icon from "../lib/Icon.svelte";
-  import { BASE, EASE_OUT, SLOW, ms, play, pop } from "../lib/motion";
+  import { BASE, EASE_OUT, FAST, SLOW, ms, play, pop } from "../lib/motion";
   import { burst, centre } from "../lib/particles";
   import Pill from "../lib/Pill.svelte";
   import ProgressBar from "../lib/ProgressBar.svelte";
@@ -47,26 +47,29 @@
   let num = $state<HTMLElement>();
   let last: Snapshot | null = null;
   let checked = new Set<number>();   // this update's checked ids whose rows animate; read by the exit below
+  let hit = new Set<string>();   // the regions those checks are in
   $effect.pre(() => {
     const next = snapshot(session);
     untrack(() => {
       const ids = checkedSince(last, next) ?? [];
-      const regionsHit = new Set(ids.map((id) => last?.region.get(id)));
+      const bulk = ids.length > BULK;
+      const regionsHit = new Set(ids.map((id) => last?.region.get(id) ?? next.region.get(id) ?? ""));
+      hit = bulk ? new Set() : regionsHit;
       last = next;
-      checked = new Set(ids.length <= BULK ? ids : []);
-      if (ids.length) void tick().then(() => celebrate(regionsHit));
+      checked = new Set(bulk ? [] : ids);
+      if (ids.length) void tick().then(() => celebrate(regionsHit, bulk));
     });
   });
 
-  function celebrate(regionsHit: Set<string | undefined>) {
+  function celebrate(regionsHit: Set<string>, bulk: boolean) {
     pop(num);
     for (const name of regionsHit) {
-      const row = root?.querySelector(`[data-region="${CSS.escape(name ?? "")}"]`);
-      play(row?.querySelector(".flash"), [{ opacity: 0 }, { opacity: 1, offset: 0.3 }, { opacity: 0 }], { duration: SLOW * 2, easing: EASE_OUT });
+      const row = root?.querySelector(`[data-region="${CSS.escape(name)}"]:not([data-leaving])`);
+      if (!bulk) play(row?.querySelector(".flash"), [{ opacity: 0 }, { opacity: 1, offset: 0.3 }, { opacity: 0 }], { duration: SLOW * 2, easing: EASE_OUT });
       pop(row?.querySelector(".count"));
     }
     for (const id of checked) {
-      const mark = root?.querySelector(`[data-check="${id}"].done .mark`);
+      const mark = root?.querySelector(`[data-check="${id}"].done:not([data-leaving]) .mark`);   // a leaving row sparked in exit()
       if (mark) burst(...centre(mark), 10, 30);
     }
   }
@@ -74,13 +77,16 @@
   /** A row (a check, or a whole region) the snapshot dropped: ticks, sparks and slides away if it was just checked. */
   function exit(node: HTMLElement) {
     const rows = [node, ...node.querySelectorAll<HTMLElement>("[data-check]")].filter((r) => checked.has(Number(r.dataset.check)));
-    if (!rows.length || !ms(1)) return { duration: 0 };
+    const region = node.dataset.region !== undefined && hit.has(node.dataset.region);
+    if ((!rows.length && !region) || !ms(1)) return { duration: 0 };
+    node.dataset.leaving = "";
     for (const r of rows) {
       r.classList.add("done");
       const mark = r.querySelector(".mark");
       if (mark) burst(...centre(mark), 10, 30);
     }
-    return { delay: BASE, duration: SLOW, easing: (t: number) => t, css: (t: number) => `opacity: ${t}; transform: translateX(${(1 - t) * 14}px)` };
+    // The tick draws first, then the row leaves; 340 ms in all, and nothing waits for it.
+    return { delay: FAST, duration: BASE, easing: (t: number) => 1 - Math.pow(1 - t, 3), css: (t: number) => `opacity: ${t}; transform: translateX(${(1 - t) * 14}px)` };
   }
 
   // Rows close the gap a leaving row makes only in a moment; a filter change or a new snapshot just redraws.
@@ -175,7 +181,7 @@
   .regions { flex: 1; overflow-y: auto; overflow-x: hidden; }
   .region {
     position: relative; width: 100%; display: grid; align-items: center; gap: 12px; padding: 11px 18px;
-    grid-template-columns: minmax(0, 3fr) minmax(48px, 2fr) 92px 44px;
+    grid-template-columns: minmax(0, 3fr) minmax(48px, 2fr) 92px minmax(44px, auto);
     border-top: 1px solid var(--separator);
   }
   .region:focus-visible { outline-offset: -2px; border-radius: 0; }
