@@ -27,6 +27,8 @@
   import AdvancedMenu from "./lib/AdvancedMenu.svelte";
   import PlayAlone from "./screens/PlayAlone.svelte";
   import Starting from "./screens/Starting.svelte";
+  // twitch-screen:
+  import Twitch from "./screens/Twitch.svelte";
   // polish:
   import { fade, fly } from "svelte/transition";
   import Celebration from "./lib/Celebration.svelte";
@@ -52,6 +54,8 @@
     recipe: { kind: "recipe", id: "stardew-valley" },
     // flows:
     solo: { kind: "solo" },
+    // twitch-screen:
+    twitch: { kind: "twitch" },
   };
 
   let session = $state<SessionView | null>(null);
@@ -178,6 +182,9 @@
           onLibrary={() => (destination = { kind: "library" })} />
       {:else if destination.kind === "starting"}
         <Starting {backend} {shell} id={destination.id} fromSolo={destination.fromSolo} onDone={back} onTracker={() => (destination = null)} />
+      <!-- twitch-screen: -->
+      {:else if destination.kind === "twitch"}
+        <Twitch {backend} {shell} onDone={back} />
       {:else}
         <Play {backend} {shell} path={destination.path} onDone={back} />
       {/if}

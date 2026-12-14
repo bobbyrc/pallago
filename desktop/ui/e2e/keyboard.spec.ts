@@ -159,3 +159,19 @@ test("play by myself, from Home to the tracker", async ({ page }) => {
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: /of 194 checks/ })).toBeVisible();
 });
+
+// twitch-screen: connect (the fake approves the code by itself), start a prediction and cancel it.
+test("connect Twitch, start a prediction and cancel it", async ({ page }) => {
+  await page.goto("/?delay=20&scenario=twitchDisconnected");
+  await openAdvanced(page, "Twitch");
+  await tabTo(page, page.getByRole("button", { name: "Connect Twitch" }));
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Connected as")).toBeVisible();
+  await tabTo(page, page.getByRole("button", { name: "Start “Key item in my next 10 checks?”" }));
+  await page.keyboard.press("Enter");
+  await expect(page.getByText(/^Betting, \d+ s left$/)).toBeVisible();
+  await tabTo(page, page.getByRole("button", { name: "Cancel prediction" }));
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Recent" })).toBeVisible();
+  await expect(page.getByText("Cancelled: cancelled by the streamer")).toBeVisible();
+});

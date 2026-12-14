@@ -390,4 +390,31 @@ export const states: State[] = [
       await expect(p.getByLabel("Address", { exact: true })).toHaveValue("localhost:38281");
       await expect(p.getByLabel("Password", { exact: true })).toHaveValue("turnip");
     } },
+  // twitch-screen: one state per Twitch fake scenario.
+  ...twitchStates(),
 ];
+
+// twitch-screen: what each Twitch scenario must show before its screenshot.
+function twitchStates(): State[] {
+  const start = (q: string) => (p: Page) => p.getByRole("button", { name: `Start “${q}”` });
+  const shows: [string, string, (p: Page) => Promise<void>][] = [
+    ["twitchNotSetUp", "not-set-up", (p) => expect(p.getByText("Twitch is not set up in this build of pallago.")).toBeVisible()],
+    ["twitchKeychain", "keychain", (p) => expect(p.getByRole("alert")).toContainText("keychain")],
+    ["twitchDisconnected", "disconnected", (p) => expect(p.getByRole("button", { name: "Connect Twitch" })).toBeVisible()],
+    ["twitchConnectFailed", "connect-failed", (p) => expect(p.getByRole("alert")).toContainText("expired")],
+    ["twitchWaiting", "waiting", (p) => expect(p.getByText("WDJB-MJHT")).toBeVisible()],
+    ["twitchConnected", "connected", (p) => expect(start("What's in my next check?")(p)).toBeEnabled()],
+    ["twitchNotAffiliate", "not-affiliate", (p) => expect(p.getByText(/only to Affiliates and Partners, because/)).toBeVisible()],
+    ["twitchNeedsReconnect", "needs-reconnect", (p) => expect(p.getByRole("button", { name: "Reconnect to grant new permissions" })).toBeVisible()],
+    ["twitchSignedOut", "signed-out", (p) => expect(p.getByRole("button", { name: "Connect again" })).toBeVisible()],
+    ["twitchStarting", "starting", (p) => expect(p.getByText("Opening at Twitch…")).toBeVisible()],
+    ["twitchBetting", "betting", (p) => expect(p.getByText("Betting, 62 s left")).toBeVisible()],
+    ["twitchCounting", "counting", (p) => expect(p.getByText("4 of 10 checks, no key item yet")).toBeVisible()],
+    ["twitchEnding", "ending", (p) => expect(p.getByText("Settling: Yes")).toBeVisible()],
+    ["twitchWhoSends", "who-sends", (p) => expect(p.getByRole("listitem").filter({ hasText: "My own game" })).toBeVisible()],
+    ["twitchRecent", "recent", async (p) => { await p.getByRole("heading", { name: "Recent" }).scrollIntoViewIfNeeded(); await expect(p.getByText("5–9")).toBeVisible(); }],
+    ["twitchBusy", "busy", (p) => expect(p.getByRole("alert")).toContainText("Another prediction is already running.")],
+    ["twitchPaused", "paused", (p) => expect(p.getByRole("button", { name: "Resume auto-start" })).toBeVisible()],
+  ];
+  return shows.map(([scenario, name, reach]) => ({ name: `twitch-${name}`, query: `screen=twitch&scenario=${scenario}`, reach }));
+}

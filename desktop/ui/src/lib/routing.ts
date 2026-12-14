@@ -17,7 +17,9 @@ export type Destination =
   | { kind: "recipe"; id: string }
   // flows: Play by myself's first two steps, and the Play step that starts a game (fromSolo: it came from there).
   | { kind: "solo" }
-  | { kind: "starting"; id: string; fromSolo: boolean };
+  | { kind: "starting"; id: string; fromSolo: boolean }
+  // twitch-screen:
+  | { kind: "twitch" };
 
 // chat:
 /** The tracker window's middle pane, picked in the sidebar. */

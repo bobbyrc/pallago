@@ -14,6 +14,8 @@
     ["Library", { kind: "library" }],
     ["Community games", { kind: "community", file: null }],
     ["Stream overlay", { kind: "overlay" }],
+    // twitch-screen:
+    ["Twitch", { kind: "twitch" }],
   ];
 
   let open = $state(false);
