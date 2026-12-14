@@ -1,0 +1,20 @@
+/* Ribbons' dark glass panel, edged with the logo's ribbon flowing around it. Global, so prefixed. */
+.ribbons-glass {
+  position: relative; box-sizing: border-box; color: #fff;
+  font-family: ui-rounded, "SF Pro Rounded", "Nunito", system-ui, sans-serif;
+  /* Nearly opaque: OBS composites the game underneath, so there is nothing to blur and bright footage must not show through. */
+  background: linear-gradient(160deg, rgb(18 25 38 / 0.93), rgb(8 11 18 / 0.9));
+  border-radius: 18px; box-shadow: 0 10px 30px rgb(0 0 0 / 0.45);
+}
+.ribbons-glass::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 2px; pointer-events: none;
+  background: linear-gradient(120deg, #19a7f5, #ff7a2f, #2fd47a, #19a7f5); background-size: 300% 100%;
+  animation: ribbons-flow 6s linear infinite;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
+}
+@keyframes ribbons-flow { to { background-position: 300% 0; } }
+/* motion off: nothing moves; everything still shows. */
+.ribbons-still, .ribbons-still *, .ribbons-still::before, .ribbons-still *::before, .ribbons-still *::after {
+  animation: none !important;
+}

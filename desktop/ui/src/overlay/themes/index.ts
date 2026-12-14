@@ -3,6 +3,7 @@ import type { Component } from "svelte";
 import type { CardsProps, MapProps, RecapProps, StuckProps } from "../types";
 import archipelago from "./archipelago";
 import plain from "./plain";
+import ribbons from "./ribbons";
 
 export interface Theme {
   /** Shown in the Overlay screen's theme picker. */
@@ -16,6 +17,7 @@ export interface Theme {
 export const themes: Record<string, Theme> = {
   archipelago,
   plain,
+  ribbons,
 };
 
 /** The theme a widget starts with. */
