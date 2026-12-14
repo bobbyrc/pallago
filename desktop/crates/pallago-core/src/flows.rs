@@ -736,6 +736,9 @@ impl App {
             seed,
         };
         self.inner.flows_view(mine, |v| v.details = Some(details));
+        // Until this join lands, no game is credited with the tracker's progress: a cancelled
+        // join that connects anyway must not count toward the game tracked before.
+        self.inner.flows_edit(mine, |flows| flows.tracking = None);
         let join = (self.inner.join_fn())(
             address.clone(),
             record.name.clone(),

@@ -141,11 +141,15 @@ pub(crate) fn keep_patch(source: &Path, folder: &Path) -> Result<PathBuf, String
         .filter(|_| crate::room_link::is_patch_file(source))
         .ok_or_else(|| "pallago can't use that file here.".to_string())?;
     fs::create_dir_all(folder).map_err(|_| NOT_WRITTEN.to_string())?;
-    while let Some(old) = kept_patch(folder) {
-        fs::remove_file(old).map_err(|_| NOT_WRITTEN.to_string())?;
-    }
     let target = folder.join(name);
+    // Copied first, so a failed copy keeps the file kept before.
     fs::copy(source, &target).map_err(|_| "pallago couldn't read that file.".to_string())?;
+    let others = fs::read_dir(folder).map_err(|_| NOT_WRITTEN.to_string())?;
+    for old in others.flatten().map(|entry| entry.path()) {
+        if old != target && old.is_file() && crate::room_link::is_patch_file(&old) {
+            fs::remove_file(old).map_err(|_| NOT_WRITTEN.to_string())?;
+        }
+    }
     Ok(target)
 }
 
