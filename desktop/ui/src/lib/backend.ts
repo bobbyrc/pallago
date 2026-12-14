@@ -111,6 +111,16 @@ function tauriBackend(): Backend {
     recipePlay: (id, address, slot, password) => c("recipePlay", { id, address, slot, password }),
     recipeDeleteLeftovers: (id) => c("recipeDeleteLeftovers", { id }),
     recipeKeepLeftovers: (id) => c("recipeKeepLeftovers", { id }),
+    // twitch:
+    twitch: () => c("twitch"),
+    twitchConnect: () => c("twitchConnect"),
+    twitchCancelConnect: () => c("twitchCancelConnect"),
+    twitchDisconnect: () => c("twitchDisconnect"),
+    twitchStart: (question) => c("twitchStart", { question }),
+    twitchCancel: () => c("twitchCancel"),
+    twitchSetAuto: (question, on) => c("twitchSetAuto", { question, on }),
+    twitchSetSettings: (settings) => c("twitchSetSettings", { settings }),
+    twitchPause: (paused) => c("twitchPause", { paused }),
     onEvent(handler) {
       // Every event arrives on one Tauri event, `pallago`, with the serialized `{kind, value}` as payload.
       const stop = listen<PallagoEvent>("pallago", (e) => handler(e.payload));

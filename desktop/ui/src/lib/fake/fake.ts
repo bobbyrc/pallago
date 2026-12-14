@@ -12,6 +12,9 @@ import type {
   RecipeRemoval, RecipeRow, RecipeView,
   // polish:
   Moment,
+  // twitch:
+  OpenPredictionView, PredictionPhase, PredictionSettings, RecentPredictionView, TwitchAccount, TwitchQuestion,
+  TwitchQuestionView, TwitchView,
 } from "../api";
 import { FAKE_OVERLAY_CHANNEL } from "../../overlay/fakeFeed";
 import { emeraldActivity, emeraldChat, emeraldHints, emeraldItems, emeraldRegions, filterRegions } from "./sample";
@@ -54,6 +57,8 @@ export class Fake {
   private overlayView: OverlayView;
   // recipes:
   private recipeView: RecipeView;
+  // twitch:
+  private twitchView: TwitchView;
   private timers = new Set<ReturnType<typeof setTimeout>>();
   readonly scenario: string;
   private delayMs: number;
@@ -72,6 +77,7 @@ export class Fake {
     this.communityView = initialCommunity(this.scenario);
     this.overlayView = initialOverlay(this.scenario);
     this.recipeView = initialRecipe(this.scenario);
+    this.twitchView = initialTwitch(this.scenario);
     this.backend = this.makeBackend();
     this.shell = this.makeShell();
   }
@@ -599,6 +605,87 @@ export class Fake {
         return structuredClone(fake.recipeView);
       },
 
+      // twitch: every call returns the view after the change. Timed steps re-check the state first, so a cancel mid-way wins.
+      async twitch() {
+        fake.record("twitch", []);
+        return structuredClone(fake.twitchView);
+      },
+      async twitchConnect() {
+        fake.record("twitchConnect", []);
+        const { kind } = fake.twitchView.account;
+        if (kind === "disconnected" || kind === "signedOut") {
+          fake.setTwitch({ account: { kind: "waiting", ...TWITCH_CODE }, accountError: null });
+          const failed = fake.scenario === "twitchConnectFailed";
+          fake.later(1, () => {
+            if (fake.twitchView.account.kind !== "waiting") return;
+            fake.setTwitch(failed
+              ? { account: { kind: "disconnected" }, accountError: CONNECT_FAILED }
+              : { account: CONNECTED, accountError: null });
+          });
+        }
+        return structuredClone(fake.twitchView);
+      },
+      async twitchCancelConnect() {
+        fake.record("twitchCancelConnect", []);
+        if (fake.twitchView.account.kind === "waiting") fake.setTwitch({ account: { kind: "disconnected" } });
+        return structuredClone(fake.twitchView);
+      },
+      async twitchDisconnect() {
+        fake.record("twitchDisconnect", []);
+        fake.setTwitch({ account: { kind: "disconnected" }, now: null });
+        return structuredClone(fake.twitchView);
+      },
+      async twitchStart(question) {
+        fake.record("twitchStart", [question]);
+        const q = fake.twitchView.questions.find((x) => x.question === question);
+        if (!q) throw new Error("Pallago has no such question.");
+        if (!q.canStart) {
+          fake.setTwitch({ notice: q.whyNot });
+        } else {
+          fake.setTwitch({ now: openPrediction(fake.twitchView, question, "starting", "Opening at Twitch…"), notice: null });
+          fake.later(1, () => {
+            const now = fake.twitchView.now;
+            if (now?.phase !== "starting") return;
+            fake.setTwitch({ now: { ...now, phase: "betting", progress: `Betting, ${fake.twitchView.settings.windowSeconds} s left` } });
+          });
+        }
+        return structuredClone(fake.twitchView);
+      },
+      async twitchCancel() {
+        fake.record("twitchCancel", []);
+        const open = fake.twitchView.now;
+        if (open && open.phase !== "ending") {
+          fake.setTwitch({ now: { ...open, phase: "ending", progress: `Settling: ${CANCELLED}` } });
+          fake.later(1, () => {
+            if (fake.twitchView.now?.question !== open.question) return;
+            const recent = [{ question: open.question, title: open.title, result: CANCELLED }, ...fake.twitchView.recent];
+            fake.setTwitch({ now: null, recent: recent.slice(0, 10) });
+          });
+        }
+        return structuredClone(fake.twitchView);
+      },
+      async twitchSetAuto(question, on) {
+        fake.record("twitchSetAuto", [question, on]);
+        fake.setTwitch({ questions: fake.twitchView.questions.map((q) => (q.question === question ? { ...q, auto: on } : q)) });
+        return structuredClone(fake.twitchView);
+      },
+      async twitchSetSettings(settings) {
+        fake.record("twitchSetSettings", [settings]);
+        fake.setTwitch({
+          settings: {
+            windowSeconds: clamp(settings.windowSeconds, 30, 300),
+            gapSeconds: clamp(settings.gapSeconds, 0, 1800),
+            checkCount: clamp(settings.checkCount, 3, 30),
+          },
+        });
+        return structuredClone(fake.twitchView);
+      },
+      async twitchPause(paused) {
+        fake.record("twitchPause", [paused]);
+        fake.setTwitch({ paused });
+        return structuredClone(fake.twitchView);
+      },
+
       onEvent(handler) {
         fake.handlers.add(handler);
         return () => fake.handlers.delete(handler);
@@ -710,6 +797,12 @@ export class Fake {
   private setRecipe(change: Partial<RecipeView>) {
     this.recipeView = { ...this.recipeView, ...change };
     this.emit({ kind: "recipe", value: this.recipeView });
+  }
+
+  // twitch:
+  private setTwitch(change: Partial<TwitchView>) {
+    this.twitchView = refreshTwitch({ ...this.twitchView, ...change });
+    this.emit({ kind: "twitch", value: this.twitchView });
   }
 }
 
@@ -1023,3 +1116,127 @@ function initialRecipe(scenario: string): RecipeView {
   }
   return foundView();
 }
+
+// twitch: the Twitch connection and predictions. Scenarios set the account and any open prediction.
+const CONNECTED: Extract<TwitchAccount, { kind: "connected" }> = {
+  kind: "connected", login: "bridgeplays", displayName: "BridgePlays", canPredict: true, needsReconnect: false,
+};
+const TWITCH_CODE = { userCode: "WDJB-MJHT", verificationUri: "https://www.twitch.tv/activate" };
+const CONNECT_FAILED = "The code expired before you entered it. Connect again.";
+const CANCELLED = "Cancelled: cancelled by the streamer";
+const TWITCH_DEFAULT_SETTINGS: PredictionSettings = { windowSeconds: 90, gapSeconds: 120, checkCount: 10 };
+const TWITCH_ORDER: TwitchQuestion[] = ["keyItemSoon", "nextCheck", "whoSends", "pace", "unstuck"];
+const TWITCH_OUTCOMES: Record<TwitchQuestion, string[]> = {
+  keyItemSoon: ["Yes", "No"],
+  nextCheck: ["Key item", "Useful", "Filler", "Trap"],
+  whoSends: ["Mara", "Sam", "Alex", "My own game"],
+  pace: ["0–4", "5–9", "10–14", "15+"],
+  unstuck: ["Under 5 min", "5 to 15 min", "Over 15 min"],
+};
+const TWITCH_RECENT: RecentPredictionView[] = [
+  { question: "keyItemSoon", title: "Key item in my next 10 checks?", result: "Yes" },
+  { question: "nextCheck", title: "What's in my next check?", result: "Cancelled: a check happened while the room was gone" },
+  { question: "pace", title: "Checks in the next 15 minutes?", result: "5–9" },
+];
+const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+
+/** The question as viewers see it; the key item question names the check count. */
+function twitchText(question: TwitchQuestion, checkCount: number): Pick<TwitchQuestionView, "title" | "description"> {
+  const text: Record<TwitchQuestion, Pick<TwitchQuestionView, "title" | "description">> = {
+    keyItemSoon: {
+      title: `Key item in my next ${checkCount} checks?`,
+      description: `Yes if a key item reaches you within your next ${checkCount} checks.`,
+    },
+    nextCheck: { title: "What's in my next check?", description: "Settled by the item in the next location you check." },
+    whoSends: { title: "Who sends my next key item?", description: "Settled by who sends your next key item." },
+    pace: { title: "Checks in the next 15 minutes?", description: "Settled by how many checks you make in 15 minutes." },
+    unstuck: { title: "How long until I'm unstuck?", description: "Settled when something becomes reachable again." },
+  };
+  return text[question];
+}
+
+/** Why a question can or can't start: an open prediction first, then the account, then the question's own rule. */
+function twitchGate(view: TwitchView, question: TwitchQuestion): Pick<TwitchQuestionView, "canStart" | "whyNot"> {
+  const blocked = (whyNot: string) => ({ canStart: false, whyNot });
+  if (view.now) return blocked("A prediction is already running.");
+  const { account } = view;
+  if (account.kind === "notSetUp") return blocked("Twitch isn't set up in this build of pallago.");
+  if (account.kind !== "connected") return blocked("Connect Twitch first.");
+  if (!account.canPredict) return blocked("Twitch offers predictions only to Affiliates and Partners.");
+  if (question === "unstuck") return blocked("Only while the stuck meter is full.");
+  return { canStart: true, whyNot: null };
+}
+
+/** Recomputes every question's title, description and Start gate from the rest of the view. */
+function refreshTwitch(view: TwitchView): TwitchView {
+  const questions = view.questions.map((q) => ({
+    ...q, ...twitchText(q.question, view.settings.checkCount), ...twitchGate(view, q.question),
+  }));
+  return { ...view, questions };
+}
+
+function openPrediction(view: TwitchView, question: TwitchQuestion, phase: PredictionPhase, progress: string): OpenPredictionView {
+  return { question, title: twitchText(question, view.settings.checkCount).title, outcomes: TWITCH_OUTCOMES[question], phase, progress };
+}
+
+/** Scenarios: the account and predictions named `twitch…` below; any other scenario is disconnected. */
+function initialTwitch(scenario: string): TwitchView {
+  const view: TwitchView = {
+    account: { kind: "disconnected" }, accountError: null, settings: { ...TWITCH_DEFAULT_SETTINGS }, paused: false,
+    now: null, recent: [], notice: null,
+    questions: TWITCH_ORDER.map((question) => ({ question, title: "", description: "", canStart: true, whyNot: null, auto: false })),
+  };
+  switch (scenario) {
+    case "twitchNotSetUp": view.account = { kind: "notSetUp" }; break;
+    case "twitchKeychain":
+      view.account = { kind: "keychainUnavailable" };
+      view.accountError = "pallago can't use this computer's keychain, so it can't keep a Twitch login.";
+      break;
+    case "twitchConnectFailed": view.accountError = CONNECT_FAILED; break;
+    case "twitchWaiting": view.account = { kind: "waiting", ...TWITCH_CODE }; break;
+    case "twitchConnected": view.account = CONNECTED; break;
+    case "twitchNotAffiliate": view.account = { ...CONNECTED, canPredict: false }; break;
+    case "twitchNeedsReconnect": view.account = { ...CONNECTED, needsReconnect: true }; break;
+    case "twitchSignedOut":
+      view.account = { kind: "signedOut" };
+      view.accountError = "Twitch no longer accepts this login. Connect again.";
+      break;
+    case "twitchStarting":
+      view.account = CONNECTED;
+      view.now = openPrediction(view, "keyItemSoon", "starting", "Opening at Twitch…");
+      break;
+    case "twitchBetting":
+      view.account = CONNECTED;
+      view.now = openPrediction(view, "keyItemSoon", "betting", "Betting, 62 s left");
+      break;
+    case "twitchCounting":
+      view.account = CONNECTED;
+      view.now = openPrediction(view, "keyItemSoon", "counting", "4 of 10 checks, no key item yet");
+      break;
+    case "twitchEnding":
+      view.account = CONNECTED;
+      view.now = openPrediction(view, "keyItemSoon", "ending", "Settling: Yes");
+      break;
+    case "twitchWhoSends":
+      view.account = CONNECTED;
+      view.now = openPrediction(view, "whoSends", "counting", "Waiting for your next key item");
+      break;
+    case "twitchRecent": view.account = CONNECTED; view.recent = TWITCH_RECENT; break;
+    case "twitchBusy": view.account = CONNECTED; view.notice = "Another prediction is already running."; break;
+    case "twitchPaused":
+      view.account = CONNECTED;
+      view.paused = true;
+      view.questions = view.questions.map((q) => ({ ...q, auto: q.question === "keyItemSoon" || q.question === "pace" }));
+      break;
+    default: break;
+  }
+  return refreshTwitch(view);
+}
+
+/** Every Twitch scenario, in the order the screen tests walk them. */
+export const TWITCH_SCENARIOS = [
+  "twitchNotSetUp", "twitchKeychain", "twitchDisconnected", "twitchConnectFailed", "twitchWaiting",
+  "twitchConnected", "twitchNotAffiliate", "twitchNeedsReconnect", "twitchSignedOut",
+  "twitchStarting", "twitchBetting", "twitchCounting", "twitchEnding", "twitchWhoSends",
+  "twitchRecent", "twitchBusy", "twitchPaused",
+];

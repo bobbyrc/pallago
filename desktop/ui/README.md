@@ -47,6 +47,11 @@ The PC game recipe (`screen=recipe`, Stardew Valley) has five scenarios: `recipe
 this Pallago), `recipeLoaderTooOld` (the mod loader is too old); any other scenario is found but not
 set up. `screen=library` with `recipeReady` also shows the PC GAMES section.
 
+The Twitch predictions have 17 scenarios, all named `twitch…`: `twitchNotSetUp`, `twitchKeychain`,
+`twitchDisconnected` (any other scenario is disconnected too), `twitchConnectFailed`, `twitchWaiting`, `twitchConnected`,
+`twitchNotAffiliate`, `twitchNeedsReconnect`, `twitchSignedOut`, `twitchStarting`, `twitchBetting`,
+`twitchCounting`, `twitchEnding`, `twitchWhoSends`, `twitchRecent`, `twitchBusy` and `twitchPaused`.
+
 Join behaves by what is typed: a link whose room id contains `missing` is not found, a bare
 `host:port` asks for a name, and any name other than Bridge or Mara is refused.
 
