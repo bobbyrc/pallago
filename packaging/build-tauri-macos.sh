@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds build/installers/Pallago.dmg: a universal Tauri Pallago.app with build/runtime/ as its resources.
+# Builds build/installers/pallago.dmg: a universal Tauri pallago.app with build/runtime/ as its resources.
 # Signed and notarized only when PALLAGO_SIGN_IDENTITY is set; otherwise ad-hoc signed.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -26,26 +26,26 @@ done
   ui/node_modules/.bin/tauri build --target universal-apple-darwin --bundles app \
   --config src-tauri/tauri.bundle.conf.json)
 
-BUILT=desktop/target/universal-apple-darwin/release/bundle/macos/Pallago.app
+BUILT=desktop/target/universal-apple-darwin/release/bundle/macos/pallago.app
 [ -d "$BUILT" ] || { echo "build-tauri-macos: no built app at $BUILT" >&2; exit 1; }
 rm -rf build/tauri
 mkdir -p build/tauri
-ditto "$BUILT" build/tauri/Pallago.app
-rm -f build/tauri/Pallago.app/Contents/Resources/.complete   # a build marker, not app content
+ditto "$BUILT" build/tauri/pallago.app
+rm -f build/tauri/pallago.app/Contents/Resources/.complete   # a build marker, not app content
 
-packaging/sign-macos.sh build/tauri/Pallago.app
-packaging/check-bundle.sh build/tauri/Pallago.app
+packaging/sign-macos.sh build/tauri/pallago.app
+packaging/check-bundle.sh build/tauri/pallago.app
 
 mkdir build/tauri/dmg
-ditto build/tauri/Pallago.app build/tauri/dmg/Pallago.app
+ditto build/tauri/pallago.app build/tauri/dmg/pallago.app
 ln -s /Applications build/tauri/dmg/Applications
 mkdir -p build/installers
-hdiutil create -volname Pallago -srcfolder build/tauri/dmg -ov -format UDZO build/installers/Pallago.dmg
+hdiutil create -volname pallago -srcfolder build/tauri/dmg -ov -format UDZO build/installers/pallago.dmg
 
 if [ -n "${PALLAGO_SIGN_IDENTITY:-}" ]; then
-  codesign --force --sign "$PALLAGO_SIGN_IDENTITY" --timestamp build/installers/Pallago.dmg
-  packaging/notarize.sh build/installers/Pallago.dmg
+  codesign --force --sign "$PALLAGO_SIGN_IDENTITY" --timestamp build/installers/pallago.dmg
+  packaging/notarize.sh build/installers/pallago.dmg
 else
   echo "build-tauri-macos: PALLAGO_SIGN_IDENTITY unset: the app is ad-hoc signed and the dmg is not notarized"
 fi
-echo "$ROOT/build/installers/Pallago.dmg"
+echo "$ROOT/build/installers/pallago.dmg"

@@ -56,7 +56,7 @@ ui/node_modules/.bin/tauri dev
 '''
 
 [tasks.dmg]
-description = "Build build/installers/Pallago.dmg from the Tauri app: signed and notarized when PALLAGO_SIGN_IDENTITY is set, ad-hoc otherwise"
+description = "Build build/installers/pallago.dmg from the Tauri app: signed and notarized when PALLAGO_SIGN_IDENTITY is set, ad-hoc otherwise"
 run = "packaging/build-tauri-macos.sh"
 
 [tasks.installer]

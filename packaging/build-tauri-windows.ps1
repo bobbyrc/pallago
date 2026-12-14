@@ -1,5 +1,5 @@
 <#
-Builds build/installers/Pallago_<version>_x64-setup.exe, the per-user NSIS installer of the Tauri app,
+Builds build/installers/pallago_<version>_x64-setup.exe, the per-user NSIS installer of the Tauri app,
 with build/runtime/ as its resources, plus SHA256SUMS-windows.txt.
 
 Signing uses Azure Artifact Signing and is off unless PALLAGO_WIN_SIGN_ENDPOINT, PALLAGO_WIN_SIGN_ACCOUNT

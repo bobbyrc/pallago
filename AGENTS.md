@@ -26,6 +26,7 @@ re-litigate one.
   - `helper.rs` holds the helper's wire types and launch config.
   - `process.rs` is the child process and its line reader.
   - `platform.rs` holds the OS-specific paths, RetroArch discovery and launch.
+  - `data_folder.rs` moves the old "Pallago" settings folder to "pallago" once, before anything reads settings.
   - `play_supervisor.rs` starts and stops the game's processes; `play_checklist.rs` is the Play
     checklist.
   - `api.rs` is the contract with the screens; `app.rs` implements it for the whole app.
