@@ -34,8 +34,10 @@ second recipe, so the format must not be shaped around Stardew alone.
 
 ## Anti-goals
 
-- A recipe must not be able to do anything outside its two folders, run arbitrary programs, or
-  fetch unchecked files. If reviewing a recipe needs more than reading it, the format has failed.
+- A recipe must not be able to do anything outside its two folders or fetch unchecked files. A
+  recipe can run only a program from its own checksum-pinned downloads, with fixed arguments,
+  shown to the player first. If reviewing a recipe needs more than reading it, the format has
+  failed.
 - Pallago must never leave a game folder in a state it cannot undo, and must never delete or
   overwrite a file it did not put there without keeping a backup.
 - Nothing is written to a game folder before the player has seen what will be added and agreed.
@@ -64,21 +66,24 @@ validation is not offered, and the failure is a test failure in CI for bundled r
     "steam_app": 413150,
     "marker": { "macos": "Contents/MacOS/Stardew Valley.dll", "windows": "Stardew Valley.dll", "linux": "Stardew Valley.dll" }
   },
+  "loader": { "version_file": { "macos": "game:Contents/MacOS/StardewModdingAPI.dll", "windows": "game:StardewModdingAPI.dll", "linux": "game:StardewModdingAPI.dll" }, "minimum": "3.0.0" },
   "downloads": {
-    "smapi": { "url": "https://github.com/Pathoschild/SMAPI/releases/download/<v>/SMAPI-<v>-installer.zip", "size": 0, "sha256": "<hex>" },
-    "mod":   { "url": "https://github.com/agilbert1412/StardewArchipelago/releases/download/<v>/<asset>.zip", "size": 0, "sha256": "<hex>" }
+    "smapi": { "url": "https://github.com/Pathoschild/SMAPI/releases/download/4.5.2/SMAPI-4.5.2-installer.zip", "size": 41889142, "sha256": "dd01ddca…" },
+    "mod":   { "url": "https://github.com/agilbert1412/StardewArchipelago/releases/download/7.4.28/StardewArchipelago.7.4.28.zip", "size": 24336838, "sha256": "93eec68e…" }
   },
   "steps": [
-    { "do": "unpack", "from": "smapi", "inner": { "macos": "…/internal/macOS/install.dat", "windows": "…/internal/windows/install.dat", "linux": "…/internal/linux/install.dat" }, "into": "game:<per-OS subfolder>" },
-    { "do": "copy", "from": "game:Stardew Valley.deps.json", "to": "game:StardewModdingAPI.deps.json" },
-    { "do": "unpack", "from": "mod", "into": "data:mods" }
+    { "do": "unpack", "part": "loader", "from": "smapi", "into": "data:smapi" },
+    { "do": "run", "part": "loader", "program": { "macos": "data:smapi/SMAPI 4.5.2 installer/internal/macOS/SMAPI.Installer", "…": "…" },
+      "args": { "macos": ["--install", "--game-path", "{game}/Contents/MacOS", "--no-prompt"], "…": "…" } },
+    { "do": "unpack", "part": "mod", "from": "mod", "into": { "macos": "game:Contents/MacOS/Mods", "windows": "game:Mods", "linux": "game:Mods" } }
   ],
-  "launch": { "program": { "macos": "game:…/StardewModdingAPI", "windows": "game:StardewModdingAPI.exe", "linux": "game:StardewModdingAPI" }, "args": ["--mods-path", "{data}/mods"] },
+  "undo_run": { "program": "…the same installer…", "args": ["--uninstall", "--game-path", "{game}", "--no-prompt"] },
+  "launch": { "program": { "macos": "game:Contents/MacOS/StardewModdingAPI", "windows": "game:StardewModdingAPI.exe", "linux": "game:StardewModdingAPI" }, "args": [] },
   "connect": { "how": "manual", "note": "Create a new farm, then enter these on the character screen." }
 }
 ```
 
-(Values marked `<…>` and `…` are for the builder to fill from the real SMAPI and mod releases.)
+(Shortened with `…`; the full file is `recipes/stardew-valley.json`.)
 
 Meaning:
 
@@ -97,27 +102,35 @@ Meaning:
 - Paths have one of two roots: `game:` (the located game folder) or `data:` (Pallago's own folder
   for this recipe, `<app data>/recipes/<id>/`). Relative only; no `..`, no absolute paths, no
   symlinks followed or created; archive entries are checked the same way.
-- Steps, a closed set for format 1:
+- Steps, a closed set for format 1: `unpack`, `copy`, `write`, `run`. Each may say which `part`
+  it belongs to (`loader` or `mod`) and limit itself to some OSes with `only`.
   - `unpack`: extract a downloaded zip, or one zip nested inside it (`inner`), into a root.
     Unix executable bits in the archive are kept.
-    An optional `skip` lists archive path prefixes to leave out (checked like every other path);
-    Stardew's SMAPI step skips `Mods/`, so SMAPI's bundled SaveBackup and ConsoleCommands mods are
-    not installed and the player's Mods folder is never touched.
   - `copy`: copy a file within or between the two roots.
   - `write`: write a small text file from a template with `{address}`, `{slot}`, `{password}`,
     `{data}`, `{game}`. (Not used by Stardew; here so a game that reads its room from a file
     needs no format change.)
+  - `run`: start a program that an earlier `unpack` of the same recipe put under `data:`, so it
+    comes from a checksum-pinned download; validation rejects any other program. Its arguments
+    are fixed by the recipe, with only `{game}` and `{data}` filled in. No shell, no environment
+    from the recipe, a timeout (300 s unless the recipe sets one, at most 1800 s), and the exit
+    code is checked. Its output goes to a log in Pallago's logs folder. The program's SHA-256 is
+    checked again just before it starts.
+  - A top-level `undo_run` (same rules) is what Remove runs to undo the recipe's runs.
   Per-OS values are objects keyed `macos`, `windows`, `linux`; a missing key means the recipe does
   not support that OS.
-- `launch` starts one program from one of the two roots, with templated arguments. It is the only
-  way a recipe runs anything. There is no "run this command" step.
+- `loader` names the mod loader's version file and the minimum version the mod needs, so a loader
+  the player installed themselves can be checked.
+- `launch` starts one program from one of the two roots, with templated arguments.
 - `connect.how`: `manual` (Pallago shows address, slot name and password with copy buttons and the
   recipe's note), `file` (a `write` step carried them) or `args` (they are in `launch.args`).
 
 ## The record and undo
 
 - Before the first write into a game folder, Pallago shows the list of files it will add and
-  replace, and where, and asks. Declining changes nothing.
+  replace, and where, and each program it will run: its name, the release it comes from and its
+  arguments, with a note that the program will change the game folder and that Pallago checks
+  the folder afterwards. Declining changes nothing.
 - A journal at `data:journal.json` records, for the game folder: each file added (with its
   SHA-256 as written), each file replaced (with the original's SHA-256 and a backup copy under
   `data:backup/`), and each folder created. It is written before the files it describes, so a
@@ -132,13 +145,19 @@ Meaning:
 - Setting up again over an existing journal first removes, then installs (this is how a recipe's
   new mod loader version is applied).
 - Files under `data:` need no journal; the folder is Pallago's.
+- A `run` step's own changes cannot be journaled file by file. Before the first run, Pallago
+  fingerprints the game folder (every relative path with its size and SHA-256; no copies), and
+  the journal records that a run happened. Remove undoes Pallago's own journal first, then runs
+  `undo_run`, then fingerprints the folder again and names every path that differs: left over,
+  missing or changed since setup. A setup that fails is removed the same way, and the error says
+  whether the folder is back as it was.
 
 ## What Play does for a recipe game
 
 - **Ready** means: the game folder passes the marker check, every file in the journal is present
   (checked each time the checklist opens, so a Steam update or "verify files" that removed the
-  mod loader shows as "needs setting up again", with the same Install action), the mod is in
-  `data:`, and Pallago knows the room address and slot name.
+  mod loader shows as "needs setting up again", with the same Install action), the mod's files
+  are in place, and Pallago knows the room address and slot name.
 - **Play** starts the recipe's `launch` program as a plain child process, then joins Pallago's
   tracker to the same slot with the details Pallago holds. The tracker does not depend on what
   the player types in the game. There is no bridge and no "stop": Pallago does not close the
@@ -151,12 +170,24 @@ Meaning:
 
 - Pallago's bundled Stardew world is 7.4.25, so the recipe pins the newest 7.x release of
   StardewArchipelago (releases 8.x would not work) and a SMAPI release that mod supports.
-- SMAPI's manual install is: unzip the installer's per-OS `install.dat` (a zip) into the game
-  folder and copy `Stardew Valley.deps.json` to `StardewModdingAPI.deps.json`. The recipe does
-  this instead of running SMAPI's installer program.
-- The Archipelago mod lives in `data:mods`, and SMAPI is started with `--mods-path` pointing
-  there. The player's own Mods folder is never read or changed, and their other mods do not load
-  in Archipelago runs.
+- Recipes install exactly as a player following the game's official Archipelago setup guide
+  would. For Stardew that is: run SMAPI's own installer, then unzip StardewArchipelago into the
+  game's `Mods` folder, then start SMAPI.
+- The recipe unpacks the SMAPI installer zip under `data:smapi` and runs this OS's installer
+  program directly (not the `.command`, `.bat` or `.sh` wrapper) with
+  `--install --game-path <game> --no-prompt` (on macOS the game path is `Contents/MacOS` inside the
+  `.app`). Remove runs it with `--uninstall`. The installer can exit 0 without installing, so
+  setup also checks that SMAPI's launcher is there afterwards.
+- StardewArchipelago is unpacked by Pallago itself into the game's `Mods` folder, journaled file
+  by file. Pallago never changes or removes a mod it did not add; a `Mods` folder it created is
+  removed only if empty. SMAPI's uninstaller leaves `Mods` (with SMAPI's own ConsoleCommands and
+  SaveBackup) in place, and Remove names it as left over.
+- If StardewArchipelago is already in `Mods`, Pallago leaves it alone and checks its version from
+  its `manifest.json`; a different version is shown, and the player updates it.
+- SMAPI is started plainly, with no `--mods-path`.
+- An existing SMAPI install is used as it is: Pallago writes nothing for it and never uninstalls
+  it. Its version is read from `StardewModdingAPI.dll`; if it is older than the mod needs, the
+  checklist says to update it and Play stays off.
 - The room details are typed on the new-farm screen. Unless the builder finds a supported way for
   the mod to read them, `connect.how` is `manual`.
 - Launching the normal way (through Steam) still starts the unmodded game. Remove takes SMAPI out.
@@ -192,13 +223,14 @@ Meaning:
 - Stardew Valley first; Elden Ring later (the user has a Windows PC with it for testing).
 - Recipes are data files in a format designed now (approach B).
 - Pallago may write into the game folder, after asking, with a record and an exact undo.
-- The Archipelago mod stays in Pallago's own folder.
+- Recipes install exactly as a player following the official guide would.
+- Stardew runs SMAPI's own installer.
 - The owner's installed Stardew Valley may be used for a real test, restored afterwards.
 
 ## Calls made while writing (not yet confirmed by the user)
 
 - JSON, in `recipes/` at the repository root, bundled in the app; no remote updates.
-- The closed step set (`unpack`, `copy`, `write`) and a single `launch`; no command step.
+- The closed step set (`unpack`, `copy`, `write`, `run`) and a single `launch`.
 - Steam is the only store searched; everything else uses Choose folder.
 - PC games are listed in the existing Library screen rather than a new screen.
 - Pallago's tracker joins the same slot as the game when Play is pressed.
