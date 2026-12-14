@@ -93,6 +93,15 @@ export class Fake {
     this.communityView = initialCommunity(this.scenario);
     this.overlayView = initialOverlay(this.scenario);
     this.recipeView = initialRecipe(this.scenario);
+    // polish-library: `longNames`, the longest names the library screens show, for their geometry check.
+    if (this.scenario === "longNames") {
+      this.libraryView = initialLibrary("libraryPlay");
+      this.libraryView.folders.push("/Users/player/Library/Mobile Documents/com~apple~CloudDocs/Emulation/Game Boy Advance/No-Intro Collection 2026");
+      this.libraryView.games.find((g) => g.playReady)!.patch = "/home/player/Downloads/AP_38281907412345678_P12_BridgeWithAVeryLongPlayerName.apemerald";
+      this.communityView = initialCommunity("communityUpdate");
+      this.communityView.installed.push({ ...world("Ship of Harkinian: The Legend of Zelda Ocarina of Time", "10.2.0-beta.4"),
+        repo: "HarbourMasters/Archipelago-ShipOfHarkinian-Integration" });
+    }
     this.twitchView = initialTwitch(this.scenario);
     // flows:
     this.savedGames = initialGames(this.scenario, this.now());

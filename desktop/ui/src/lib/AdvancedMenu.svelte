@@ -3,6 +3,10 @@
   import type { Backend, RecentRoom } from "./api";
   import type { Destination } from "./routing";
   import Icon from "./Icon.svelte";
+  // polish-library: the menu arrives with a short drop; the chevron turns when it is open.
+  import { fly } from "svelte/transition";
+  import { cubicOut } from "svelte/easing";
+  import { BASE, ms } from "./motion";
 
   // flows: the screens for people who know Archipelago, behind one menu in the title bar.
   let { backend, onOpen }: { backend: Backend; onOpen: (d: Destination) => void } = $props();
@@ -83,7 +87,8 @@
     Advanced <Icon name="chevronDown" size={10} />
   </button>
   {#if open}
-    <div class="menu" role="menu" tabindex="-1" aria-label="Advanced" bind:this={menu} onkeydown={onMenuKey}>
+    <div class="menu" role="menu" tabindex="-1" aria-label="Advanced" bind:this={menu} onkeydown={onMenuKey}
+      in:fly={{ y: -4, duration: ms(BASE), easing: cubicOut }}>
       {#each entries as [label, d] (label)}
         <button role="menuitem" class="plain item" onclick={() => choose(d)}>{label}</button>
       {/each}
@@ -115,4 +120,9 @@
   .item:hover, .item:focus-visible { background: color-mix(in srgb, var(--accent) 12%, transparent); outline: none; }
   .separator { height: 1px; margin: 4px 0; background: var(--separator); }
   .heading { padding: 4px 12px 2px; font-size: 11px; color: var(--muted); }
+  /* polish-library: hover eases, and the chevron turns while the menu is open. */
+  .advanced-button { transition: color var(--dur-base) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+  .advanced-button :global(svg) { transition: transform var(--dur-base) var(--ease-out); }
+  .advanced-button[aria-expanded="true"] :global(svg) { transform: rotate(180deg); }
+  .item { transition: background-color var(--dur-base) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
 </style>

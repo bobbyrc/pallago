@@ -6,6 +6,10 @@
   import Spinner from "../lib/Spinner.svelte";
   import Tile from "../lib/Tile.svelte";
   import { relativeTime } from "../lib/time";
+  // polish-library: the installed rows and the install status fade in; motion is off when the OS asks for less
+  import { fly } from "svelte/transition";
+  import { cubicOut } from "svelte/easing";
+  import { BASE, ms } from "../lib/motion";
 
   // Community games: .apworld files that add games to Archipelago. Every install is confirmed first,
   // because a community game is Python code that runs on this computer.
@@ -90,10 +94,10 @@
 </script>
 
 <div class="scroll">
-  <section class="community card">
+  <section class="community card pair-library">
     <button class="plain back" onclick={onDone}><Icon name="chevronLeft" size={12} /> Library</button>
     <div class="header">
-      <Tile size={40} />
+      <Tile size={40}><Icon name="people" size={20} /></Tile>
       <div>
         <h1 class="rounded">Community games</h1>
         <p class="subtitle">Games other players made for Archipelago. pallago adds them to its own copy of Archipelago.</p>
@@ -101,7 +105,7 @@
     </div>
 
     {#if view.busy}
-      <p class="status" aria-live="polite"><Spinner label="Installing" /> Installing {view.busy}…</p>
+      <p class="status" aria-live="polite" in:fly={{ y: 6, duration: ms(BASE), easing: cubicOut }}><Spinner label="Installing" /> Installing {view.busy}…</p>
     {/if}
     {#if problem}<p class="note hint" role="alert">{problem}</p>{/if}
 
@@ -112,7 +116,7 @@
       {:else}
         <ul class="list">
           {#each view.installed as world (world.path)}
-            <li class="installed">
+            <li class="installed" in:fly={{ y: 6, duration: ms(BASE), easing: cubicOut }}>
               <div class="world">
               <div class="who">
                 <div class="name">{world.game}{#if world.version}<span class="version">&nbsp;{world.version}</span>{/if}</div>
@@ -229,13 +233,16 @@
   ul.list {
     list-style: none; margin: 0; padding: 0;
     background: var(--window); border: 1px solid var(--separator); border-radius: 8px;
+    /* polish-library: clip row hover tints to the rounded corners */
+    overflow: hidden;
   }
   .list > li { padding: 8px 12px; }
   .list > li + li { border-top: 1px solid var(--separator); }
   .world { display: flex; align-items: center; gap: 10px; }
   .who { flex: 1; min-width: 0; }
   .name { font-size: 13px; font-weight: 600; }
-  .version { font-weight: 400; color: var(--muted); }
+  /* polish-library: a version never breaks at its hyphen. */
+  .version { font-weight: 400; color: var(--muted); white-space: nowrap; }
   .detail { font-size: 11px; color: var(--muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .description {
     font-size: 12px; margin-top: 4px;
@@ -253,9 +260,26 @@
   dialog {
     width: 400px; padding: 20px; border: 1px solid var(--separator); border-radius: 12px;
     background: var(--panel); color: var(--text); display: flex; flex-direction: column; gap: 10px; font-size: 13px;
+    /* polish-library: lift the confirmation dialog off the window */
+    box-shadow: var(--shadow-lift);
   }
   dialog:not([open]) { display: none; }
   dialog::backdrop { background: rgb(0 0 0 / 0.35); }
   dialog h2 { font-size: 15px; }
   .buttons { display: flex; justify-content: flex-end; gap: 14px; margin-top: 6px; }
+  /* polish-library: rows tint on hover, text buttons underline, Remove warns, the error and dialog arrive. */
+  .list > li { transition: background-color var(--dur-base) var(--ease-out); }
+  .list > li:hover { background: color-mix(in srgb, var(--c) 5%, transparent); }
+  .plain:not(.back):hover:not(:disabled) { text-decoration: underline; text-underline-offset: 2px; }
+  .plain.muted { transition: color var(--dur-base) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+  .plain.muted:hover:not(:disabled) { color: var(--hint); }
+  .plain:disabled { opacity: 0.45; cursor: default; }
+  .toggle { cursor: pointer; }
+  details summary { transition: color var(--dur-base) var(--ease-out); }
+  details summary:hover { color: var(--text); }
+  details[open] pre { animation: rise var(--dur-base) var(--ease-out); }
+  dialog[open] { animation: rise var(--dur-base) var(--ease-out); }
+  /* polish-library: app.css's reduce-motion rule doesn't reach ::backdrop, so the fade asks for motion itself. */
+  @media (prefers-reduced-motion: no-preference) { dialog[open]::backdrop { animation: backdrop-in var(--dur-base) var(--ease-out); } }
+  @keyframes backdrop-in { from { opacity: 0; } }
 </style>

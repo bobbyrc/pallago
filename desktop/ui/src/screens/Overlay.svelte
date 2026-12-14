@@ -1,8 +1,11 @@
 <script lang="ts">
   // The Overlay screen: turns the overlay on for OBS, and for each widget its theme, options, URL and a live preview.
   import { onMount } from "svelte";
+  import { fly } from "svelte/transition";
+  import { cubicOut } from "svelte/easing";
   import type { Backend, OverlayView, Shell } from "../lib/api";
   import { inTauri } from "../lib/backend";
+  import { BASE, ms, shake } from "../lib/motion";
   import Icon from "../lib/Icon.svelte";
   import Tile from "../lib/Tile.svelte";
   import { OPTIONS, optionValues, parseOptions, SIZES, WIDGET_NAMES, WIDGETS, widgetPath, type OptionValues } from "../overlay/options";
@@ -15,6 +18,8 @@
   let view = $state<OverlayView | null>(null);
   let copied = $state<Widget | null>(null);
   let problem = $state("");
+  // polish-library: the port field shakes once when its value is refused.
+  let portInput = $state<HTMLInputElement>();
 
   onMount(() => {
     backend.overlay().then((v) => (view ??= v));
@@ -39,6 +44,7 @@
     const port = Number(text);
     if (!view || !Number.isInteger(port) || port < 1024 || port > 65535) {
       problem = "Pick a port from 1024 to 65535.";
+      shake(portInput); // polish-library: signal the refused value
       return;
     }
     problem = "";
@@ -56,10 +62,10 @@
 </script>
 
 <div class="scroll">
-  <section class="overlay card">
+  <section class="overlay card pair-overlay">
     <button class="plain back" onclick={onDone}><Icon name="chevronLeft" size={12} /> {backLabel}</button>
     <div class="header">
-      <Tile size={40} />
+      <Tile size={40}><Icon name="broadcast" size={20} /></Tile>
       <div>
         <h1 class="rounded">Stream overlay</h1>
         <p class="subtitle">Put your room on stream: OBS shows each widget as a web page from pallago.</p>
@@ -74,11 +80,11 @@
       </label>
 
       {#if !view.on}
-        <p class="note muted">While this is off, nothing listens on the network. When it's on, only this computer can open the overlay.</p>
+        <p class="note muted" in:fly={{ y: 6, duration: ms(BASE), easing: cubicOut }}>While this is off, nothing listens on the network. When it's on, only this computer can open the overlay.</p>
       {:else}
-        <div class="row">
+        <div class="row" in:fly={{ y: 6, duration: ms(BASE), easing: cubicOut }}>
           <label for="port" class="muted">Port</label>
-          <input id="port" class="field number" type="number" min="1024" max="65535" value={view.port}
+          <input id="port" class="field number" type="number" min="1024" max="65535" value={view.port} bind:this={portInput}
             onchange={(e) => setPort(e.currentTarget.value)} />
           <span class="muted note">Only this computer can open the overlay.</span>
         </div>
@@ -103,7 +109,7 @@
         {#each WIDGETS as w (w)}
           {@const options = optionsOf(w)}
           {@const size = SIZES[w]}
-          <section class="widget" aria-labelledby="title-{w}">
+          <section class="widget" aria-labelledby="title-{w}" in:fly={{ y: 6, duration: ms(BASE), easing: cubicOut }}>
             <div class="settings">
               <div class="row">
                 <h2 id="title-{w}" class="widget-title">{WIDGET_NAMES[w]}</h2>
@@ -171,7 +177,22 @@
     appearance: none; width: 32px; height: 18px; border-radius: 9px; background: var(--track); position: relative;
     cursor: pointer; flex: none; margin: 0; border: 1px solid var(--separator);
   }
-  .switch::after { content: ""; position: absolute; top: 1px; left: 1px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 1px var(--shadow); transition: left 0.15s; }
+  /* polish-library: the switch thumb springs across on transform, and the track eases its colour. */
+  .switch::after { content: ""; position: absolute; top: 1px; left: 1px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 1px var(--shadow); transition: transform var(--dur-base) var(--ease-spring); }
+  .switch:checked::after { transform: translateX(14px); }
+  .switch { transition: background-color var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out); }
+  .switch:hover:not(:checked) { border-color: color-mix(in srgb, var(--accent) 45%, var(--separator)); }
   .switch:checked { background: var(--accent); border-color: var(--accent); }
-  .switch:checked::after { left: 15px; }
+  /* polish-library: the theme select drops the OS chrome for the field look with a drawn chevron. */
+  select.compact {
+    appearance: none; -webkit-appearance: none; cursor: pointer; padding: 4px 28px 4px 10px;
+    background-color: var(--panel);
+    background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+    background-position: calc(100% - 15px) 50%, calc(100% - 10px) 50%;
+    background-size: 5px 5px, 5px 5px; background-repeat: no-repeat;
+  }
+  /* polish-library: links underline on hover; options are clickable labels. */
+  .link:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 2px; }
+  .link:disabled { opacity: 0.45; cursor: default; }
+  .option { cursor: pointer; }
 </style>

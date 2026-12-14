@@ -470,6 +470,11 @@ export const states: State[] = [
       await expect(p.getByLabel("Address", { exact: true })).toHaveValue("localhost:38281");
       await expect(p.getByLabel("Password", { exact: true })).toHaveValue("turnip");
     } },
+  // polish-library: the longest names these screens show, for the geometry check at the smallest window.
+  { name: "library-long-names", query: "screen=library&scenario=longNames",
+    reach: async (p) => { await expect(p.getByText(/^Found 3 ROMs/)).toBeVisible(); await p.getByRole("button", { name: "Play Pokemon Emerald" }).scrollIntoViewIfNeeded(); } },
+  { name: "community-long-names", query: "screen=community&scenario=longNames",
+    reach: (p) => expect(p.getByRole("button", { name: "Remove Ship of Harkinian: The Legend of Zelda Ocarina of Time" })).toBeVisible() },
   // twitch-screen: one state per Twitch fake scenario.
   ...twitchStates(),
   { name: "twitch-over-tracker", query: "screen=tracker&scenario=twitchBetting",
