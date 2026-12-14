@@ -17,7 +17,9 @@ export type PallagoEvent =
   // library:
   | { kind: "library"; value: LibraryView }
   // community:
-  | { kind: "community"; value: CommunityView };
+  | { kind: "community"; value: CommunityView }
+  // overlay:
+  | { kind: "overlay"; value: OverlayView };
 
 // ---------- Session and tracker ----------
 
@@ -460,6 +462,18 @@ export interface Backend {
   /** An `.apworld` file, which the Community screen installs. */
   isWorldFile(path: string): Promise<boolean>;
 
+  // overlay: State also arrives as the "overlay" event.
+  overlay(): Promise<OverlayView>;
+  /** Turns the overlay's server on or off on `port`, and saves both. A port that can't be opened leaves it off, with `error` saying why. */
+  overlaySet(on: boolean, port: number): Promise<OverlayView>;
+  /** Saves one widget's theme and options; `widget` is cards, map, stuck or recap. */
+  overlaySetWidget(widget: string, settings: OverlayWidget): Promise<OverlayView>;
+  /** Plays Preview's fake events through every open widget page. Rejected while the server is off. */
+  overlayPreview(): Promise<void>;
+  overlayShowRecap(show: boolean): Promise<OverlayView>;
+  /** Starts the session's statistics over from now. */
+  overlayResetSession(): Promise<void>;
+
   /** Subscribe to snapshots; returns an unsubscribe function. */
   onEvent(handler: (event: PallagoEvent) => void): () => void;
 }
@@ -489,4 +503,31 @@ export interface Shell {
   // library:
   /** null when the player cancels. */
   pickFolder(title: string): Promise<string | null>;
+}
+
+// overlay:
+// ---------- Stream overlay ----------
+
+/** One widget's choices on the Overlay screen: its theme and its options as URL parameter values. */
+export interface OverlayWidget {
+  /** A theme id; the screens fall back to a registered one. */
+  theme: string;
+  /** Option -> its URL value, for the options moved off their default. */
+  options: Record<string, string>;
+}
+
+export interface OverlayView {
+  /** The streamer's choice, saved in settings. */
+  on: boolean;
+  /** The server is serving on `port` now. */
+  running: boolean;
+  port: number;
+  /** Why the server isn't running although `on` is: one plain sentence. */
+  error: string | null;
+  /** By widget (cards, map, stuck, recap); a missing one uses the defaults. */
+  widgets: Record<string, OverlayWidget>;
+  /** The recap card is showing. */
+  recap: boolean;
+  /** Preview's fake events are playing. */
+  previewing: boolean;
 }

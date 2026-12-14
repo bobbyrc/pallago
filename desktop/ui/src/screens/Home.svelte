@@ -4,7 +4,7 @@
   import Icon from "../lib/Icon.svelte";
   import mark from "../assets/mark.png";
 
-  let { backend, shell, onPatch, onJoin, onPlayerFile, onHost, onLibrary, onWorld }: {
+  let { backend, shell, onPatch, onJoin, onPlayerFile, onHost, onLibrary, onWorld, onOverlay }: {
     backend: Backend; shell: Shell;
     onPatch: (path: string) => void;
     onJoin: (resume: RecentRoom | null) => void;   // null starts a fresh join; a recent room resumes it
@@ -13,6 +13,8 @@
     onLibrary: () => void;
     // community:
     onWorld: (path: string) => void;   // an .apworld: confirm installing it
+    // overlay:
+    onOverlay: () => void;
   } = $props();
 
   let recents = $state<RecentRoom[]>([]);
@@ -60,6 +62,8 @@
     { title: "Make my player file", detail: "The settings file a host asks you for", icon: "doc", action: () => onPlayerFile() },
     { title: "Host a game", detail: "Start a room for you and your friends", icon: "house", action: () => onHost() },
     { title: "Library", detail: "Which games you can play", icon: "books", action: () => onLibrary() },
+    // overlay:
+    { title: "Stream overlay", detail: "Show your room on stream in OBS", icon: "broadcast", action: () => onOverlay() },
   ];
 </script>
 

@@ -10,7 +10,9 @@ export type Destination =
   // library:
   | { kind: "library" }
   // community: `file` is an .apworld the player opened or dropped, to confirm installing.
-  | { kind: "community"; file: string | null };
+  | { kind: "community"; file: string | null }
+  // overlay:
+  | { kind: "overlay" };
 
 // chat:
 /** The tracker window's middle pane, picked in the sidebar. */

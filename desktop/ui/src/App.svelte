@@ -19,6 +19,8 @@
   import Library from "./screens/Library.svelte";
   // community:
   import Community from "./screens/Community.svelte";
+  // overlay:
+  import Overlay from "./screens/Overlay.svelte";
 
   let { connection, screen = "home" }: { connection: Connection; screen?: string } = $props();
   // svelte-ignore state_referenced_locally
@@ -34,6 +36,8 @@
     library: { kind: "library" },
     // community:
     community: { kind: "community", file: null },
+    // overlay:
+    overlay: { kind: "overlay" },
   };
 
   let session = $state<SessionView | null>(null);
@@ -109,6 +113,8 @@
         {#key destination}
           <Community {backend} {shell} file={destination.file} onDone={() => (destination = { kind: "library" })} />
         {/key}
+      {:else if destination.kind === "overlay"}
+        <Overlay {backend} {shell} onDone={back} />
       {:else}
         <Play {backend} {shell} path={destination.path} onDone={back} />
       {/if}
@@ -133,7 +139,8 @@
         onPlayerFile={() => (destination = { kind: "playerFile" })}
         onHost={() => (destination = { kind: "host" })}
         onLibrary={() => (destination = { kind: "library" })}
-        onWorld={(file) => (destination = { kind: "community", file })} />
+        onWorld={(file) => (destination = { kind: "community", file })}
+        onOverlay={() => (destination = { kind: "overlay" })} />
     {/if}
   </main>
 </div>
