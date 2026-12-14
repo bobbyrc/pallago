@@ -919,7 +919,7 @@ fn keep_protected(recipe: &Recipe, folders: &Folders) -> Result<Vec<Protected>, 
     for (n, rel) in recipe.protect.iter().enumerate() {
         let path = safe_path(&folders.game, rel)?;
         let failed =
-            |e: io::Error| format!("Pallago couldn't keep a copy of {}: {e}", path.display());
+            |e: io::Error| format!("pallago couldn't keep a copy of {}: {e}", path.display());
         match fs::symlink_metadata(&path) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => out.push(Protected {
                 path: rel.clone(),
