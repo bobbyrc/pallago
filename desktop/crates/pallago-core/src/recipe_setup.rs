@@ -933,9 +933,7 @@ fn write_files(
                 let to = folders.data.join(&backup);
                 fs::create_dir_all(folders.data.join("backup")).map_err(|e| failed(&to, e))?;
                 fs::copy(&path, &to).map_err(|e| failed(&to, e))?;
-                fs::File::open(&to)
-                    .and_then(|f| f.sync_all())
-                    .map_err(|e| failed(&to, e))?;
+                sync(&to).map_err(|e| failed(&to, e))?;
                 Some(Original {
                     sha256: sha_file(&to).unwrap_or_default(),
                     backup,
@@ -1199,13 +1197,18 @@ fn undo_files(journal: &Journal, folders: &Folders, out: &mut Removal) {
     }
 }
 
+/// Flushes a copied file to disk. Windows only flushes through a handle opened for writing.
+fn sync(path: &Path) -> io::Result<()> {
+    fs::OpenOptions::new().write(true).open(path)?.sync_all()
+}
+
 /// Copies the backup over the file through a temp file beside it.
 fn restore(backup: &Path, path: &Path) -> io::Result<()> {
     let mut temp = path.as_os_str().to_owned();
     temp.push(".pallago-restore");
     let temp = PathBuf::from(temp);
     fs::copy(backup, &temp)?;
-    fs::File::open(&temp)?.sync_all()?;
+    sync(&temp)?;
     fs::rename(&temp, path).inspect_err(|_| {
         let _ = fs::remove_file(&temp);
     })

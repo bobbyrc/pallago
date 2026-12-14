@@ -139,14 +139,18 @@
             {/each}
             <div class="block">
               <h3 class="label caps">FILES PALLAGO WILL ADD ({plan.add.length})</h3>
-              <ul class="files">
+              <!-- Scrolls when long, so keyboard users can reach it. -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+<ul class="files" tabindex="0" aria-label="Files Pallago will add">
                 {#each plan.add as path}<li>{path}</li>{/each}
               </ul>
             </div>
             {#if plan.replace.length}
               <div class="block">
                 <h3 class="label caps">FILES PALLAGO WILL REPLACE ({plan.replace.length})</h3>
-                <ul class="files">
+                <!-- Scrolls when long, so keyboard users can reach it. -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+<ul class="files" tabindex="0" aria-label="Files Pallago will replace">
                   {#each plan.replace as path}<li>{path}</li>{/each}
                 </ul>
                 <p class="note muted">Pallago keeps a copy of each and puts it back on Remove setup.</p>
@@ -199,7 +203,9 @@
               <p>Deleted {removal.removed.length} files · put back {removal.restored.length}</p>
               {#if removal.left.length}
                 <h3 class="label caps">STILL DIFFERENT FROM BEFORE SETUP</h3>
-                <ul class="files">
+                <!-- Scrolls when long, so keyboard users can reach it. -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+<ul class="files" tabindex="0" aria-label="Still different from before setup">
                   {#each removal.left as left}<li>{left.path} — {left.why}</li>{/each}
                 </ul>
                 <p class="note muted">Pallago left these alone. Delete them yourself if you don't want them.</p>
