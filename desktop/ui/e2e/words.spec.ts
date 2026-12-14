@@ -12,7 +12,8 @@ async function screenWords(page: Page) {
   return page.evaluate(() => {
     const main = document.querySelector("main")!.cloneNode(true) as HTMLElement;
     main.querySelectorAll("details, [role=menu], .choose").forEach((el) => el.remove());
-    return main.textContent ?? "";
+    // friends: a link the player copies is the site's own address (its path says "room"), not pallago's words.
+    return (main.textContent ?? "").replace(/https?:\/\/\S+/g, "");
   });
 }
 
@@ -105,3 +106,12 @@ test("a joined game asking for the friend's file says no machinery words", async
   await expect(page.getByRole("button", { name: "Open the tracker" })).toBeEnabled();
   await expectPlainWords(page);
 });
+
+// friends: every state of Play with friends, and the Continue row of a game with friends.
+for (const state of states.filter((s) => /^(friends-|home-friends$)/.test(s.name))) {
+  test(`${state.name} says no machinery words`, async ({ page }) => {
+    await open(page, state.query);
+    await state.reach?.(page);
+    await expectPlainWords(page);
+  });
+}

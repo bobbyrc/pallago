@@ -715,6 +715,15 @@ pub trait Backend {
     async fn game_set_password(&self, id: String, password: String) -> Result<(), String>;
     /// Keeps a copy of the friend's file for a joined ROM game, then starts it again (`StartFix::ChooseFile`).
     async fn game_add_file(&self, id: String, path: String) -> Result<(), String>;
+    // friends: a game set up here for friends. State also arrives as `Event::Start` once it starts.
+    /// Remembers a new game to play with friends, without starting it. Arguments as `game_new`.
+    async fn friends_new(&self, game: String, recipe: Option<String>, name: String, values: Map<String, Value>) -> Result<SavedGame, String>;
+    /// Checks a friend's file with the existing inspect and adds them to "Who's in"; refusals in plain words.
+    async fn friends_add(&self, id: String, path: String) -> Result<SavedGame, String>;
+    /// Takes the friend called `name` out of the game and deletes their copied file.
+    async fn friends_remove(&self, id: String, name: String) -> Result<SavedGame, String>;
+    /// Keeps where the game runs (true: archipelago.gg), then starts it as `game_start` does.
+    async fn friends_start(&self, id: String, website: bool) -> Result<(), String>;
 }
 
 // overlay:
@@ -906,6 +915,22 @@ pub struct SavedGame {
     // invited:
     /// Someone else runs its room: pallago joins it rather than hosting it.
     pub joined: bool,
+    // friends:
+    /// The friends of a game set up here; `None` for a game played alone or joined.
+    pub friends: Option<Vec<Friend>>,
+    /// Its players can still change: no one can have played it yet. It continues on the Invite screen.
+    pub collecting: bool,
+    /// It runs on archipelago.gg rather than this computer.
+    pub website: bool,
+}
+
+// friends:
+/// A friend in a game set up here, as its "Who's in" list shows them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Friend {
+    pub name: String,
+    pub game: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -998,6 +1023,9 @@ pub struct StartView {
     pub details: Option<GameDetails>,
     /// Once launched, for a game the player connects by hand.
     pub in_game: Option<InGameStep>,
+    // friends:
+    /// The one link to send everyone, once a game with friends is online.
+    pub invite: Option<String>,
 }
 
 #[cfg(test)]

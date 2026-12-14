@@ -1,7 +1,7 @@
 // A fake Rust side for wave 1: it implements `Backend` and `Shell` with scripted flows, so every
 // screen and state can be seen in a plain browser. `scenario` picks the script; see README.md.
 import type {
-  Backend, ChecklistItem, FileDrop, GameOption, HostPlayer, HostRoute, HostView, JsonValue, LaunchStepView,
+  Backend, ChecklistItem, FileDrop, Friend, GameOption, HostPlayer, HostRoute, HostView, JsonValue, LaunchStepView,
   LibraryFile, LibraryGame, LibraryView, OptionsLayout, PallagoEvent, PatchInfo, PlayerFileDraft, PlayView, RecentRoom, RoomLookup,
   SessionView, Shell, TrackerFilter,
   // community:
@@ -718,6 +718,7 @@ export class Fake {
         const saved: SavedGame = {
           id: `g${fake.gameCount}`, game, start: recipe ? { kind: "recipe", id: recipe } : { kind: "rom" }, name,
           createdMs: fake.now(), playedMs: null, done: 0, total: 0, starting: false, joined: false,
+          friends: null, collecting: false, website: false,
         };
         fake.savedGames = [...fake.savedGames, saved];
         fake.startGame(saved);
@@ -783,6 +784,53 @@ export class Fake {
         fake.friendFiles.add(id);
         await this.gameStart(id);
       },
+      // friends:
+      async friendsNew(game, recipe, name, values) {
+        fake.record("friendsNew", [game, recipe, name, values]);
+        const problem = playerNameProblem(name);
+        if (problem) throw new Error(problem);
+        fake.gameCount += 1;
+        const saved: SavedGame = {
+          id: `g${fake.gameCount}`, game, start: recipe ? { kind: "recipe", id: recipe } : { kind: "rom" }, name,
+          createdMs: fake.now(), playedMs: null, done: 0, total: 0, starting: false, joined: false,
+          friends: [], collecting: true, website: false,
+        };
+        fake.savedGames = [...fake.savedGames, saved];
+        return fake.savedCopy(saved);
+      },
+      async friendsAdd(id, path) {
+        fake.record("friendsAdd", [id, path]);
+        const saved = fake.collectingGame(id);
+        await fake.wait(1, "reading");
+        const base = path.split(/[\\/]/).pop()!.replace(/\.[^.]*$/, "");
+        if (base.toLowerCase().includes("broken")) {
+          throw new Error("pallago couldn't read that file. Ask your friend to make it again with \"I don't have a link yet\".");
+        }
+        if (base.toLowerCase().includes("kirby")) {
+          throw new Error("This file is for Kirby's Dream Land, which pallago doesn't have yet. Add Kirby's Dream Land in Community games (under Advanced), then add the file again.");
+        }
+        const friend: Friend = { name: base, game: FRIEND_GAMES[base] ?? "Pokemon Emerald" };
+        const taken = [saved.name, ...(saved.friends ?? []).map((f) => f.name)];
+        if (taken.some((n) => n.toLowerCase() === base.toLowerCase())) {
+          throw new Error(`${base} is already in this game. Each player needs their own name: ask your friend to make the file again with another name.`);
+        }
+        fake.putGame({ ...saved, friends: [...(saved.friends ?? []), friend] });
+        return fake.savedCopy(fake.savedGames.find((g) => g.id === id)!);
+      },
+      async friendsRemove(id, name) {
+        fake.record("friendsRemove", [id, name]);
+        const saved = fake.collectingGame(id);
+        fake.putGame({ ...saved, friends: (saved.friends ?? []).filter((f) => f.name !== name) });
+        return fake.savedCopy(fake.savedGames.find((g) => g.id === id)!);
+      },
+      async friendsStart(id, website) {
+        fake.record("friendsStart", [id, website]);
+        const saved = fake.collectingGame(id);
+        if (!saved.friends?.length) throw new Error("Add a friend's file first.");
+        if (fake.startView?.running && fake.startView.gameId !== id) throw new Error("pallago is already starting a game.");
+        fake.putGame({ ...saved, website });
+        fake.startGame(fake.savedGames.find((g) => g.id === id)!);
+      },
 
       onEvent(handler) {
         fake.handlers.add(handler);
@@ -814,6 +862,8 @@ export class Fake {
         // community:
         if (extensions.includes("apworld")) return ["/home/player/Downloads/sburbelago.apworld"];
         if (extensions.includes("yaml")) {
+          // friends:
+          if (s === "friendUnknown") return ["/home/player/Downloads/Kirby.yaml"];
           if (s === "broken") return ["/home/player/Downloads/Bridge.yaml", "/home/player/Downloads/broken.yaml"];
           return ["/home/player/Downloads/Bridge.yaml", "/home/player/Downloads/Mara.yaml"].slice(0, multiple ? 2 : 1);
         }
@@ -953,6 +1003,18 @@ export class Fake {
     });
   }
 
+  // friends: the game a friend change is for; only one still collecting its players.
+  private collectingGame(id: string): SavedGame {
+    const saved = this.savedGames.find((g) => g.id === id);
+    if (!saved) throw new Error("pallago doesn't remember that game.");
+    if (!saved.collecting) throw new Error("This game has already started, so its players can't change.");
+    return saved;
+  }
+
+  private putGame(saved: SavedGame) {
+    this.savedGames = this.savedGames.map((g) => (g.id === saved.id ? saved : g));
+  }
+
   // invited:
   private joinGame(game: string, name: string, withFile = false): SavedGame {
     if (this.startView?.running) throw new Error("pallago is already starting a game.");
@@ -960,6 +1022,7 @@ export class Fake {
     const saved: SavedGame = {
       id: `g${this.gameCount}`, game, start: game === "Stardew Valley" ? { kind: "recipe", id: RECIPE_ID } : { kind: "rom" }, name,
       createdMs: this.now(), playedMs: null, done: 0, total: 0, starting: false, joined: true,
+      friends: null, collecting: false, website: false,
     };
     if (withFile) this.friendFiles.add(saved.id);
     this.savedGames = [...this.savedGames, saved];
@@ -1032,6 +1095,8 @@ export class Fake {
         return this.failStep("shuffle", `Couldn't shuffle the game: one of ${title}'s settings has a value it doesn't accept.`, "retry");
       }
       this.setStep("shuffle", { state: { kind: "done" } });
+      // friends: once shuffled, the players are fixed.
+      this.putGame({ ...game, collecting: false });
     }
 
     if (!game.joined) {
@@ -1039,8 +1104,11 @@ export class Fake {
       await this.wait(2, "room");
       if (!live()) return;
       this.setStep("room", { state: { kind: "done" } });
-      this.setStart({ details: { address: "127.0.0.1:38281", slot: player, password: "", seed: "48213207" } });
-      this.connect(title, player, "127.0.0.1:38281");
+      const address = game.website ? "archipelago.gg:38281" : "127.0.0.1:38281";
+      this.setStart({ details: { address, slot: player, password: "", seed: "48213207" } });
+      // friends: a game with friends is online for them to join.
+      if (game.friends !== null) this.setStart({ invite: game.website ? "https://archipelago.gg/room/aBcD123" : "192.168.1.20:38281" });
+      this.connect(title, player, address);
     }
 
     this.setStep("setUp", { state: { kind: "running" } });
@@ -1074,7 +1142,7 @@ export class Fake {
     await this.wait(2, "launch");
     if (!live()) return;
     this.setStep("launch", { state: { kind: "done" } });
-    const server = game.joined ? "archipelago.gg:38281" : "127.0.0.1:38281";
+    const server = game.joined || game.website ? "archipelago.gg:38281" : "127.0.0.1:38281";
     if (recipe) this.setStart({ inGame: { server, name: player, password: this.passwords.get(id) ?? "", note: NOTE } });
     this.setStart({ done: true, running: false });
     this.savedGames = this.savedGames.map((g) => (g.id === id ? { ...g, playedMs: this.now() } : g));
@@ -1516,25 +1584,41 @@ export const TWITCH_SCENARIOS = [
   "twitchRecent", "twitchBusy", "twitchPaused",
 ];
 // flows: the games pallago remembers, and the start that runs one.
+// friends: the friend each file name stands for, and the game it plays.
+const FRIEND_GAMES: Record<string, string> = { Mara: "A Link to the Past", Sam: "Pokemon Emerald", Bridge: "Pokemon Emerald" };
+
 function initialGames(scenario: string, nowMs: number): SavedGame[] {
   const day = 24 * 60 * 60 * 1000;
   const bridge: SavedGame = {
     id: "g1", game: "Stardew Valley", start: { kind: "recipe", id: RECIPE_ID }, name: "Bridge",
     createdMs: nowMs - 3 * day, playedMs: nowMs - day, done: 62, total: 480, starting: false, joined: false,
+    friends: null, collecting: false, website: false,
   };
   // invited: a game a friend runs, as Continue lists it.
   const friends: SavedGame = {
     id: "g5", game: "Stardew Valley", start: { kind: "recipe", id: RECIPE_ID }, name: "Bridge",
     createdMs: nowMs - 2 * day, playedMs: nowMs - 2 * 60 * 60 * 1000, done: 30, total: 480, starting: false, joined: true,
+    friends: null, collecting: false, website: false,
   };
+  // friends: one game with two friends in its "Who's in" list, still collecting or already played.
+  if (scenario === "friendsCollecting" || scenario === "friendsPlayed") {
+    const played = scenario === "friendsPlayed";
+    return [{
+      id: "g1", game: "Stardew Valley", start: { kind: "recipe", id: RECIPE_ID }, name: "Ash",
+      createdMs: nowMs - 3_600_000, playedMs: played ? nowMs - 86_400_000 : null, done: played ? 12 : 0, total: played ? 80 : 0,
+      starting: false, joined: false,
+      friends: [{ name: "Mara", game: "A Link to the Past" }, { name: "Sam", game: "Pokemon Emerald" }],
+      collecting: !played, website: played,
+    }];
+  }
   if (scenario === "gamesJoined" || scenario === "inviteGone") return [friends, bridge];
   if (scenario === "games" || scenario === "startFilesMissing") return [bridge];
   if (scenario === "gamesMany") {
     return [
       bridge,
-      { id: "g2", game: "Pokemon Emerald", start: { kind: "rom" }, name: "Bridge", createdMs: nowMs - 7 * day, playedMs: nowMs - 2 * day, done: 140, total: 391, starting: false, joined: false },
-      { id: "g3", game: "A Link to the Past", start: { kind: "rom" }, name: "Bridge", createdMs: nowMs - 5 * day, playedMs: null, done: 0, total: 0, starting: false, joined: false },
-      { id: "g4", game: "Super Metroid", start: { kind: "rom" }, name: "Bridge", createdMs: nowMs - 10 * day, playedMs: nowMs - 9 * day, done: 12, total: 100, starting: false, joined: false },
+      { id: "g2", game: "Pokemon Emerald", start: { kind: "rom" }, name: "Bridge", createdMs: nowMs - 7 * day, playedMs: nowMs - 2 * day, done: 140, total: 391, starting: false, joined: false, friends: null, collecting: false, website: false },
+      { id: "g3", game: "A Link to the Past", start: { kind: "rom" }, name: "Bridge", createdMs: nowMs - 5 * day, playedMs: null, done: 0, total: 0, starting: false, joined: false, friends: null, collecting: false, website: false },
+      { id: "g4", game: "Super Metroid", start: { kind: "rom" }, name: "Bridge", createdMs: nowMs - 10 * day, playedMs: nowMs - 9 * day, done: 12, total: 100, starting: false, joined: false, friends: null, collecting: false, website: false },
     ];
   }
   return [];
@@ -1549,7 +1633,7 @@ function freshStart(game: SavedGame): StartView {
   const title = game.game || "your game";
   const steps = [
     step("shuffle", "Shuffling your game", "Deciding where every item is hidden"),
-    step("room", "Getting your game online", "On this computer. Nothing to sign up for."),
+    step("room", "Getting your game online", game.friends !== null && game.website ? "On archipelago.gg, a community website." : "On this computer. Nothing to sign up for."),
     step("setUp", `Setting up ${title}`, recipe
       ? `Adding what ${title} needs to connect. Remove setup puts it all back.`
       : game.game ? "Checking RetroArch, its core and your ROM" : "pallago checks what it needs."),
@@ -1557,5 +1641,5 @@ function freshStart(game: SavedGame): StartView {
   ];
   // invited: a joined game has no shuffle, and its first step joins the friend's game.
   if (game.joined) steps.splice(0, 2, step("room", "Joining your friend's game", `pallago connects you as ${game.name}.`));
-  return { gameId: game.id, game: game.game, running: true, done: false, ask: null, details: null, inGame: null, steps };
+  return { gameId: game.id, game: game.game, running: true, done: false, ask: null, details: null, inGame: null, steps, invite: null };
 }

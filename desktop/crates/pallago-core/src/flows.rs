@@ -9,9 +9,10 @@ use crate::api::{
     StartView, StepState,
 };
 use crate::catalog;
-use crate::games::{self, GameRecord};
+use crate::games::{self, FriendRecord, GameRecord};
 use crate::play_checklist::supported_game;
 use crate::room_link::{JoinError, JoinTarget, fetch_room, parse_join_target};
+use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::fs;
 use std::io;
@@ -59,17 +60,26 @@ fn has_jargon(message: &str) -> bool {
 
 // invited:
 /// What a link's look-up says when it fails, in the invited path's words. `host` is the web host.
-fn joined_problem(error: JoinError, host: &str) -> String {
+/// `owner`: the game is the player's own on archipelago.gg, so the words speak of "your game".
+fn joined_problem(error: JoinError, host: &str, owner: bool) -> String {
+    // friends: the owner's words; the friend's stay as they were.
+    let whose = if owner {
+        "Your game"
+    } else {
+        "Your friend's game"
+    };
     match error {
         JoinError::NotFound => format!("This game is gone from {host}."),
         JoinError::Offline => error.message().to_string(),
-        JoinError::Starting => {
-            "Your friend's game is waking up. Try again in a few seconds.".into()
+        JoinError::Starting => format!("{whose} is waking up. Try again in a few seconds."),
+        JoinError::FailedToStart if owner => {
+            format!("Your game couldn't start on {host}. Open its page and check it.")
         }
         JoinError::FailedToStart => {
-            format!(
-                "Your friend's game couldn't start on {host}. Ask them to open its page and check it."
-            )
+            format!("{whose} couldn't start on {host}. Ask them to open its page and check it.")
+        }
+        JoinError::Unexpected if owner => {
+            format!("{host} sent something unexpected. Try again.")
         }
         JoinError::Unexpected => {
             format!(
@@ -77,6 +87,89 @@ fn joined_problem(error: JoinError, host: &str) -> String {
             )
         }
     }
+}
+
+// friends:
+/// Refusals and notices of a game set up for friends, in the plain words the screens show.
+const FRIEND_GAME_UNKNOWN: &str = "pallago doesn't remember that game.";
+const FRIENDS_STARTED: &str = "This game has already started, so its players can't change.";
+const FRIEND_FILE_UNREADABLE: &str = "pallago couldn't read that file. Ask your friend to make it again with \"I don't have a link yet\".";
+const FRIEND_MORE_THAN_ONE: &str =
+    "That file holds more than one player. Ask each friend for their own file.";
+const FRIEND_NONE_YET: &str = "Add a friend's file first.";
+const FRIEND_FILE_MISSING: &str =
+    "A friend's file is missing from this computer. Remove them and add their file again.";
+const FRIEND_ROOM_DETAIL: &str = "On archipelago.gg, a community website.";
+/// Refused for a change to a game whose own start is running (as forgetting it is).
+const FRIEND_GAME_STARTING: &str = "That game is starting. Stop it first.";
+
+/// The one player a friend's file holds, from host.py's `inspect` line (`None` if it didn't run).
+/// Anything that isn't exactly one player is refused, in pallago's words.
+fn friend_player(
+    line: Option<String>,
+    own: &str,
+    friends: &[FriendRecord],
+) -> Result<(String, String), String> {
+    let inspected: Inspected = line
+        .and_then(|line| serde_json::from_str(&line).ok())
+        .filter(|i: &Inspected| i.event == "players")
+        .ok_or_else(|| FRIEND_FILE_UNREADABLE.to_string())?;
+    let problems = inspected.problems.unwrap_or_default();
+    if let Some(game) = problems.iter().find_map(|p| p.game.clone()) {
+        return Err(format!(
+            "This file is for {game}, which pallago doesn't have yet. Add {game} in Community games (under Advanced), then add the file again."
+        ));
+    }
+    if !problems.is_empty() {
+        return Err(FRIEND_FILE_UNREADABLE.to_string());
+    }
+    let mut players = inspected.players.unwrap_or_default();
+    if players.len() > 1 {
+        return Err(FRIEND_MORE_THAN_ONE.to_string());
+    }
+    let Some(player) = players.pop() else {
+        return Err(FRIEND_FILE_UNREADABLE.to_string());
+    };
+    if let Some(problem) = catalog::player_name_problem(&player.name) {
+        return Err(format!("pallago can't use that file. {problem}"));
+    }
+    if name_taken(&player.name, own, friends) {
+        return Err(friend_duplicate(&player.name));
+    }
+    Ok((player.name, player.game))
+}
+
+fn friend_duplicate(name: &str) -> String {
+    format!(
+        "{name} is already in this game. Each player needs their own name: ask your friend to make the file again with another name."
+    )
+}
+
+/// Whether `name` is the player's own name or a friend's, ignoring case.
+fn name_taken(name: &str, own: &str, friends: &[FriendRecord]) -> bool {
+    let wanted = name.to_lowercase();
+    std::iter::once(own)
+        .chain(friends.iter().map(|f| f.name.as_str()))
+        .any(|n| n.to_lowercase() == wanted)
+}
+
+// friends: the fields of host.py's `inspect` line that pallago reads.
+#[derive(Deserialize)]
+struct Inspected {
+    event: String,
+    players: Option<Vec<InspectedPlayer>>,
+    problems: Option<Vec<InspectedProblem>>,
+}
+
+#[derive(Deserialize)]
+struct InspectedPlayer {
+    name: String,
+    game: String,
+}
+
+#[derive(Deserialize)]
+struct InspectedProblem {
+    game: Option<String>,
 }
 
 /// A pasted text that is neither a link nor an address.
@@ -151,7 +244,12 @@ fn new_view(record: &GameRecord) -> StartView {
         step(
             StartStep::Room,
             "Getting your game online".into(),
-            "On this computer. Nothing to sign up for.",
+            // friends:
+            if record.website {
+                FRIEND_ROOM_DETAIL
+            } else {
+                "On this computer. Nothing to sign up for."
+            },
         ),
         step(StartStep::SetUp, format!("Setting up {game}"), &set_up),
         step(
@@ -178,6 +276,8 @@ fn new_view(record: &GameRecord) -> StartView {
         done: false,
         details: None,
         in_game: None,
+        // friends:
+        invite: None,
     }
 }
 
@@ -196,6 +296,10 @@ fn joined_record(game: String, start: GameStart, name: String, target: String) -
         password: String::new(),
         port: None,
         joined: Some(target),
+        // friends:
+        friends: None,
+        website: false,
+        link: None,
     }
 }
 
@@ -335,6 +439,22 @@ impl App {
         {
             return Err("pallago is already starting a game.".into());
         }
+        let record = self.flows_create(game, recipe, name, values, None).await?;
+        let id = record.id.clone();
+        self.flows_game_start(id).await?;
+        Ok(record.view(true))
+    }
+
+    /// Makes a new game's folder and its settings file, and remembers the game (not started).
+    /// `friends` is `Some` for a game set up for friends.
+    async fn flows_create(
+        &self,
+        game: String,
+        recipe: Option<String>,
+        name: String,
+        values: Map<String, Value>,
+        friends: Option<Vec<FriendRecord>>,
+    ) -> Result<GameRecord, String> {
         if let Some(problem) = catalog::player_name_problem(&name) {
             return Err(problem);
         }
@@ -357,13 +477,18 @@ impl App {
             password: String::new(),
             port: None,
             joined: None,
+            // friends:
+            friends,
+            website: false,
+            link: None,
         };
         let saved = record.clone();
-        self.inner
-            .edit_games(|list| list.push(saved))
-            .map_err(|e| format!("Couldn't save the game: {e}"))?;
-        self.flows_game_start(id).await?;
-        Ok(record.view(true))
+        if let Err(e) = self.inner.edit_games(|list| list.push(saved)) {
+            // A game with no record is only clutter: take its folder back.
+            let _ = fs::remove_dir_all(&folder);
+            return Err(format!("Couldn't save the game: {e}"));
+        }
+        Ok(record)
     }
 
     pub(super) async fn flows_game_start(&self, id: String) -> Result<(), String> {
@@ -383,7 +508,8 @@ impl App {
                 .find(|g| g.id == id)
                 .ok_or_else(|| "pallago doesn't remember that game.".to_string())?;
             flows.run += 1;
-            flows.joined = record.joined.is_some();
+            // friends: a game on archipelago.gg that is open is found, never hosted here.
+            flows.joined = record.joined.is_some() || (record.website && record.link.is_some());
             let view = new_view(&record);
             flows.view = Some(view.clone());
             (flows.run, view)
@@ -513,9 +639,9 @@ impl App {
                 }),
                 Err(JoinError::NotFound) => Err(format!(
                     "{} Check the link with your friend.",
-                    joined_problem(JoinError::NotFound, &link.host)
+                    joined_problem(JoinError::NotFound, &link.host, false)
                 )),
-                Err(error) => Err(joined_problem(error, &link.host)),
+                Err(error) => Err(joined_problem(error, &link.host, false)),
             },
         }
     }
@@ -595,6 +721,201 @@ impl App {
         self.flows_game_start(id).await
     }
 
+    // friends: a game set up for friends, shuffled with their files when it starts.
+
+    /// Game `id` if it is a friends game that still collects its players; else why not.
+    fn friends_game(&self, id: &str) -> Result<GameRecord, String> {
+        let record = self
+            .inner
+            .load_games()
+            .into_iter()
+            .find(|g| g.id == id && g.friends.is_some())
+            .ok_or_else(|| FRIEND_GAME_UNKNOWN.to_string())?;
+        if record.collecting() {
+            Ok(record)
+        } else {
+            Err(FRIENDS_STARTED.into())
+        }
+    }
+
+    /// Changes game `id` while it still collects its players, under the flows lock. `change`
+    /// returns whether it changed anything. A change drops a stale archipelago.gg shuffle (no room
+    /// was opened for it), and its zip goes with it once the change is saved.
+    fn edit_collecting(
+        &self,
+        id: &str,
+        change: impl FnOnce(&mut GameRecord) -> Result<bool, String>,
+    ) -> Result<(), String> {
+        // The flows lock is held from the starting check to the save: a start that begins later
+        // sees the whole change, and one that began earlier refuses it.
+        let writing = lock(&self.inner.flows);
+        if writing
+            .view
+            .as_ref()
+            .is_some_and(|v| v.running && v.game_id == id)
+        {
+            return Err(FRIEND_GAME_STARTING.into());
+        }
+        let path = self.inner.data_dir.join("games.json");
+        let mut list =
+            games::load_for_edit(&path).map_err(|e| format!("Couldn't save the game: {e}"))?;
+        let game = list
+            .iter_mut()
+            .find(|g| g.id == id && g.friends.is_some())
+            .ok_or_else(|| FRIEND_GAME_UNKNOWN.to_string())?;
+        if !game.collecting() {
+            return Err(FRIENDS_STARTED.into());
+        }
+        let changed = change(&mut *game)?;
+        let stale = (changed && game.website && game.link.is_none())
+            .then(|| game.zip.take())
+            .flatten();
+        games::save(&path, &list).map_err(|e| format!("Couldn't save the game: {e}"))?;
+        drop(writing);
+        if let Some(zip) = stale {
+            let _ = fs::remove_file(zip);
+        }
+        Ok(())
+    }
+
+    /// Refuses a change to game `id` while its own start runs (as forgetting it does).
+    fn refuse_while_starting(&self, id: &str) -> Result<(), String> {
+        let starting = lock(&self.inner.flows)
+            .view
+            .as_ref()
+            .is_some_and(|v| v.running && v.game_id == id);
+        if starting {
+            Err(FRIEND_GAME_STARTING.into())
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Game `id` as the screens list it, `starting` if its start is running now.
+    fn saved_game(&self, id: &str) -> Result<SavedGame, String> {
+        let starting = lock(&self.inner.flows)
+            .view
+            .as_ref()
+            .is_some_and(|v| v.running && v.game_id == id);
+        self.inner
+            .load_games()
+            .into_iter()
+            .find(|g| g.id == id)
+            .map(|g| g.view(starting))
+            .ok_or_else(|| FRIEND_GAME_UNKNOWN.to_string())
+    }
+
+    /// Remembers a new game to play with friends, not started.
+    pub(super) async fn flows_friends_new(
+        &self,
+        game: String,
+        recipe: Option<String>,
+        name: String,
+        values: Map<String, Value>,
+    ) -> Result<SavedGame, String> {
+        let record = self
+            .flows_create(game, recipe, name, values, Some(Vec::new()))
+            .await?;
+        Ok(record.view(false))
+    }
+
+    /// Checks a friend's file and adds them to the game's players.
+    pub(super) async fn flows_friends_add(
+        &self,
+        id: String,
+        path: String,
+    ) -> Result<SavedGame, String> {
+        let record = self.friends_game(&id)?;
+        self.refuse_while_starting(&id)?;
+        let folder = games::folder(&self.inner.data_dir, &id)?;
+        // The copy is what gets checked and kept: the friend's own file is never touched.
+        let temp = games::friend_copy(Path::new(&path), &folder)?;
+        let line = self.inner.host.inspect_alone(&temp).await;
+        let friends = record.friends.as_deref().unwrap_or_default();
+        let (name, game) = match friend_player(line, &record.name, friends) {
+            Ok(player) => player,
+            Err(message) => {
+                let _ = fs::remove_file(&temp);
+                return Err(message);
+            }
+        };
+        let file = games::friend_keep(&temp, &folder)?;
+        let kept = FriendRecord {
+            name: name.clone(),
+            game,
+            file: file.clone(),
+        };
+        // Checked again under the lock: another add may have taken the name meanwhile.
+        let added = self.edit_collecting(&id, move |game| {
+            let own = game.name.clone();
+            let friends = game.friends.get_or_insert_with(Vec::new);
+            if name_taken(&name, &own, friends.as_slice()) {
+                return Err(friend_duplicate(&name));
+            }
+            friends.push(kept);
+            Ok(true)
+        });
+        if let Err(message) = added {
+            let _ = fs::remove_file(folder.join(&file));
+            // Forgotten while the copy was read: its folder must not be left behind.
+            if !self.inner.load_games().iter().any(|g| g.id == id) {
+                let _ = fs::remove_dir_all(&folder);
+            }
+            return Err(message);
+        }
+        self.saved_game(&id)
+    }
+
+    /// Takes the friend called `name` out of the game, and their copied file with them.
+    pub(super) async fn flows_friends_remove(
+        &self,
+        id: String,
+        name: String,
+    ) -> Result<SavedGame, String> {
+        self.friends_game(&id)?;
+        self.refuse_while_starting(&id)?;
+        let folder = games::folder(&self.inner.data_dir, &id)?;
+        let mut taken = None;
+        self.edit_collecting(&id, |game| {
+            let Some(friends) = game.friends.as_mut() else {
+                return Ok(false);
+            };
+            let Some(at) = friends.iter().position(|f| f.name == name) else {
+                return Ok(false);
+            };
+            taken = Some(friends.remove(at).file);
+            Ok(true)
+        })?;
+        if let Some(path) = taken.and_then(|file| games::friend_file(&folder, &file)) {
+            let _ = fs::remove_file(path);
+        }
+        self.saved_game(&id)
+    }
+
+    /// Keeps where the game runs, then starts it as `flows_game_start` does.
+    pub(super) async fn flows_friends_start(
+        &self,
+        id: String,
+        website: bool,
+    ) -> Result<(), String> {
+        let record = self.friends_game(&id)?;
+        if !record.friends.as_ref().is_some_and(|f| !f.is_empty()) {
+            return Err(FRIEND_NONE_YET.into());
+        }
+        let starting_this = lock(&self.inner.flows)
+            .view
+            .as_ref()
+            .is_some_and(|v| v.running && v.game_id == id);
+        if starting_this {
+            return Ok(());
+        }
+        self.flows_not_starting()?;
+        self.inner
+            .edit_game(&id, |g| g.website = website)
+            .map_err(|e| format!("Couldn't save the game: {e}"))?;
+        self.flows_game_start(id).await
+    }
+
     fn flows_not_starting(&self) -> Result<(), String> {
         let running = lock(&self.inner.flows)
             .view
@@ -669,7 +990,7 @@ impl App {
 
     /// Where the room someone else runs is now. An archipelago.gg link is woken and read again,
     /// because a room that slept comes back on a new port.
-    async fn flows_find(&self, mine: u64, target: &str) -> Result<String, Halt> {
+    async fn flows_find(&self, mine: u64, target: &str, owner: bool) -> Result<String, Halt> {
         self.inner.flows_view(mine, |v| {
             set_step(v, StartStep::Room, StepState::Running, None)
         });
@@ -691,7 +1012,7 @@ impl App {
                 } else {
                     StartFix::Retry
                 };
-                let message = joined_problem(error, &link.host);
+                let message = joined_problem(error, &link.host, owner);
                 Err(self.flows_fail(mine, StartStep::Room, message, fix))
             }
         }
@@ -746,8 +1067,27 @@ impl App {
         let yaml = folder.join("player.yaml");
 
         // invited: a room someone else runs is only found, never hosted here.
-        let address = match record.joined.clone() {
-            Some(target) => self.flows_find(mine, &target).await?,
+        // friends: so is a friends game whose archipelago.gg room is open (`link`).
+        let remote = match record.joined.clone() {
+            Some(target) => Some((target, false)),
+            None if record.website => record.link.clone().map(|link| (link, true)),
+            None => None,
+        };
+        let address = match remote {
+            Some((target, owner)) => {
+                let friends = record.friends.is_some();
+                if friends {
+                    self.inner.flows_view(mine, |v| {
+                        set_step(v, StartStep::Shuffle, StepState::Done, None)
+                    });
+                }
+                let address = self.flows_find(mine, &target, owner).await?;
+                if friends {
+                    self.inner
+                        .flows_view(mine, |v| v.invite = Some(target.clone()));
+                }
+                address
+            }
             None => {
                 self.flows_hosted(id, mine, &mut record, &folder, &yaml)
                     .await?
@@ -941,6 +1281,11 @@ impl App {
                     set_step(v, StartStep::Shuffle, StepState::Done, None);
                     set_step(v, StartStep::Room, StepState::Done, None);
                 });
+                // friends: the room this computer already runs is the one to send.
+                if record.friends.is_some() {
+                    let link = game.link.clone();
+                    self.inner.flows_view(mine, |v| v.invite = Some(link));
+                }
                 game
             }
             None => self.flows_host(id, mine, record, folder, yaml).await?,
@@ -959,6 +1304,19 @@ impl App {
         folder: &Path,
         yaml: &Path,
     ) -> Result<HostedGame, Halt> {
+        // friends: a shuffle whose archipelago.gg room never opened is stale (its players may have
+        // changed since), so it is shuffled again.
+        if record.friends.is_some()
+            && record.website
+            && record.link.is_none()
+            && let Some(stale) = record.zip.take()
+        {
+            if let Err(e) = self.inner.edit_game(id, |g| g.zip = None) {
+                let message = format!("Couldn't save the game: {e}");
+                return Err(self.flows_fail(mine, StartStep::Shuffle, message, StartFix::Retry));
+            }
+            let _ = fs::remove_file(stale);
+        }
         // A game shuffled before is never shuffled again: that would throw its progress away.
         if record.zip.as_ref().is_some_and(|zip| !zip.exists()) {
             let message = FILES_MISSING.to_string();
@@ -994,7 +1352,36 @@ impl App {
                     set_step(v, StartStep::Shuffle, StepState::Running, None)
                 });
                 self.inner.host.reset();
-                self.inner.host.add(vec![yaml.to_path_buf()]).await;
+                // friends: host.py copies the players' files in here; a removed friend's old copy
+                // must not be shuffled in.
+                if let Err(e) = fs::remove_dir_all(folder.join("players"))
+                    && e.kind() != io::ErrorKind::NotFound
+                {
+                    let message = games::NOT_WRITTEN.to_string();
+                    return Err(self.flows_fail(
+                        mine,
+                        StartStep::Shuffle,
+                        message,
+                        StartFix::Retry,
+                    ));
+                }
+                // friends: the player's file first, then each friend's kept file.
+                let mut files = vec![yaml.to_path_buf()];
+                for friend in record.friends.iter().flatten() {
+                    match games::friend_file(folder, &friend.file) {
+                        Some(path) => files.push(path),
+                        None => {
+                            let message = FRIEND_FILE_MISSING.to_string();
+                            return Err(self.flows_fail(
+                                mine,
+                                StartStep::Shuffle,
+                                message,
+                                StartFix::Retry,
+                            ));
+                        }
+                    }
+                }
+                self.inner.host.add(files).await;
                 self.inner.flows_live(mine)?;
                 let view = self.inner.host.view();
                 if let Some(problem) = view.problems.first() {
@@ -1018,8 +1405,13 @@ impl App {
                     ));
                 }
                 let host = self.inner.host.clone();
-                let route = HostRoute::ThisComputer {
-                    password: record.password.clone(),
+                // friends: a game on archipelago.gg is uploaded, not served from this computer.
+                let route = if record.website {
+                    HostRoute::Website
+                } else {
+                    HostRoute::ThisComputer {
+                        password: record.password.clone(),
+                    }
                 };
                 let folder = folder.to_path_buf();
                 tokio::spawn(async move {
@@ -1064,6 +1456,28 @@ impl App {
             }
         };
 
+        if record.website {
+            // friends: the room lives on archipelago.gg, so nothing runs here for it. The link is
+            // kept: a later Continue finds the room there, rather than hosting it again.
+            let link = hosted.link.clone();
+            if let Err(e) = self.inner.edit_game(id, |g| g.link = Some(link.clone())) {
+                let message = format!("Couldn't save the game: {e}");
+                return Err(self.flows_fail(mine, StartStep::Room, message, StartFix::Retry));
+            }
+            record.link = Some(link.clone());
+            self.inner.host.reset();
+            // friends: the invite only once the link is saved.
+            if record.friends.is_some() {
+                self.inner.flows_view(mine, |v| v.invite = Some(link));
+            }
+            return Ok(hosted);
+        }
+        // friends: the invite is the link this computer's room answers on.
+        if record.friends.is_some() {
+            let link = hosted.link.clone();
+            self.inner.flows_view(mine, |v| v.invite = Some(link));
+        }
+
         let Some(port) = hosted
             .join_address
             .rsplit(':')
@@ -1074,7 +1488,15 @@ impl App {
             return Err(self.flows_fail(mine, StartStep::Room, message, StartFix::Retry));
         };
         if record.port.is_some_and(|old| old != port) {
-            let moved = format!("It moved to a new address: {}.", hosted.join_address);
+            // friends: the address to send is the one the room shows (this computer's, on the network).
+            let moved = if record.friends.is_some() {
+                format!(
+                    "It moved to a new address: {}. Send your friends the new one.",
+                    hosted.link
+                )
+            } else {
+                format!("It moved to a new address: {}.", hosted.join_address)
+            };
             self.inner
                 .flows_view(mine, |v| set_detail(v, StartStep::Room, moved));
         }
@@ -1145,7 +1567,8 @@ impl App {
             let message = "pallago lost track of the shuffled game.".to_string();
             return Err(fail(message, StartFix::Retry));
         };
-        games::extract_patch(&zip, folder).map_err(|message| fail(message, StartFix::Retry))
+        games::extract_patch(&zip, folder, &record.name)
+            .map_err(|message| fail(message, StartFix::Retry))
     }
 
     /// Makes the PC game ready: asks before changing its folder, as the Recipe screen does.

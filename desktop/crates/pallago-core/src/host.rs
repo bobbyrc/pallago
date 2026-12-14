@@ -372,6 +372,33 @@ impl HostService {
         self.read(|s| s.generated.clone())
     }
 
+    // friends:
+    /// Runs `host.py inspect` on one file without touching the collected players or the game
+    /// (the friends path keeps its own list, and may read files while a game runs). The helper's
+    /// last line, or `None` if it couldn't run.
+    pub async fn inspect_alone(&self, file: &Path) -> Option<String> {
+        let Ok(Some((channel, mut lines))) =
+            (self.launch)(vec!["inspect".into(), path_string(file)])
+        else {
+            return None;
+        };
+        let read = async {
+            let mut last = None;
+            while let Some(line) = lines.recv().await {
+                last = Some(line);
+            }
+            last
+        };
+        // A helper that never answers must not hold the add forever: it is stopped instead.
+        match tokio::time::timeout(Duration::from_secs(60), read).await {
+            Ok(last) => last,
+            Err(_) => {
+                channel.stop();
+                None
+            }
+        }
+    }
+
     /// Stops a game hosted on this computer (a website room keeps running on the site) and goes
     /// back to the player list.
     pub fn stop(&self) {

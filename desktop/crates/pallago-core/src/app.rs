@@ -1441,6 +1441,25 @@ impl Backend for App {
     async fn game_add_file(&self, id: String, path: String) -> Result<(), String> {
         self.flows_game_add_file(id, path).await
     }
+    // friends:
+    async fn friends_new(
+        &self,
+        game: String,
+        recipe: Option<String>,
+        name: String,
+        values: Map<String, Value>,
+    ) -> Result<SavedGame, String> {
+        self.flows_friends_new(game, recipe, name, values).await
+    }
+    async fn friends_add(&self, id: String, path: String) -> Result<SavedGame, String> {
+        self.flows_friends_add(id, path).await
+    }
+    async fn friends_remove(&self, id: String, name: String) -> Result<SavedGame, String> {
+        self.flows_friends_remove(id, name).await
+    }
+    async fn friends_start(&self, id: String, website: bool) -> Result<(), String> {
+        self.flows_friends_start(id, website).await
+    }
 }
 
 // recipes:

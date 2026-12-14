@@ -17,12 +17,22 @@ export type Destination =
   | { kind: "recipe"; id: string }
   // flows: Play by myself's first two steps, and the Play step that starts a game (fromSolo: it came from there).
   | { kind: "solo" }
-  | { kind: "starting"; id: string; fromSolo: boolean }
+  | { kind: "starting"; id: string; fromSolo: boolean; labels?: string[] }
   // twitch-screen:
   | { kind: "twitch" }
   // invited: the one box for a link or a friend's file (`file`: one dropped on Home), and making the file for a friend.
   | { kind: "invited"; file: string | null }
-  | { kind: "noLink" };
+  | { kind: "noLink" }
+  // friends: the fork, the set-up path, and inviting the friends of a game still collecting them.
+  | { kind: "friends" }
+  | { kind: "friendsPick" }
+  | { kind: "inviting"; id: string };
+
+// friends:
+/** Play with friends' step labels: the fourth is the Play step that starts the game. */
+export const FRIENDS_STEPS = ["Pick a game", "Settings", "Invite", "Play"];
+/** The message a host sends each friend; it tells them how to answer with a file. */
+export const INVITE_MESSAGE = `Want to play with me in pallago? Open pallago, choose "I was invited", then "I don't have a link yet", pick your game, and send me the file it gives you.`;
 
 // chat:
 /** The tracker window's middle pane, picked in the sidebar. */
@@ -40,7 +50,7 @@ export function screenFor(destination: Destination | null, status: ConnectionSta
 export function afterStatusChange(destination: Destination | null, before: ConnectionStatus, after: ConnectionStatus) {
   const joined = after.kind === "connected" && before.kind !== "connected" && before.kind !== "reconnecting";
   // flows: the Play step stays open while its game finishes starting; "Open the tracker" leaves it.
-  return joined && destination && destination.kind !== "playerFile" && destination.kind !== "starting" ? null : destination;
+  return joined && destination && destination.kind !== "playerFile" && destination.kind !== "starting" && destination.kind !== "inviting" ? null : destination;
 }
 
 // polish:

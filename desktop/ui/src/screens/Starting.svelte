@@ -6,8 +6,10 @@
   import Spinner from "../lib/Spinner.svelte";
 
   // flows: the Play step. It starts a remembered game (or watches one that is starting) and shows its steps.
-  let { backend, shell, id, fromSolo, onDone, onTracker }: {
+  // friends: `labels` is the four-step list of Play with friends; the Play step is the fourth.
+  let { backend, shell, id, fromSolo, onDone, onTracker, labels }: {
     backend: Backend; shell: Shell; id: string; fromSolo: boolean; onDone: () => void; onTracker: () => void;
+    labels?: string[];
   } = $props();
 
   let view = $state<StartView | null>(null);
@@ -168,7 +170,7 @@
 {/snippet}
 
 <div class="wrap">
-  {#if fromSolo}<FlowSteps at={3} />{/if}
+  {#if fromSolo}<FlowSteps at={labels ? 4 : 3} {labels} />{/if}
   <h1 class="rounded">{heading}</h1>
   <p class="sub muted">{subline}</p>
 
@@ -206,6 +208,17 @@
           </li>
         {/each}
       </ol>
+    </div>
+  {/if}
+
+  <!-- friends: the link the friends paste. A game on this computer is reachable only through the router. -->
+  {#if view?.invite}
+    <div class="card in-game" aria-label="Your game's link">
+      <p class="small">Send everyone this link. Your friends paste it in pallago under "I was invited".</p>
+      {@render copyRow("Link", view.invite)}
+      {#if !/^https?:\/\//.test(view.invite)}
+        <p class="small muted">Friends on other networks can join only if your router forwards this port to this computer.</p>
+      {/if}
     </div>
   {/if}
 
