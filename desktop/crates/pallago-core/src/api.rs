@@ -23,6 +23,8 @@ pub enum Event {
     Community(CommunityView),
     // overlay:
     Overlay(OverlayView),
+    // recipes:
+    Recipe(RecipeView),
 }
 
 pub trait EventSink: Send + Sync + 'static {
@@ -619,6 +621,22 @@ pub trait Backend {
     async fn overlay_show_recap(&self, show: bool) -> OverlayView;
     /// Starts the session's statistics over from now.
     async fn overlay_reset_session(&self);
+
+    // recipes: State also arrives as `Event::Recipe`.
+    /// Every PC game Pallago has a recipe for, and how far each is set up.
+    async fn recipes(&self) -> Vec<RecipeGame>;
+    /// The set-up checklist, checked against the game folder again.
+    async fn recipe_open(&self, id: String) -> Result<RecipeView, String>;
+    /// Uses this folder for the game, if it holds the game.
+    async fn recipe_choose_folder(&self, id: String, path: String) -> Result<RecipeView, String>;
+    /// Downloads and checks what setup needs, and says what it will do; writes nothing.
+    async fn recipe_prepare(&self, id: String) -> Result<RecipePlan, String>;
+    /// Sets the game up once the player has confirmed the plan.
+    async fn recipe_install(&self, id: String) -> Result<RecipeView, String>;
+    /// Puts the game folder back as it was before setup.
+    async fn recipe_remove(&self, id: String) -> Result<RecipeRemoval, String>;
+    /// Starts the game, then joins Pallago's tracker to the same slot. `address` may be a room link.
+    async fn recipe_play(&self, id: String, address: String, slot: String, password: String) -> Result<RecipeView, String>;
 }
 
 // overlay:
@@ -650,4 +668,120 @@ pub struct OverlayView {
     pub recap: bool,
     /// Preview's fake events are playing.
     pub previewing: bool,
+}
+
+// recipes:
+// ---------- PC game recipes ----------
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum RecipeStatus {
+    /// Pallago didn't find the game; Choose folder.
+    NotFound,
+    /// Found and not set up.
+    Found,
+    /// Set up before, but something is missing now or the recipe changed.
+    SetUpAgain,
+    Ready,
+    /// The recipe doesn't match this Pallago's Archipelago: one plain sentence why.
+    Mismatch { message: String },
+    /// The recipe has nothing for this OS.
+    Unsupported,
+}
+
+/// A PC game in the Library.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecipeGame {
+    pub id: String,
+    pub game: String,
+    pub status: RecipeStatus,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RecipeRowKind {
+    Folder,
+    Loader,
+    Mod,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecipeRow {
+    pub kind: RecipeRowKind,
+    pub done: bool,
+    pub title: String,
+    pub detail: String,
+}
+
+/// The set-up and Play checklist for one PC game.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecipeView {
+    pub id: String,
+    pub game: String,
+    pub status: RecipeStatus,
+    /// The game folder, once found or chosen.
+    pub folder: Option<String>,
+    pub rows: Vec<RecipeRow>,
+    /// The room Play suggests: the one joined for this game, else the last one; "" when none.
+    pub address: String,
+    pub slot: String,
+    /// What to do in the game with the room's details.
+    pub note: String,
+    /// The player types the room's details into the game.
+    pub manual: bool,
+    /// Downloading, setting up or removing: a few words for the spinner.
+    pub busy: Option<String>,
+    /// The last thing that went wrong, as a plain sentence.
+    pub error: Option<String>,
+    /// The game Play started is still running.
+    pub running: bool,
+    /// Pallago has a record of a setup here, so Remove setup is offered.
+    pub set_up: bool,
+}
+
+/// A program setup will run, as the confirmation shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecipeRunView {
+    pub program: String,
+    /// The release it comes from.
+    pub release: String,
+    pub args: Vec<String>,
+}
+
+/// What setup will do, for the player to confirm.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecipePlan {
+    pub folder: String,
+    /// Files Pallago adds and replaces, relative to the game folder.
+    pub add: Vec<String>,
+    pub replace: Vec<String>,
+    /// Programs that will change the game folder; Pallago checks it afterwards.
+    pub runs: Vec<RecipeRunView>,
+    /// Plain sentences: a loader or mod already there that Pallago leaves alone.
+    pub notes: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecipeLeft {
+    /// Relative to the game folder.
+    pub path: String,
+    pub why: String,
+}
+
+/// What Remove setup did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecipeRemoval {
+    pub removed: Vec<String>,
+    pub restored: Vec<String>,
+    /// What is still different from before setup, and why.
+    pub left: Vec<RecipeLeft>,
+    /// Why the undo program couldn't run, when it couldn't.
+    pub problem: Option<String>,
 }

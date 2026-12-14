@@ -38,6 +38,9 @@ pub(crate) struct Settings {
     pub overlay_port: Option<u16>,
     /// Each widget's theme and options, by widget.
     pub overlay_widgets: BTreeMap<String, crate::api::OverlayWidget>,
+    // recipes:
+    /// The game folder chosen for each PC game recipe, by recipe id.
+    pub recipe_folders: BTreeMap<String, String>,
 }
 
 /// Missing, unreadable or corrupt settings all start from the defaults: a damaged file must not
@@ -129,6 +132,10 @@ mod tests {
                     theme: "plain".into(),
                     options: BTreeMap::from([("seconds".to_string(), "9".to_string())]),
                 },
+            )]),
+            recipe_folders: BTreeMap::from([(
+                "stardew-valley".to_string(),
+                "/Games/Stardew Valley".to_string(),
             )]),
         };
         settings.save(&path).expect("save");

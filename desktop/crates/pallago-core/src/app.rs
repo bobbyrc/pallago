@@ -73,6 +73,15 @@ pub struct Deps {
     // community:
     /// Fetches the community list and downloads worlds; the real one allows GitHub's hosts only.
     pub community_fetch: Arc<dyn crate::seams::Fetch>,
+    // recipes:
+    /// Downloads recipe files; the real one allows GitHub's hosts only.
+    pub recipe_fetch: Arc<dyn crate::seams::Fetch>,
+    /// Runs a recipe's programs, such as a mod loader's installer.
+    pub recipe_runner: Arc<dyn crate::recipe_setup::Runner>,
+    /// Starts a PC game.
+    pub recipe_spawn: crate::recipe_setup::Spawn,
+    /// The recipes' texts.
+    pub recipes: Vec<String>,
 }
 
 impl Deps {
@@ -90,6 +99,15 @@ impl Deps {
             link_timeout: LINK_TIMEOUT,
             join_timeout: Duration::from_secs(30),
             community_fetch: Arc::new(crate::community::CommunityFetch::new()),
+            recipe_fetch: Arc::new(crate::community::CommunityFetch::with_limit(
+                crate::recipe::MAX_RECIPE_DOWNLOAD,
+            )),
+            recipe_runner: Arc::new(crate::recipe_setup::ProcessRunner),
+            recipe_spawn: crate::recipe_setup::spawn_game(),
+            recipes: crate::recipe::BUNDLED
+                .iter()
+                .map(|t| t.to_string())
+                .collect(),
         }
     }
 }
@@ -139,6 +157,12 @@ struct Inner {
     overlay: Mutex<OverlayRuntime>,
     /// One on, off or port change at a time, so the server always ends up matching the settings.
     overlay_switching: tokio::sync::Mutex<()>,
+    // recipes:
+    recipe_fetch: Arc<dyn crate::seams::Fetch>,
+    recipe_runner: Arc<dyn crate::recipe_setup::Runner>,
+    recipe_spawn: crate::recipe_setup::Spawn,
+    recipe_texts: Vec<String>,
+    recipes: Mutex<recipes::RecipesState>,
 }
 
 /// The app as the screens see it. Cheap to clone: every clone shares the same state.
@@ -215,6 +239,10 @@ impl App {
             link_timeout,
             join_timeout,
             community_fetch,
+            recipe_fetch,
+            recipe_runner,
+            recipe_spawn,
+            recipes,
             ..
         } = deps;
 
@@ -295,6 +323,11 @@ impl App {
                 community: Mutex::new(CommunityState::default()),
                 overlay: Mutex::new(OverlayRuntime::default()),
                 overlay_switching: tokio::sync::Mutex::new(()),
+                recipe_fetch,
+                recipe_runner,
+                recipe_spawn,
+                recipe_texts: recipes,
+                recipes: Mutex::new(recipes::RecipesState::default()),
             }
         });
         App { inner }
@@ -1179,7 +1212,47 @@ impl Backend for App {
         overlay::reset(&mut lock(&self.inner.store));
         self.inner.overlay_tick();
     }
+
+    // recipes:
+    async fn recipes(&self) -> Vec<RecipeGame> {
+        self.recipe_list().await
+    }
+
+    async fn recipe_open(&self, id: String) -> Result<RecipeView, String> {
+        self.recipe_open_view(id).await
+    }
+
+    async fn recipe_choose_folder(&self, id: String, path: String) -> Result<RecipeView, String> {
+        self.recipe_folder(id, path).await
+    }
+
+    async fn recipe_prepare(&self, id: String) -> Result<RecipePlan, String> {
+        self.recipe_plan(id).await
+    }
+
+    async fn recipe_install(&self, id: String) -> Result<RecipeView, String> {
+        self.recipe_set_up(id).await
+    }
+
+    async fn recipe_remove(&self, id: String) -> Result<RecipeRemoval, String> {
+        self.recipe_take_out(id).await
+    }
+
+    async fn recipe_play(
+        &self,
+        id: String,
+        address: String,
+        slot: String,
+        password: String,
+    ) -> Result<RecipeView, String> {
+        self.recipe_start(id, address, slot, password).await
+    }
 }
+
+// recipes:
+#[path = "app_recipes.rs"]
+mod recipes;
+use crate::api::{RecipeGame, RecipePlan, RecipeRemoval, RecipeView};
 
 // overlay:
 #[derive(Default)]
@@ -2317,6 +2390,10 @@ mod tests {
         late: Arc<Mutex<Vec<PathBuf>>>,
         home: PathBuf,
         quits: Arc<Mutex<usize>>,
+        // recipes:
+        recipe_runner: Arc<dyn crate::recipe_setup::Runner>,
+        recipe_spawn: crate::recipe_setup::Spawn,
+        recipes: Vec<String>,
     }
 
     impl Parts {
@@ -2330,6 +2407,11 @@ mod tests {
                 late: Arc::new(Mutex::new(Vec::new())),
                 home: home.to_path_buf(),
                 quits: Arc::new(Mutex::new(0)),
+                recipe_runner: Arc::new(crate::recipe_setup::ProcessRunner),
+                recipe_spawn: Arc::new(|_: &crate::recipe_setup::LaunchSpec| {
+                    Err(std::io::Error::other("no games in tests"))
+                }),
+                recipes: Vec::new(),
             }
         }
 
@@ -2357,6 +2439,10 @@ mod tests {
                 link_timeout: Duration::from_secs(5),
                 join_timeout: Duration::from_secs(2),
                 community_fetch: self.fetch.clone(),
+                recipe_fetch: self.fetch.clone(),
+                recipe_runner: self.recipe_runner.clone(),
+                recipe_spawn: self.recipe_spawn.clone(),
+                recipes: self.recipes.clone(),
             }
         }
     }
@@ -3610,5 +3696,12 @@ mod tests {
         assert!(!disabled.exists());
         assert_eq!(view.installed.len(), 1);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // recipes:
+    // A file of its own, included because a path module here would look under src/app/tests/.
+    mod recipes_tests {
+        use super::*;
+        include!("app_recipes_tests.rs");
     }
 }

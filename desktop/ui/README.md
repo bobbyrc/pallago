@@ -42,6 +42,11 @@ Scenarios: `recent`, `notPatch` and `cancel` (Home and file pickers); `single` a
 `ready`, `noServer`, `unsupported`, `openError`, `wrongRom`, `coreError`, `launch` and
 `launchFails` (play); `libraryMixed`, `libraryPlay` and `libraryUnrecognised` (library).
 
+The PC game recipe (`screen=recipe`, Stardew Valley) has five scenarios: `recipeNotFound`
+(folder not found), `recipeReady` (set up, ready to play), `recipeMismatch` (the recipe doesn't match
+this Pallago), `recipeLoaderTooOld` (the mod loader is too old); any other scenario is found but not
+set up. `screen=library` with `recipeReady` also shows the PC GAMES section.
+
 Join behaves by what is typed: a link whose room id contains `missing` is not found, a bare
 `host:port` asks for a name, and any name other than Bridge or Mara is refused.
 

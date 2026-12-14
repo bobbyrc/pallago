@@ -21,6 +21,8 @@
   import Community from "./screens/Community.svelte";
   // overlay:
   import Overlay from "./screens/Overlay.svelte";
+  // recipes:
+  import Recipe from "./screens/Recipe.svelte";
 
   let { connection, screen = "home" }: { connection: Connection; screen?: string } = $props();
   // svelte-ignore state_referenced_locally
@@ -38,6 +40,8 @@
     community: { kind: "community", file: null },
     // overlay:
     overlay: { kind: "overlay" },
+    // recipes:
+    recipe: { kind: "recipe", id: "stardew-valley" },
   };
 
   let session = $state<SessionView | null>(null);
@@ -107,7 +111,8 @@
         <Host {backend} {shell} {status} onDone={back} />
       {:else if destination.kind === "library"}
         <Library {backend} {shell} onPlay={(path) => (destination = { kind: "play", path })} onDone={back}
-          onCommunity={() => (destination = { kind: "community", file: null })} />
+          onCommunity={() => (destination = { kind: "community", file: null })}
+          onRecipe={(id) => (destination = { kind: "recipe", id })} />
       {:else if destination.kind === "community"}
         <!-- A new file opened while here asks again. -->
         {#key destination}
@@ -115,6 +120,9 @@
         {/key}
       {:else if destination.kind === "overlay"}
         <Overlay {backend} {shell} onDone={back} />
+      <!-- recipes: -->
+      {:else if destination.kind === "recipe"}
+        <Recipe {backend} {shell} id={destination.id} onDone={() => (destination = { kind: "library" })} />
       {:else}
         <Play {backend} {shell} path={destination.path} onDone={back} />
       {/if}

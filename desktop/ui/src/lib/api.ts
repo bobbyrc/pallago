@@ -19,7 +19,9 @@ export type PallagoEvent =
   // community:
   | { kind: "community"; value: CommunityView }
   // overlay:
-  | { kind: "overlay"; value: OverlayView };
+  | { kind: "overlay"; value: OverlayView }
+  // recipes:
+  | { kind: "recipe"; value: RecipeView };
 
 // ---------- Session and tracker ----------
 
@@ -473,6 +475,21 @@ export interface Backend {
   overlayShowRecap(show: boolean): Promise<OverlayView>;
   /** Starts the session's statistics over from now. */
   overlayResetSession(): Promise<void>;
+  // recipes: State also arrives as the "recipe" event.
+  /** Every PC game Pallago has a recipe for, and how far each is set up. */
+  recipes(): Promise<RecipeGame[]>;
+  /** The set-up checklist, checked against the game folder again. Rejects for an unknown id. */
+  recipeOpen(id: string): Promise<RecipeView>;
+  /** Uses this folder for the game; rejects with a sentence if it doesn't hold the game. */
+  recipeChooseFolder(id: string, path: string): Promise<RecipeView>;
+  /** Downloads and checks what setup needs, and says what it will do; writes nothing. */
+  recipePrepare(id: string): Promise<RecipePlan>;
+  /** Sets the game up once the player has confirmed the plan. */
+  recipeInstall(id: string): Promise<RecipeView>;
+  /** Puts the game folder back as it was before setup. */
+  recipeRemove(id: string): Promise<RecipeRemoval>;
+  /** Starts the game, then joins Pallago's tracker to the same slot. `address` may be a room link. */
+  recipePlay(id: string, address: string, slot: string, password: string): Promise<RecipeView>;
 
   /** Subscribe to snapshots; returns an unsubscribe function. */
   onEvent(handler: (event: PallagoEvent) => void): () => void;
@@ -531,3 +548,42 @@ export interface OverlayView {
   /** Preview's fake events are playing. */
   previewing: boolean;
 }
+
+// recipes:
+// ---------- PC game recipes ----------
+
+export type RecipeStatus =
+  | { kind: "notFound" } | { kind: "found" } | { kind: "setUpAgain" } | { kind: "ready" }
+  | { kind: "mismatch"; message: string } | { kind: "unsupported" };
+
+export interface RecipeGame { id: string; game: string; status: RecipeStatus }
+
+export interface RecipeRow { kind: "folder" | "loader" | "mod"; done: boolean; title: string; detail: string }
+
+export interface RecipeView {
+  id: string; game: string; status: RecipeStatus;
+  /** The game folder, once found or chosen. */
+  folder: string | null;
+  rows: RecipeRow[];
+  /** The room Play suggests; "" when none. */
+  address: string; slot: string;
+  /** What to do in the game with the room's details. */
+  note: string;
+  /** The player types the room's details into the game. */
+  manual: boolean;
+  /** Downloading, setting up or removing: a few words for the spinner. */
+  busy: string | null;
+  error: string | null;
+  /** The game Play started is still running. */
+  running: boolean;
+  /** Pallago has a record of a setup here, so Remove setup is offered. */
+  setUp: boolean;
+}
+
+export interface RecipeRunView { program: string; release: string; args: string[] }
+
+export interface RecipePlan { folder: string; add: string[]; replace: string[]; runs: RecipeRunView[]; notes: string[] }
+
+export interface RecipeLeft { path: string; why: string }
+
+export interface RecipeRemoval { removed: string[]; restored: string[]; left: RecipeLeft[]; problem: string | null }

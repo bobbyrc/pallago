@@ -101,6 +101,14 @@ function tauriBackend(): Backend {
     overlayPreview: () => c("overlayPreview"),
     overlayShowRecap: (show) => c("overlayShowRecap", { show }),
     overlayResetSession: () => c("overlayResetSession"),
+    // recipes:
+    recipes: () => c("recipes"),
+    recipeOpen: (id) => c("recipeOpen", { id }),
+    recipeChooseFolder: (id, path) => c("recipeChooseFolder", { id, path }),
+    recipePrepare: (id) => c("recipePrepare", { id }),
+    recipeInstall: (id) => c("recipeInstall", { id }),
+    recipeRemove: (id) => c("recipeRemove", { id }),
+    recipePlay: (id, address, slot, password) => c("recipePlay", { id, address, slot, password }),
     onEvent(handler) {
       // Every event arrives on one Tauri event, `pallago`, with the serialized `{kind, value}` as payload.
       const stop = listen<PallagoEvent>("pallago", (e) => handler(e.payload));
