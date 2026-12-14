@@ -1,0 +1,80 @@
+{
+  "format": 1,
+  "id": "stardew-valley",
+  "game": "Stardew Valley",
+  "world": "7.*",
+  "find": {
+    "steam_app": 413150,
+    "marker": {
+      "macos": "Contents/MacOS/Stardew Valley.dll",
+      "windows": "Stardew Valley.dll",
+      "linux": "Stardew Valley.dll"
+    }
+  },
+  "loader": {
+    "version_file": {
+      "macos": "game:Contents/MacOS/StardewModdingAPI.dll",
+      "windows": "game:StardewModdingAPI.dll",
+      "linux": "game:StardewModdingAPI.dll"
+    },
+    "minimum": "3.0.0"
+  },
+  "downloads": {
+    "smapi": {
+      "url": "https://github.com/Pathoschild/SMAPI/releases/download/4.5.2/SMAPI-4.5.2-installer.zip",
+      "size": 41889142,
+      "sha256": "dd01ddca7b566bfe0d3b3d2d03833496abc56c53da976241f2ab443f5484acc4"
+    },
+    "mod": {
+      "url": "https://github.com/agilbert1412/StardewArchipelago/releases/download/7.4.28/StardewArchipelago.7.4.28.zip",
+      "size": 24336838,
+      "sha256": "93eec68e844714ce453c1f8e1acebbf5222765b43cf8a074d085d149ec39c75d"
+    }
+  },
+  "steps": [
+    { "do": "unpack", "part": "loader", "from": "smapi", "into": "data:smapi" },
+    {
+      "do": "run",
+      "part": "loader",
+      "program": {
+        "macos": "data:smapi/SMAPI 4.5.2 installer/internal/macOS/SMAPI.Installer",
+        "windows": "data:smapi/SMAPI 4.5.2 installer/internal/windows/SMAPI.Installer.exe",
+        "linux": "data:smapi/SMAPI 4.5.2 installer/internal/linux/SMAPI.Installer"
+      },
+      "args": {
+        "macos": ["--install", "--game-path", "{game}/Contents/MacOS", "--no-prompt"],
+        "windows": ["--install", "--game-path", "{game}", "--no-prompt"],
+        "linux": ["--install", "--game-path", "{game}", "--no-prompt"]
+      }
+    },
+    {
+      "do": "unpack",
+      "part": "mod",
+      "from": "mod",
+      "into": { "macos": "game:Contents/MacOS/Mods", "windows": "game:Mods", "linux": "game:Mods" }
+    }
+  ],
+  "undo_run": {
+    "program": {
+      "macos": "data:smapi/SMAPI 4.5.2 installer/internal/macOS/SMAPI.Installer",
+      "windows": "data:smapi/SMAPI 4.5.2 installer/internal/windows/SMAPI.Installer.exe",
+      "linux": "data:smapi/SMAPI 4.5.2 installer/internal/linux/SMAPI.Installer"
+    },
+    "args": {
+      "macos": ["--uninstall", "--game-path", "{game}/Contents/MacOS", "--no-prompt"],
+      "windows": ["--uninstall", "--game-path", "{game}", "--no-prompt"],
+      "linux": ["--uninstall", "--game-path", "{game}", "--no-prompt"]
+    }
+  },
+  "launch": {
+    "program": {
+      "macos": "game:Contents/MacOS/StardewModdingAPI",
+      "windows": "game:StardewModdingAPI.exe",
+      "linux": "game:StardewModdingAPI"
+    }
+  },
+  "connect": {
+    "how": "manual",
+    "note": "Create a new farm, then enter these on the character screen."
+  }
+}

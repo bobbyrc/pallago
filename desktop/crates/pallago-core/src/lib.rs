@@ -24,6 +24,9 @@ mod settings;
 // overlay:
 pub mod overlay;
 pub mod overlay_server;
+// recipes:
+pub mod recipe;
+pub mod recipe_setup;
 
 #[cfg(test)]
 pub(crate) mod testing;
