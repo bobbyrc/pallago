@@ -418,3 +418,13 @@ and `Goal`.
   seconds; a lost login leaves the id saved for the next start to cancel.
 - The event stream re-reads the channel's latest prediction after every subscribe, so a
   prediction someone else is running when pallago starts counts as running.
+- Only a read of pallago's own prediction, by its id, can finish it. A read of the channel's latest
+  prediction that shows another id, or none, does not: a stale read must not end pallago's record
+  while its prediction is still open at Twitch. When the event stream is ready, the service reads
+  the latest prediction and also pallago's own by id.
+- Opening the event stream's socket times out after 10 seconds, on the first connect and on a
+  move to a reconnect URL, so a hung connect falls into the normal back-off instead of stalling.
+- While no account is connected, the saved id of pallago's open prediction is kept. When the login
+  comes back (at start or after a new device login), that prediction is cancelled at once.
+- The end event and a read both count: if Twitch reports pallago's prediction resolved or
+  canceled by someone else, pallago records it as ended at Twitch and does not end it again.
