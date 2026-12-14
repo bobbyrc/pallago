@@ -37,6 +37,11 @@ re-litigate one.
 - `helper/availability_helper.py` speaks newline-delimited JSON on stdin and stdout.
   `helper/adapters.py` turns slot data into one game's options.
 - `packaging/` builds the Python runtime, the per-OS installers, and signs and notarizes them.
+<!-- overlay: -->
+- `overlay.rs` folds the session into the stream overlay's state and feed events; `overlay_server.rs`
+  serves the widget pages and the feed on 127.0.0.1. The pages are `desktop/ui/overlay.html` and
+  `desktop/ui/src/overlay/` (themes and their contract: its `README.md`); the feed is
+  `docs/overlay-feed.md`.
 
 ## Behaviour that is easy to break
 
@@ -76,6 +81,11 @@ re-litigate one.
 - **Real-game runs on the Mac** read the user's ROM and never copy or commit it. A run that must
   change the user's RetroArch config needs the user's approval, a backup, and a byte-identical
   restore checked by checksum afterwards.
+<!-- overlay: -->
+- **The overlay server binds 127.0.0.1 only, checks the `Host` header and sends no CORS headers.**
+  Keep all three; they are what keeps websites out. Nothing listens until the streamer turns it on.
+- **In development the overlay pages come from `desktop/ui/dist`** (Tauri's asset resolver reads it
+  when `devUrl` is set), so run `npm run build` before trying the overlay in `mise run app`.
 
 ## Conventions
 
