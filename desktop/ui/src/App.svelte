@@ -27,6 +27,9 @@
   import AdvancedMenu from "./lib/AdvancedMenu.svelte";
   import PlayAlone from "./screens/PlayAlone.svelte";
   import Starting from "./screens/Starting.svelte";
+  // twitch-screen:
+  import Twitch from "./screens/Twitch.svelte";
+  import { backLabel } from "./lib/routing";
   // polish:
   import { fade, fly } from "svelte/transition";
   import Celebration from "./lib/Celebration.svelte";
@@ -52,6 +55,8 @@
     recipe: { kind: "recipe", id: "stardew-valley" },
     // flows:
     solo: { kind: "solo" },
+    // twitch-screen:
+    twitch: { kind: "twitch" },
   };
 
   let session = $state<SessionView | null>(null);
@@ -167,7 +172,7 @@
           <Community {backend} {shell} file={destination.file} onDone={() => (destination = { kind: "library" })} />
         {/key}
       {:else if destination.kind === "overlay"}
-        <Overlay {backend} {shell} onDone={back} />
+        <Overlay {backend} {shell} onDone={back} backLabel={backLabel(status)} />
       <!-- recipes: -->
       {:else if destination.kind === "recipe"}
         <Recipe {backend} {shell} id={destination.id} onDone={() => (destination = { kind: "library" })} />
@@ -178,12 +183,16 @@
           onLibrary={() => (destination = { kind: "library" })} />
       {:else if destination.kind === "starting"}
         <Starting {backend} {shell} id={destination.id} fromSolo={destination.fromSolo} onDone={back} onTracker={() => (destination = null)} />
+      <!-- twitch-screen: -->
+      {:else if destination.kind === "twitch"}
+        <Twitch {backend} {shell} onDone={back} backLabel={backLabel(status)} />
       {:else}
         <Play {backend} {shell} path={destination.path} onDone={back} />
       {/if}
     {:else if which === "tracker" && session}
       <div class="tracker-window">
-        <Sidebar {session} {section} {unread} onSection={(s) => (section = s)} onDisconnect={() => backend.disconnect()} />
+        <Sidebar {session} {section} {unread} onSection={(s) => (section = s)} onDisconnect={() => backend.disconnect()}
+          onOpen={(d) => (destination = d)} />
         {#if section === "items"}
           <Items items={session.items} />
         {:else if section === "hints"}

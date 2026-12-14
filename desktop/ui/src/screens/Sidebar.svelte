@@ -2,10 +2,12 @@
   import type { SessionView } from "../lib/api";
   import Pill from "../lib/Pill.svelte";
   import Tile from "../lib/Tile.svelte";
-  import type { Section } from "../lib/routing";
+  import type { Destination, Section } from "../lib/routing";
 
-  let { session, section, unread, onSection, onDisconnect }: {
+  let { session, section, unread, onSection, onDisconnect, onOpen }: {
     session: SessionView; section: Section; unread: number; onSection: (s: Section) => void; onDisconnect: () => void;
+    // twitch-screen: opens a stream screen over the tracker.
+    onOpen: (d: Destination) => void;
   } = $props();
 
   const itemCount = $derived(session.items.reduce((n, i) => n + i.count, 0));
@@ -53,6 +55,12 @@
     {/if}
   </button>
   <div class="spacer"></div>
+  <!-- twitch-screen: the stream screens, reachable while in a room on every OS. -->
+  <div class="group" role="group" aria-labelledby="stream-group">
+    <div class="group-label" id="stream-group">Stream</div>
+    <button class="plain entry" onclick={() => onOpen({ kind: "overlay" })}>Stream overlay</button>
+    <button class="plain entry" onclick={() => onOpen({ kind: "twitch" })}>Twitch</button>
+  </div>
   <div class="status" role="status">
     <div class="state"><span class="dot" style:background={dot}></span>{statusLabel}</div>
     <button class="plain disconnect" onclick={onDisconnect}>Disconnect</button>
@@ -77,6 +85,9 @@
   .on .badge { color: var(--sidebar-text); }
   .unread { width: 7px; height: 7px; border-radius: 50%; background: var(--sidebar-muted); }
   .spacer { flex: 1; min-height: 120px; }
+  /* twitch-screen: */
+  .group { display: flex; flex-direction: column; gap: 2px; padding-bottom: 10px; }
+  .group-label { padding: 0 10px 4px; font-size: 11px; color: var(--sidebar-muted); }
   .status {
     font-size: 12px; padding: 10px; border-radius: 12px; background: var(--status-card);
     border: 1px solid var(--status-border); display: flex; flex-direction: column; gap: 4px;

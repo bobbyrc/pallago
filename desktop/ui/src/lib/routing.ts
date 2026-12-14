@@ -17,7 +17,9 @@ export type Destination =
   | { kind: "recipe"; id: string }
   // flows: Play by myself's first two steps, and the Play step that starts a game (fromSolo: it came from there).
   | { kind: "solo" }
-  | { kind: "starting"; id: string; fromSolo: boolean };
+  | { kind: "starting"; id: string; fromSolo: boolean }
+  // twitch-screen:
+  | { kind: "twitch" };
 
 // chat:
 /** The tracker window's middle pane, picked in the sidebar. */
@@ -41,3 +43,7 @@ export function afterStatusChange(destination: Destination | null, before: Conne
 // polish:
 /** Home's cards stay one equal row up to five; past that they fall into two even rows (six is three and three). */
 export const homeColumns = (cards: number) => (cards <= 5 ? cards : Math.ceil(cards / 2));
+
+// twitch-screen:
+/** A screen opened over the tracker goes back to it, so its back control says Back there and Home elsewhere. */
+export const backLabel = (status: ConnectionStatus) => (inRoom(status) ? "Back" : "Home");

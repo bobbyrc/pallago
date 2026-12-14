@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { afterStatusChange, screenFor, type Destination } from "../src/lib/routing";
+// twitch-screen:
+import { backLabel } from "../src/lib/routing";
 import { relativeTime } from "../src/lib/time";
 import { emeraldSession } from "../src/lib/fake/sample";
 import { isPatchFile, playerNameProblem } from "../src/lib/fake/fake";
@@ -30,6 +32,30 @@ describe("routing rule", () => {
     expect(afterStatusChange({ kind: "playerFile" }, connecting, connected)).toEqual({ kind: "playerFile" });
     expect(afterStatusChange(join, reconnecting, connected)).toBe(join);
     expect(afterStatusChange(join, idle, connecting)).toBe(join);
+  });
+});
+
+// twitch-screen: the stream screens open over the tracker and go back to it.
+describe("stream screens from the tracker", () => {
+  const stream: Destination[] = [{ kind: "overlay" }, { kind: "twitch" }];
+  it("open over the tracker and go back to it", () => {
+    for (const d of stream) {
+      expect(screenFor(d, connected)).toBe("destination");
+      expect(screenFor(d, reconnecting)).toBe("destination");
+    }
+    expect(screenFor(null, connected)).toBe("tracker");
+  });
+  it("stay open through a drop and a reconnect", () => {
+    for (const d of stream) {
+      expect(afterStatusChange(d, connected, reconnecting)).toBe(d);
+      expect(afterStatusChange(d, reconnecting, connected)).toBe(d);
+    }
+  });
+  it("label the back control Back in a room and Home out of one", () => {
+    expect(backLabel(connected)).toBe("Back");
+    expect(backLabel(reconnecting)).toBe("Back");
+    expect(backLabel(idle)).toBe("Home");
+    expect(backLabel(connecting)).toBe("Home");
   });
 });
 

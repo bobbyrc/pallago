@@ -215,6 +215,8 @@ button, input, select { font: inherit; color: inherit; }
 .pair-player-file { --c: var(--green); --c2: var(--lime); }
 .pair-library { --c: var(--violet); --c2: var(--blue); }
 .pair-overlay { --c: var(--pink); --c2: var(--orange); }
+/* twitch-screen: */
+.pair-twitch { --c: var(--violet); --c2: var(--pink); }
 
 /* Hover, press and focus for the shared controls. The focus ring above stays as it is. */
 .accent-button {

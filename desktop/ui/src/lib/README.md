@@ -30,8 +30,9 @@ pair (Tile, LiftCard, particles' callers) reads those.
 | `pair-player-file` | green, lime | Player file, the drop zone chip |
 | `pair-library` | violet, blue | Library |
 | `pair-overlay` | pink, orange | Stream overlay |
+| `pair-twitch` | violet, pink | Twitch |
 
-Free for the next destination: cyan with lime, gold with pink, pink with violet. Add a class next to
+Free for the next destination: cyan with lime, gold with pink. Add a class next to
 the others; do not reuse a pair, so each place keeps its own colour.
 
 ## Shared parts

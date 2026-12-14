@@ -51,6 +51,7 @@ The Twitch predictions have 17 scenarios, all named `twitch…`: `twitchNotSetUp
 `twitchDisconnected` (any other scenario is disconnected too), `twitchConnectFailed`, `twitchWaiting`, `twitchConnected`,
 `twitchNotAffiliate`, `twitchNeedsReconnect`, `twitchSignedOut`, `twitchStarting`, `twitchBetting`,
 `twitchCounting`, `twitchEnding`, `twitchWhoSends`, `twitchRecent`, `twitchBusy` and `twitchPaused`.
+twitch-screen: open the Twitch screen with `screen=twitch`.
 
 Join behaves by what is typed: a link whose room id contains `missing` is not found, a bare
 `host:port` asks for a name, and any name other than Bridge or Mara is refused.
