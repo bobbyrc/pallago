@@ -121,6 +121,15 @@ function tauriBackend(): Backend {
     twitchSetAuto: (question, on) => c("twitchSetAuto", { question, on }),
     twitchSetSettings: (settings) => c("twitchSetSettings", { settings }),
     twitchPause: (paused) => c("twitchPause", { paused }),
+    // flows:
+    games: () => c("games"),
+    gameNew: (game, recipe, name, values) => c("gameNew", { game, recipe, name, values }),
+    gameStart: (id) => c("gameStart", { id }),
+    gameAnswer: (yes) => c("gameAnswer", { yes }),
+    gameCancel: () => c("gameCancel"),
+    gameForget: (id) => c("gameForget", { id }),
+    gameStartView: () => c("gameStartView"),
+    gameSaveSettings: (id, path) => c("gameSaveSettings", { id, path }),
     onEvent(handler) {
       // Every event arrives on one Tauri event, `pallago`, with the serialized `{kind, value}` as payload.
       const stop = listen<PallagoEvent>("pallago", (e) => handler(e.payload));
@@ -139,7 +148,9 @@ function tauriShell(): Shell {
       return paths(await invoke("plugin:dialog|open", { options: { title, filters, multiple, directory: false } }));
     },
     async pickSavePath(title, suggestedName) {
-      const picked = await invoke<string | null>("plugin:dialog|save", { options: { title, defaultPath: suggestedName } });
+      // flows: issue #34, the dialog starts in Documents, not the folder last used.
+      const defaultPath = await invoke<string>("default_save_path", { name: suggestedName }).catch(() => suggestedName);
+      const picked = await invoke<string | null>("plugin:dialog|save", { options: { title, defaultPath } });
       return picked ?? null;
     },
     async openLink(url) {

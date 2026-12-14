@@ -17,6 +17,8 @@ use pallago_core::seams::OverlayAssets;
 use pallago_core::api::{RecipeGame, RecipePlan, RecipeRemoval, RecipeView};
 // twitch:
 use pallago_core::api::{PredictionSettings, TwitchQuestion, TwitchView};
+// flows:
+use pallago_core::api::{SavedGame, StartView};
 use pallago_core::{App, AppOptions};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -518,6 +520,64 @@ async fn twitch_pause(app: State<'_, App>, paused: bool) -> Result<TwitchView, S
     Ok(app.twitch_pause(paused).await)
 }
 
+// flows:
+#[tauri::command]
+async fn games(app: State<'_, App>) -> Result<Vec<SavedGame>, String> {
+    Ok(app.games().await)
+}
+
+#[tauri::command]
+async fn game_new(
+    app: State<'_, App>,
+    game: String,
+    recipe: Option<String>,
+    name: String,
+    values: Map<String, Value>,
+) -> Result<SavedGame, String> {
+    app.game_new(game, recipe, name, values).await
+}
+
+#[tauri::command]
+async fn game_start(app: State<'_, App>, id: String) -> Result<(), String> {
+    app.game_start(id).await
+}
+
+#[tauri::command]
+async fn game_answer(app: State<'_, App>, yes: bool) -> Result<(), String> {
+    app.game_answer(yes).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn game_cancel(app: State<'_, App>) -> Result<(), String> {
+    app.game_cancel().await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn game_forget(app: State<'_, App>, id: String) -> Result<(), String> {
+    app.game_forget(id).await
+}
+
+#[tauri::command]
+async fn game_start_view(app: State<'_, App>) -> Result<Option<StartView>, String> {
+    Ok(app.game_start_view().await)
+}
+
+#[tauri::command]
+async fn game_save_settings(app: State<'_, App>, id: String, path: String) -> Result<(), String> {
+    app.game_save_settings(id, path).await
+}
+
+/// flows: issue #34: the save dialog starts in Documents, not in whatever folder was used last.
+#[tauri::command]
+fn default_save_path(app: AppHandle, name: String) -> String {
+    match app.path().document_dir() {
+        Ok(dir) => dir.join(&name).to_string_lossy().into_owned(),
+        Err(_) => name,
+    }
+}
+
 /// The overlay pages from the files the app bundles (in dev, Tauri reads `ui/dist` instead, so
 /// run `npm run build` there first).
 struct BundledPages(AppHandle);
@@ -657,6 +717,16 @@ fn main() {
             twitch_set_auto,
             twitch_set_settings,
             twitch_pause,
+            // flows:
+            games,
+            game_new,
+            game_start,
+            game_answer,
+            game_cancel,
+            game_forget,
+            game_start_view,
+            game_save_settings,
+            default_save_path,
         ])
         .setup(|app| {
             let data_dir = pallago_core::platform::default_app_data_dir()
