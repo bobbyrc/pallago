@@ -1,7 +1,7 @@
 //! Versions before the lowercase rename kept settings in "Pallago"; this moves that folder to "pallago" once. Losing or hiding a user's settings is the one unacceptable outcome, so every doubt keeps the old folder.
 
 use serde_json::{Map, Value};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -15,15 +15,8 @@ pub fn adopt_legacy(old: &Path, new: &Path) -> PathBuf {
 fn adopt_with(old: &Path, new: &Path, rename: impl Fn(&Path, &Path) -> io::Result<()>) -> PathBuf {
     // Exact names, not `exists()`: on a case-insensitive file system "Pallago" and "pallago" are
     // both found by `exists()` even when only one is really there.
-    let names = match old.parent().map(fs::read_dir) {
-        Some(Ok(entries)) => match entries
-            .map(|entry| entry.map(|e| e.file_name()))
-            .collect::<io::Result<Vec<_>>>()
-        {
-            Ok(names) => names,
-            Err(_) => return fallback(old, new),
-        },
-        _ => return fallback(old, new),
+    let Some(names) = old.parent().and_then(names_in) else {
+        return fallback(old, new);
     };
     let listed = |name: Option<&OsStr>| names.iter().any(|n| Some(n.as_os_str()) == name);
     let has_old = listed(old.file_name());
@@ -52,6 +45,25 @@ fn adopt_with(old: &Path, new: &Path, rename: impl Fn(&Path, &Path) -> io::Resul
     }
     match rename(old, new) {
         Err(e) => {
+            // Another launch may have moved the folder between our check and our rename.
+            // Exact names again: `is_dir()` cannot tell "Pallago" from "pallago" on case-insensitive disks.
+            let moved_elsewhere = old.parent().and_then(names_in).is_some_and(|names| {
+                let listed =
+                    |name: Option<&OsStr>| names.iter().any(|n| Some(n.as_os_str()) == name);
+                !listed(old.file_name()) && listed(new.file_name())
+            });
+            if moved_elsewhere {
+                log(
+                    new,
+                    &format!(
+                        "{} was already moved to {}; using {}",
+                        old.display(),
+                        new.display(),
+                        new.display()
+                    ),
+                );
+                return new.to_path_buf();
+            }
             log(
                 old,
                 &format!(
@@ -64,7 +76,32 @@ fn adopt_with(old: &Path, new: &Path, rename: impl Fn(&Path, &Path) -> io::Resul
             old.to_path_buf()
         }
         Ok(()) => {
-            rewrite_settings(&new.join("settings.json"), old, new);
+            if !rewrite_settings(&new.join("settings.json"), old, new) {
+                // Old paths would be left in settings.json, so put the folder back.
+                return match rename(new, old) {
+                    Ok(()) => {
+                        log(
+                            old,
+                            &format!(
+                                "couldn't update settings.json after moving; moved {} back to {}",
+                                new.display(),
+                                old.display()
+                            ),
+                        );
+                        old.to_path_buf()
+                    }
+                    Err(e) => {
+                        log(
+                            new,
+                            &format!(
+                                "couldn't update settings.json or move {} back ({e})",
+                                new.display()
+                            ),
+                        );
+                        new.to_path_buf()
+                    }
+                };
+            }
             log(
                 new,
                 &format!("moved {} to {}", old.display(), new.display()),
@@ -74,13 +111,25 @@ fn adopt_with(old: &Path, new: &Path, rename: impl Fn(&Path, &Path) -> io::Resul
     }
 }
 
-/// When the parent folder cannot be listed: keep the old folder if it is there.
+/// When the parent folder cannot be listed: use the folder with the newer settings.json, never a
+/// missing one.
 fn fallback(old: &Path, new: &Path) -> PathBuf {
-    if old.is_dir() {
-        old.to_path_buf()
-    } else {
-        new.to_path_buf()
+    if !old.is_dir() {
+        return new.to_path_buf();
     }
+    if new.is_dir() && settings_time(old) <= settings_time(new) {
+        return new.to_path_buf();
+    }
+    old.to_path_buf()
+}
+
+/// The exact file names in `parent`, or None when it cannot be listed.
+fn names_in(parent: &Path) -> Option<Vec<OsString>> {
+    fs::read_dir(parent)
+        .ok()?
+        .map(|entry| entry.map(|e| e.file_name()))
+        .collect::<io::Result<Vec<_>>>()
+        .ok()
 }
 
 fn settings_time(dir: &Path) -> Option<SystemTime> {
@@ -90,9 +139,10 @@ fn settings_time(dir: &Path) -> Option<SystemTime> {
 }
 
 /// settings.json stores absolute paths into the data folder, so point them at the new folder.
-fn rewrite_settings(file: &Path, old: &Path, new: &Path) {
+/// Returns false only when the rewrite could not be saved, so the caller can undo the move.
+fn rewrite_settings(file: &Path, old: &Path, new: &Path) -> bool {
     let Ok(bytes) = fs::read(file) else {
-        return;
+        return true;
     };
     let mut value: Value = match serde_json::from_slice(&bytes) {
         Ok(value) => value,
@@ -104,17 +154,21 @@ fn rewrite_settings(file: &Path, old: &Path, new: &Path) {
                     file.display()
                 ),
             );
-            return;
+            return true;
         }
     };
     if !rewrite_value(&mut value, old, new) {
-        return;
+        return true;
     }
-    if let Err(e) = write_atomic(file, &value) {
-        log(
-            new,
-            &format!("couldn't update the paths in {} ({e})", file.display()),
-        );
+    match write_atomic(file, &value) {
+        Ok(()) => true,
+        Err(e) => {
+            log(
+                new,
+                &format!("couldn't update the paths in {} ({e})", file.display()),
+            );
+            false
+        }
     }
 }
 
@@ -409,6 +463,84 @@ mod tests {
         assert_eq!(
             moved(&exact, &old, &new),
             Some(new.to_string_lossy().into_owned())
+        );
+    }
+
+    #[test]
+    fn rename_lost_to_another_launch_uses_new() {
+        let base = temp_dir("data-folder-rename-lost");
+        let (old, new) = (base.join("Pallago"), base.join("pallago"));
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("settings.json"), "{}").unwrap();
+        let chosen = adopt_with(&old, &new, |a, b| {
+            fs::rename(a, b)?;
+            Err(io::Error::other("raced"))
+        });
+        assert_eq!(chosen, new);
+        assert!(new.join("settings.json").exists());
+    }
+
+    #[test]
+    fn fallback_prefers_newer_settings() {
+        let base = temp_dir("data-folder-fallback-new-older");
+        if !case_sensitive(&base) {
+            eprintln!("skipped: case-insensitive file system");
+            return;
+        }
+        let (old, new) = (base.join("Pallago"), base.join("pallago"));
+        fs::create_dir_all(&old).unwrap();
+        fs::create_dir_all(&new).unwrap();
+        fs::write(old.join("settings.json"), "old").unwrap();
+        fs::write(new.join("settings.json"), "new").unwrap();
+        age(&new.join("settings.json"));
+        assert_eq!(fallback(&old, &new), old);
+
+        let base = temp_dir("data-folder-fallback-old-older");
+        let (old, new) = (base.join("Pallago"), base.join("pallago"));
+        fs::create_dir_all(&old).unwrap();
+        fs::create_dir_all(&new).unwrap();
+        fs::write(old.join("settings.json"), "old").unwrap();
+        fs::write(new.join("settings.json"), "new").unwrap();
+        age(&old.join("settings.json"));
+        assert_eq!(fallback(&old, &new), new);
+    }
+
+    #[test]
+    fn fallback_with_one_folder_or_none() {
+        let base = temp_dir("data-folder-fallback-only-old");
+        let (old, new) = (base.join("Pallago"), base.join("pallago"));
+        fs::create_dir_all(&old).unwrap();
+        if case_sensitive(&base) {
+            assert_eq!(fallback(&old, &new), old);
+        } else {
+            eprintln!("skipped: case-insensitive file system");
+        }
+
+        let base = temp_dir("data-folder-fallback-none");
+        let (old, new) = (base.join("Pallago"), base.join("pallago"));
+        assert_eq!(fallback(&old, &new), new);
+    }
+
+    #[test]
+    fn failed_settings_rewrite_moves_the_folder_back() {
+        let base = temp_dir("data-folder-rewrite-fails");
+        let (old, new) = (base.join("Pallago"), base.join("pallago"));
+        fs::create_dir_all(&old).unwrap();
+        let rom = old
+            .join("roms")
+            .join("a.gba")
+            .to_string_lossy()
+            .into_owned();
+        let settings = json!({"roms": {"k": rom}}).to_string();
+        fs::write(old.join("settings.json"), &settings).unwrap();
+        // A directory where the temp file goes makes write_atomic fail on every OS.
+        fs::create_dir(old.join("settings.json.tmp")).unwrap();
+
+        assert_eq!(adopt_with(&old, &new, |a, b| fs::rename(a, b)), old);
+        assert_eq!(names(&base), ["Pallago"]);
+        assert_eq!(
+            fs::read_to_string(old.join("settings.json")).unwrap(),
+            settings
         );
     }
 }
