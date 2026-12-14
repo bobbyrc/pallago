@@ -565,6 +565,18 @@ export const states: State[] = [
       await p.getByLabel("Player name").fill("WWWWWWWWWWWWWWWW");
       await expect(p.getByText("What you need to do to finish.")).toBeVisible();
     } },
+
+  // polish-room: the room with the longest names, for the geometry and contrast checks.
+  { name: "tracker-long", query: "screen=tracker&scenario=long",
+    reach: async (p) => {
+      await p.getByText("All", { exact: true }).click();
+      await p.locator(".region").nth(1).click();
+      await expect(p.locator(".check").first()).toBeVisible();
+    } },
+  { name: "tracker-items-long", query: "screen=tracker&scenario=long",
+    reach: async (p) => { await p.getByRole("button", { name: /^Items/ }).click(); await expect(p.getByText("PROGRESSION")).toBeVisible(); } },
+  { name: "tracker-hints-long", query: "screen=tracker&scenario=long",
+    reach: async (p) => { await p.getByRole("button", { name: /^Hints/ }).click(); await expect(p.getByText("FOR OTHERS")).toBeVisible(); } },
 ];
 
 // twitch-screen: what each Twitch scenario must show before its screenshot.
