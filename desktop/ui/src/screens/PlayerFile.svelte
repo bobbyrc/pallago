@@ -1,10 +1,13 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import type { Backend, JsonValue, OptionsLayout, Shell } from "../lib/api";
   import Icon from "../lib/Icon.svelte";
   import OptionsEditor from "../lib/OptionsEditor.svelte";
   import { valuesOf } from "../lib/options";
   import Spinner from "../lib/Spinner.svelte";
+  import Tile from "../lib/Tile.svelte";
+  import { fade } from "svelte/transition";
+  import { ms, shake, BASE } from "../lib/motion";
 
   // Makes a player settings file ("YAML") for a host: pick a game, choose a name, adjust options, save.
   let { backend, shell, onDone }: { backend: Backend; shell: Shell; onDone: () => void } = $props();
@@ -23,6 +26,9 @@
   let problem = $state("");
   let savedTo = $state<string | null>(null);
   let copied = $state(false);   // the Copied line replaces the saved line until the next edit or save
+  // polish-setup: a new problem shakes the Save button once.
+  let saveButton = $state<HTMLElement>();
+  $effect(() => { if (problem) shake(untrack(() => saveButton)); });
 
   onMount(loadGames);
 
@@ -111,7 +117,7 @@
 
 <svelte:window onkeydown={keydown} />
 
-<div class="player-file">
+<div class="player-file pair-player-file">
   <nav class="games" aria-labelledby="games-heading">
     <h2 id="games-heading" class="rounded">Your game</h2>
     <div class="search">
@@ -136,7 +142,10 @@
   <section class="main" aria-labelledby="file-heading">
     <header class="head">
       <button class="plain back" onclick={onDone}><Icon name="chevronLeft" size={12} /> Home</button>
-      <h1 id="file-heading" class="rounded">Make your player file</h1>
+      <div class="title-row">
+        <Tile size={36} radius={11}><Icon name="doc" size={15} /></Tile>
+        <h1 id="file-heading" class="rounded">Make your player file</h1>
+      </div>
       <p class="small muted">The host of a game asks each player for one of these. It tells Archipelago which game you're playing and how you'd like it set up.</p>
     </header>
     {#if game}
@@ -156,7 +165,9 @@
           {#if optionsError}
             <p class="small hint">{optionsError}</p>
           {:else if layout && layout.game === game}
-            <OptionsEditor {layout} bind:changes bind:moreOpen={showMore} onedit={() => (copied = false)} />
+            <div class="editor" in:fade={{ duration: ms(BASE) }}>
+              <OptionsEditor {layout} bind:changes bind:moreOpen={showMore} onedit={() => (copied = false)} />
+            </div>
           {:else}
             <p class="row small muted"><Spinner label="Loading options" /> Loading options…</p>
           {/if}
@@ -164,14 +175,14 @@
       </div>
       <footer class="footer">
         <p class="status small">
-          {#if problem}<span class="hint">{problem}</span>
-          {:else if copied}<span class="muted">Copied. Paste it to your host.</span>
-          {:else if savedTo}<span class="muted">Saved to {tilde(savedTo)}. Send it to your host.</span>{/if}
+          {#if problem}<span class="hint" in:fade={{ duration: ms(BASE) }}>{problem}</span>
+          {:else if copied}<span class="muted" in:fade={{ duration: ms(BASE) }}>Copied. Paste it to your host.</span>
+          {:else if savedTo}<span class="muted" in:fade={{ duration: ms(BASE) }}>Saved to {tilde(savedTo)}. Send it to your host.</span>{/if}
         </p>
         {#if busy}<Spinner label="Saving" />{/if}
         {#if savedTo}<button class="plain" onclick={() => savedTo && shell.showInFolder(savedTo)}>Show in folder</button>{/if}
         <button class="plain" disabled={!canMake} onclick={copy}>Copy</button>
-        <button class="accent-button" disabled={!canMake} onclick={save} aria-label="Save">Save…</button>
+        <button class="accent-button" bind:this={saveButton} disabled={!canMake} onclick={save} aria-label="Save">Save…</button>
       </footer>
     {:else}
       <p class="placeholder">Pick your game from the list to start.</p>
@@ -189,7 +200,7 @@
   .search:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
   .game-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; }
   .game { width: 100%; padding: 6px 10px; border-radius: 8px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .game.on { background: var(--sidebar-selection); color: var(--sidebar-text); font-weight: 600; }
+  .game.on { background: var(--sidebar-selection); color: var(--sidebar-text); font-weight: 600; box-shadow: inset 3px 0 0 var(--c2); }
   .none { padding: 6px 0; }
   .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .head { padding: 16px 22px; display: flex; flex-direction: column; gap: 3px; align-items: flex-start; border-bottom: 1px solid var(--separator); }
@@ -209,4 +220,16 @@
   .footer { flex: none; display: flex; align-items: center; gap: 10px; padding: 12px 22px; background: var(--title-bar); border-top: 1px solid var(--separator); }
   .status { flex: 1; min-width: 0; }
   .footer > .plain:disabled { opacity: 0.45; cursor: default; }
+  .head { background: linear-gradient(120deg, color-mix(in srgb, var(--c) 9%, transparent), transparent 55%); }
+  .title-row { display: flex; align-items: center; gap: 10px; }
+  .editor { display: flex; flex-direction: column; gap: 10px; }
+  .search { transition: border-color var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out); }
+  .search:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--separator)); }
+  .search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+  .game { transition: background-color var(--dur-base) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+  .game:hover:not(.on) { background: color-mix(in srgb, var(--text) 6%, transparent); }
+  .back, .footer > .plain { transition: color var(--dur-base) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+  .back:hover { color: var(--text); }
+  .footer > .plain:hover:not(:disabled) { color: var(--accent-text); }
+  .strong:hover { text-decoration: underline; text-underline-offset: 2px; }
 </style>

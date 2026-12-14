@@ -551,6 +551,20 @@ export const states: State[] = [
     } },
   { name: "home-friends", query: "screen=home&scenario=friendsPlayed",
     reach: (p) => expect(p.getByText(/^With friends/)).toBeVisible() },
+  // polish-setup: the longest names, to check the setup screens fit them.
+  { name: "join-long-names", query: "screen=join&scenario=longNames",
+    reach: async (p) => { await pickJoin(p, "https://archipelago.gg/room/aBcD123"); await p.getByRole("radio", { name: /WWWW/ }).check(); } },
+  { name: "host-long-names", query: "screen=host&scenario=longNames", reach: addFiles },
+  { name: "host-ready-long-names", query: "screen=host&scenario=longNames",
+    reach: async (p) => { await addFiles(p); await p.getByRole("button", { name: "Create game" }).click(); await expect(p.getByText("Your game is ready")).toBeVisible(); } },
+  { name: "play-long-names", query: "screen=play&scenario=longNames",
+    reach: (p) => expect(p.getByText(/^Your Yu-Gi-Oh!/)).toBeVisible() },
+  { name: "player-file-long-names", query: "screen=playerFile&scenario=longNames",
+    reach: async (p) => {
+      await p.getByRole("button", { name: /Yu-Gi-Oh! Ultimate/ }).click();
+      await p.getByLabel("Player name").fill("WWWWWWWWWWWWWWWW");
+      await expect(p.getByText("What you need to do to finish.")).toBeVisible();
+    } },
 ];
 
 // twitch-screen: what each Twitch scenario must show before its screenshot.

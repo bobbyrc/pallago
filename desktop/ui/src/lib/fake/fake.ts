@@ -225,6 +225,11 @@ export class Fake {
           if (room[2].toLowerCase().includes("missing")) {
             throw new Error("That room doesn't exist. Check the link with your host; old rooms are deleted after a while.");
           }
+          // polish-setup:
+          if (s === "longNames") {
+            return { target: `https://${room[1]}/room/${room[2]}`, address: "archipelago.gg:38281",
+              players: [{ name: LONG_NAME, game: LONG_GAME }, { name: "Mara", game: "A Link to the Past" }] } satisfies RoomLookup;
+          }
           const players = s === "single" ? [{ name: "Bridge", game: "Pokemon Emerald" }] : [
             { name: "Bridge", game: "Pokemon Emerald" },
             { name: "Mara", game: "A Link to the Past" },
@@ -264,6 +269,7 @@ export class Fake {
       async catalogGames() {
         await fake.wait(1, "catalog");
         if (s === "catalogError") throw new Error("pallago's copy of Archipelago isn't installed, so it can't make player files.");
+        if (s === "longNames") return [LONG_GAME, ...GAMES];   // polish-setup
         return GAMES;
       },
       async gameOptions(game) {
@@ -874,6 +880,8 @@ export class Fake {
           // friends:
           if (s === "friendUnknown") return ["/home/player/Downloads/Kirby.yaml"];
           if (s === "broken") return ["/home/player/Downloads/Bridge.yaml", "/home/player/Downloads/broken.yaml"];
+          // polish-setup:
+          if (s === "longNames") return [`/home/player/Downloads/${LONG_NAME}.yaml`, "/home/player/Downloads/Mara.yaml"];
           return ["/home/player/Downloads/Bridge.yaml", "/home/player/Downloads/Mara.yaml"].slice(0, multiple ? 2 : 1);
         }
         if (title.toLowerCase().includes("retroarch")) return ["/opt/RetroArch/retroarch"];
@@ -1185,6 +1193,11 @@ export function playerNameProblem(name: string): string | null {
 }
 
 const GAME_FOR: Record<string, string> = { Mara: "A Link to the Past", Sam: "Super Metroid" };
+// polish-setup: the longest names the setup screens must fit (scenario "longNames"). Archipelago caps a player
+// name at 16 characters; this is one of its longest game names.
+const LONG_NAME = "WWWWWWWWWWWWWWWW";
+const LONG_GAME = "Yu-Gi-Oh! Ultimate Masters: World Championship Tournament 2006";
+GAME_FOR[LONG_NAME] = LONG_GAME;
 
 function initialPlay(scenario: string, path: string): PlayView {
   const unsupported = scenario === "unsupported";
@@ -1194,6 +1207,8 @@ function initialPlay(scenario: string, path: string): PlayView {
     playerName: "Bridge",
     server: scenario === "noServer" ? "" : "archipelago.gg:38281",
   };
+  // polish-setup:
+  if (scenario === "longNames") Object.assign(patch, { game: LONG_GAME, playerName: LONG_NAME });
   const ready = ["ready", "launchFails", "launch", "retroarchClosed"].includes(scenario);
   const checklist: ChecklistItem[] = unsupported
     ? [{ row: "unsupported", done: false, title: `pallago can't start ${patch.game} yet`, detail: "You can still join the room to follow your checks." }]
