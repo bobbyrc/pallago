@@ -75,7 +75,7 @@ export function emeraldActivity(now: number): ActivityView[] {
     ["sent", "Ice Beam", "Mara", "useful"],
     ["received", "Potion", "Server", "other"],
     ["sent", "Hookshot", "Mara", "progression"],
-    ["received", "Rare Candy", "Mara", "progression"],
+    ["received", "Rare Candy", "Mara", "useful"],   // polish-room: as the Items sample classes it
   ];
   return entries.map(([kind, item, otherPlayer, itemKind], i) => ({
     id: entries.length - i, kind, item, otherPlayer, atMs: now - (i + 1) * 60_000, itemKind,
