@@ -1139,6 +1139,10 @@ pub struct Leftovers {
     pub before: BTreeMap<String, String>,
     /// The paths Remove found that `before` doesn't have; folders end with '/'.
     pub paths: Vec<String>,
+    /// Each of those paths' fingerprint entry when Remove found it: a file that changed since,
+    /// or was put there later, is never deleted.
+    #[serde(default)]
+    pub seen: BTreeMap<String, String>,
 }
 
 /// Puts the game folder back: Pallago's own files first, from its journal; then the recipe's
@@ -1156,7 +1160,10 @@ pub async fn remove(
         return out;
     }
     let Some(journal) = load_journal(&folders.data) else {
-        let _ = fs::remove_dir_all(&folders.data);
+        // An offer to delete leftovers waits for the player's answer.
+        if pending_leftovers(&folders.data).is_none() {
+            let _ = fs::remove_dir_all(&folders.data);
+        }
         return out;
     };
     // The journal's own game folder, which the player may have changed since in settings.
@@ -1192,10 +1199,15 @@ pub async fn remove(
                 .cloned()
                 .collect();
             if !paths.is_empty() {
+                let seen = paths
+                    .iter()
+                    .filter_map(|p| Some((p.clone(), after.get(p)?.clone())))
+                    .collect();
                 let record = Leftovers {
                     game: folders.game.clone(),
                     before,
                     paths,
+                    seen,
                 };
                 // The record goes first, so a crash leaves it or the whole data folder.
                 if save_record(&folders.data, LEFTOVERS, &record).is_ok() {
@@ -1269,8 +1281,9 @@ pub fn keep_leftovers(data: &Path) {
 }
 
 /// Deletes what the last Remove left over: only paths it listed that the fingerprint from before
-/// setup doesn't have, never through a link, then folders left empty. Then compares the folder
-/// again and drops the record.
+/// setup doesn't have and that are still as Remove found them, never through a link, then folders
+/// left empty. Then compares the folder again and drops the record, unless a file couldn't be
+/// deleted: then the record keeps just those, so the player can try again.
 pub fn delete_leftovers(data: &Path) -> Result<Removal, String> {
     let record = pending_leftovers(data).ok_or("Nothing is left over from setup.")?;
     // On a case-insensitive disk, "A" and "a" are one file: never delete a name the fingerprint
@@ -1280,16 +1293,22 @@ pub fn delete_leftovers(data: &Path) -> Result<Removal, String> {
         .keys()
         .map(|p| p.trim_end_matches('/').to_lowercase())
         .collect();
+    let now = fingerprint(&record.game);
     let mut paths = record.paths.clone();
     // Deepest first, so a folder's files go before it does.
     paths.sort_by(|a, b| b.cmp(a));
     let mut out = Removal::default();
+    let mut failed: Vec<String> = Vec::new();
     for path in &paths {
         let rel = path.trim_end_matches('/');
         if rel.is_empty()
             || check_rel(rel, false).is_err()
             || record.before.contains_key(path)
             || before_names.contains(&rel.to_lowercase())
+            || record
+                .seen
+                .get(path)
+                .is_none_or(|seen| now.get(path) != Some(seen))
         {
             continue;
         }
@@ -1307,11 +1326,36 @@ pub fn delete_leftovers(data: &Path) -> Result<Removal, String> {
         };
         if gone {
             out.removed.push(path.clone());
+        } else if meta.is_file() {
+            failed.push(path.clone());
         }
     }
     out.removed.reverse();
     compare(&record.before, &fingerprint(&record.game), &mut out);
-    keep_leftovers(data);
+    // The files that couldn't go, and the folders holding them.
+    let retry: Vec<String> = record
+        .paths
+        .iter()
+        .filter(|p| {
+            failed
+                .iter()
+                .any(|f| f == *p || (p.ends_with('/') && f.starts_with(*p)))
+        })
+        .cloned()
+        .collect();
+    let kept = !retry.is_empty()
+        && save_record(
+            data,
+            LEFTOVERS,
+            &Leftovers {
+                paths: retry,
+                ..record
+            },
+        )
+        .is_ok();
+    if !kept {
+        keep_leftovers(data);
+    }
     Ok(out)
 }
 
@@ -1405,11 +1449,14 @@ fn put_back_protected(journal: &Journal, folders: &Folders, out: &mut Removal) {
                     out.restored.push(file.path.clone());
                 }
             }
-            _ => {
-                if meta.is_some() && fs::remove_file(&path).is_ok() {
+            (None, None) if meta.is_some() => {
+                let gone = fs::remove_file(&path).is_ok();
+                if gone {
                     out.removed.push(file.path.clone());
                 }
             }
+            // A record that can't be read as either: change nothing.
+            _ => {}
         }
     }
 }

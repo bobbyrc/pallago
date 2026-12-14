@@ -1089,9 +1089,12 @@ fn delete_these_too_never_touches_what_was_there_before_or_outside() {
     fs::write(outside.join("keep.txt"), "not the game's").unwrap();
     fs::create_dir_all(game.join("Mods")).unwrap();
     fs::write(game.join("Mods/x"), "left over").unwrap();
+    fs::write(game.join("Mods/y"), "left over too").unwrap();
     let mut paths: Vec<String> = [
         "Mods/",
         "Mods/x",
+        // Changed after Remove: someone's now.
+        "Mods/y",
         // Was there before: never deleted, whatever the record says.
         "Game.deps.json",
         // The same name in another case: one file on a case-insensitive disk.
@@ -1112,12 +1115,14 @@ fn delete_these_too_never_touches_what_was_there_before_or_outside() {
         &Leftovers {
             game: game.clone(),
             before: before.clone(),
+            seen: fingerprint(game),
             paths,
         },
     )
     .unwrap();
     // Added after Remove, so not in the list the player confirmed.
     fs::write(game.join("Mods/mine.txt"), "made later").unwrap();
+    fs::write(game.join("Mods/y"), "the player's now").unwrap();
     fs::write(game.join("Game.deps.json"), "changed after Remove").unwrap();
 
     let deleted = delete_leftovers(&folders.data).unwrap();
@@ -1129,6 +1134,7 @@ fn delete_these_too_never_touches_what_was_there_before_or_outside() {
         b"changed after Remove"
     );
     assert_eq!(fs::read(game.join("Mods/mine.txt")).unwrap(), b"made later");
+    assert_eq!(fs::read(game.join("Mods/y")).unwrap(), b"the player's now");
     assert_eq!(
         fs::read(outside.join("keep.txt")).unwrap(),
         b"not the game's"
@@ -1139,5 +1145,35 @@ fn delete_these_too_never_touches_what_was_there_before_or_outside() {
         !folders.data.exists(),
         "the player decided, so the record goes"
     );
+    fs::remove_dir_all(&home).unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_leftover_that_cant_be_deleted_stays_on_offer() {
+    use std::os::unix::fs::PermissionsExt;
+    let (home, folders) = setup("recipe-leftovers-retry");
+    let (recipe, hash) = recipe();
+    let before = fingerprint(&folders.game);
+    let runner = FakeInstaller::new(false);
+    install(&recipe, &hash, &folders, &downloads(), &runner)
+        .await
+        .unwrap();
+    play_for_a_while(&folders.game);
+    remove(&recipe, &folders, &downloads(), &runner).await;
+    let stuck = folders.game.join("save-backups");
+    fs::set_permissions(&stuck, fs::Permissions::from_mode(0o555)).unwrap();
+    let deleted = delete_leftovers(&folders.data).unwrap();
+    fs::set_permissions(&stuck, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(!deleted.matches);
+    let pending = pending_leftovers(&folders.data).unwrap();
+    assert_eq!(
+        pending.paths,
+        ["save-backups/", "save-backups/2026-12-13 - SMAPI 4.5.2.zip"]
+    );
+    let deleted = delete_leftovers(&folders.data).unwrap();
+    assert!(deleted.matches);
+    assert_eq!(fingerprint(&folders.game), before);
+    assert!(!folders.data.exists());
     fs::remove_dir_all(&home).unwrap();
 }

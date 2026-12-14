@@ -148,7 +148,8 @@
           <p class="note hint" role="alert">{view.error ?? error}</p>
         {/if}
 
-        {#if (view.status.kind === "found" || view.status.kind === "setUpAgain") && !plan && busy === null}
+        <!-- Setting up again would take what Remove left over for the player's own: decide on it first. -->
+        {#if (view.status.kind === "found" || view.status.kind === "setUpAgain") && !plan && busy === null && leftovers.length === 0}
           <button class="accent-button" onclick={prepare}>Set up…</button>
         {/if}
 
@@ -236,7 +237,7 @@
           {#if confirmingDelete}
             <section class="panel">
               <h2 class="rounded">Delete these too?</h2>
-              <p class="note">pallago deletes these {leftovers.length} files and folders from the game folder. None of them was there before setup, and pallago won't touch anything that was.</p>
+              <p class="note">pallago deletes these from the game folder. None of them was there before setup; pallago won't touch anything that was, or anything that changed since you removed setup.</p>
               <!-- Scrolls when long, so keyboard users can reach it. -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <ul class="files" tabindex="0" aria-label="Files and folders to delete">
