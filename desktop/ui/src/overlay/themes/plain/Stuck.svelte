@@ -9,7 +9,7 @@
   <div class="meter {state.kind}">
     {#if state.kind === "stuck"}
       <div class="big">Stuck for {state.elapsed}</div>
-      {#each state.waitingOn as wait (wait.item + wait.holder)}
+      {#each state.waitingOn as wait (`${wait.item}|${wait.holder}|${wait.location}`)}
         <div class="small">Waiting on <b>{wait.item}</b> · {wait.holder}'s {wait.location}</div>
       {/each}
     {:else if state.kind === "moving"}

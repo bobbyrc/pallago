@@ -68,7 +68,7 @@
     {#if view}
       <label class="row toggle">
         <input type="checkbox" role="switch" class="switch" checked={view.on}
-          onchange={async (e) => (view = await backend.overlaySet(e.currentTarget.checked, view!.port))} />
+          onchange={async (e) => { problem = ""; view = await backend.overlaySet(e.currentTarget.checked, view!.port); }} />
         Show the overlay to OBS
       </label>
 

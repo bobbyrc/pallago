@@ -195,6 +195,13 @@ describe("plain widgets", () => {
     expect(screen.getByText(/Mara's Kakariko Well/)).toBeTruthy();
   });
 
+  it("the stuck meter lists two hints for the same item from the same player", async () => {
+    const { feed } = page("stuck");
+    const wait = (location: string) => ({ item: "Progressive Sword", holder: "Mara", location });
+    feed.apply("stuck", { v: 1, kind: "stuck", sinceMs: NOW - 252_000, waitingOn: [wait("Kakariko Well"), wait("Hyrule Castle")] });
+    await waitFor(() => expect(screen.getAllByText("Progressive Sword")).toHaveLength(2));
+  });
+
   it("the recap shows its lines while visible and hides with the feed", async () => {
     const { feed } = page("recap");
     expect(await screen.findByText("Session recap")).toBeTruthy();
