@@ -211,8 +211,17 @@ impl SessionState {
     }
 }
 
+// twitch:
 /// The reducer: applies one server packet to the session. Pure, so `now_ms` is passed in.
 pub fn apply(packet: &ServerPacket, state: &mut SessionState, now_ms: i64) {
+    // twitch: the prediction engine's own feed, from what this packet changed.
+    let before = crate::twitch_feed::before(state);
+    apply_packet(packet, state, now_ms);
+    crate::twitch_feed::record(packet, &before, state);
+}
+
+/// The reducer: applies one server packet to the session. Pure, so `now_ms` is passed in.
+fn apply_packet(packet: &ServerPacket, state: &mut SessionState, now_ms: i64) {
     if state.just_connected {
         state.just_connected = false;
         // No list followed Connected: the slot has no items yet.
