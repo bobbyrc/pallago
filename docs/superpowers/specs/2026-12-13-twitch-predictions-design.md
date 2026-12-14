@@ -345,3 +345,76 @@ resume. The view never contains a token.
 
 - Register "Pallago" at dev.twitch.tv/console as a Public client and supply the client ID. It is
   not a secret. The build can proceed against the fake without it.
+
+## Builder's notes (2026-12-13)
+
+### Twitch facts checked in the documentation
+
+Read on dev.twitch.tv on 2026-12-13. Where the docs say more than the design, the docs win.
+
+- Device code flow (docs/authentication/getting-tokens-oauth): the token poll sends `client_id`,
+  `scopes`, `device_code` and the grant type, so `scopes` goes on every poll, not only the start.
+  "Pending" is HTTP 400 with `message: authorization_pending`. The docs name no strings for a
+  denied or expired code, so every other 400 is treated as "expired, connect again". Access tokens
+  from this flow last 4 hours.
+- Refresh (docs/authentication/refresh-tokens): a Public client refreshes without a secret.
+  Device-flow refresh tokens are "for one time use only" and expire after 30 days. A refused
+  refresh is 400 `Invalid refresh token`, or 401.
+- Validate (docs/authentication/validate-tokens): "Your app must validate the OAuth token when it
+  starts and on an hourly basis thereafter." The reply's field is `scopes` (plural).
+- Revoke (docs/authentication/revoke-tokens): `POST /oauth2/revoke` with `client_id` and `token`.
+- Get Users (docs/api/reference): `broadcaster_type` is `affiliate`, `partner` or empty.
+- Create Prediction: title at most 45 characters, 2 to 10 outcomes of at most 25, window 1 to 1800
+  seconds, scope `channel:manage:predictions`. Another running prediction is a 400. Another 400
+  says "The broadcaster must have Channel Points enabled."
+- End Prediction: RESOLVED or CANCELED needs the prediction ACTIVE or LOCKED.
+- **Differs from the design's "from memory" list:** the docs pages read do not say that
+  predictions need an Affiliate or Partner channel; they say Channel Points must be enabled. Channel
+  Points exist only for Affiliates and Partners, so pallago keeps the `broadcaster_type` check, and
+  a 400 from Create Prediction still shows Twitch's own message.
+- Prediction events (docs/eventsub/reference/prediction): `channel.prediction.begin`,
+  `.progress`, `.lock`, `.end`, version 1, readable with `channel:read:predictions` **or**
+  `channel:manage:predictions`. The end event's `status` is lowercase `resolved` or `canceled`
+  (the API's statuses are uppercase).
+- EventSub WebSocket (docs/eventsub/handling-websocket-events, websocket-reference): message types
+  `session_welcome`, `session_keepalive`, `notification`, `session_reconnect`, `revocation`;
+  subscribe within 10 seconds of the welcome; no message within `keepalive_timeout_seconds` means
+  reconnect and resubscribe; on `session_reconnect`, keep the old socket until the new welcome, and
+  the new session keeps the subscriptions; revocation reasons `authorization_revoked`,
+  `user_removed`, `version_removed`; at most 3 connections with enabled subscriptions per user
+  token (moving through a reconnect URL does not count). Subscriptions are created with
+  `POST /helix/eventsub/subscriptions` (202; 409 means it exists).
+
+Checked in the bundled Archipelago (`MultiServer.register_location_checks`): for one check the
+server sends the `ItemSend` line, then `ReceivedItems`, then the `RoomUpdate` with the new checked
+location. So the key item found at the tenth check arrives before that check is counted, and
+question 1 says Yes. Release, collect and goal arrive as `PrintJSON` of type `Release`, `Collect`
+and `Goal`.
+
+### Decisions the design left open
+
+- Keychain library: `keyring` 4 (default features): macOS Keychain, Windows Credential Manager,
+  and the Secret Service over pure-Rust D-Bus on Linux, so it builds on all three CI targets with
+  no system library. One entry, service `pallago`, account `twitch`, holds both tokens as JSON, so
+  the pair is saved in one write.
+- The HTTP seam is a new `Http` trait (method, headers, body), not an extension of `Fetch`.
+- Modules: `predictions` (the engine), `twitch_feed` (its feed from the session reducer),
+  `twitch_auth`, `twitch_api`, `eventsub`, `twitch_net` (the real HTTP and keychain) and `twitch`
+  (the service that runs them).
+- Pallago never sends `LOCKED`: Twitch locks at the end of the window. If Twitch's lock is not
+  heard within the window plus 60 seconds, the prediction is cancelled.
+- Room events learned on reconnecting (checks and items from the gap) are marked as replayed. A
+  replayed key item settles question 1 as Yes (fewer than the target checks had passed); replayed
+  checks that reach the target cancel it, because the order is unknown. If Twitch's lock arrives
+  while the room is down, the prediction is cancelled.
+- More than three checks in one message cancels questions 1, 2 and 4 even when it is a reconnect's
+  replay, as the design says.
+- Pace ranges: with h checks in the last 15 minutes (history only after 15 minutes in the room),
+  step s = max(2, ceil(2h/3)), ranges 0–(s−1), s–(2s−1), 2s–(3s−1), 3s+. Without history s = 5.
+- Who sends: names over 25 characters keep 24 and gain "…"; duplicates (case-insensitive) gain " 2",
+  " 3" and so on.
+- Auto-start waits the gap after the room connects as well as after each prediction ends.
+- If a Resolve is refused, pallago cancels instead. A Cancel that fails is retried every 30
+  seconds; a lost login leaves the id saved for the next start to cancel.
+- The event stream re-reads the channel's latest prediction after every subscribe, so a
+  prediction someone else is running when pallago starts counts as running.
