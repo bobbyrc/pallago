@@ -82,6 +82,16 @@ pub struct Deps {
     pub recipe_spawn: crate::recipe_setup::Spawn,
     /// The recipes' texts.
     pub recipes: Vec<String>,
+    // twitch:
+    /// Twitch's HTTP (the login and Helix); the real one reaches Twitch only.
+    pub twitch_http: Arc<dyn crate::seams::Http>,
+    /// Keeps the Twitch login in the OS keychain.
+    pub keychain: Arc<dyn crate::seams::Keychain>,
+    /// Opens the EventSub socket.
+    pub twitch_connector: Arc<dyn crate::seams::Connector>,
+    /// Empty: this build is not set up for Twitch.
+    pub twitch_client_id: String,
+    pub eventsub_url: String,
 }
 
 impl Deps {
@@ -108,6 +118,12 @@ impl Deps {
                 .iter()
                 .map(|t| t.to_string())
                 .collect(),
+            // twitch:
+            twitch_http: Arc::new(crate::twitch_net::ReqwestHttp::new()),
+            keychain: Arc::new(crate::twitch_net::OsKeychain),
+            twitch_connector: Arc::new(WsConnector),
+            twitch_client_id: crate::twitch_auth::client_id(),
+            eventsub_url: crate::eventsub::EVENTSUB_URL.to_string(),
         }
     }
 }
@@ -163,6 +179,8 @@ struct Inner {
     recipe_spawn: crate::recipe_setup::Spawn,
     recipe_texts: Vec<String>,
     recipes: Mutex<recipes::RecipesState>,
+    // twitch:
+    twitch: crate::twitch::TwitchService,
 }
 
 /// The app as the screens see it. Cheap to clone: every clone shares the same state.
@@ -243,6 +261,12 @@ impl App {
             recipe_runner,
             recipe_spawn,
             recipes,
+            // twitch:
+            twitch_http,
+            keychain,
+            twitch_connector,
+            twitch_client_id,
+            eventsub_url,
             ..
         } = deps;
 
@@ -272,6 +296,8 @@ impl App {
         });
 
         let workspace = data_dir.join("Hosted");
+        // twitch:
+        let twitch_saved = loaded.twitch.clone();
 
         let inner = Arc::new_cyclic(|weak: &Weak<Inner>| {
             let session_notify = notify_into(weak, Inner::on_session_changed);
@@ -295,6 +321,27 @@ impl App {
                 HostService::new(host_launch, workspace, host_start_deadline, os, host_notify);
             let supervisor =
                 PlaySupervisor::new(launcher.clone(), link_timeout, quit_retroarch, play_notify);
+            // twitch: saves go into the settings file, which the app owns.
+            let twitch_save: crate::twitch::SaveFn = {
+                let weak = weak.clone();
+                Arc::new(move |saved: crate::twitch::TwitchSaved| {
+                    if let Some(inner) = weak.upgrade() {
+                        inner.update_settings(|settings| settings.twitch = saved);
+                    }
+                })
+            };
+            let twitch = crate::twitch::TwitchService::new(
+                crate::twitch::TwitchDeps {
+                    http: twitch_http,
+                    keychain,
+                    connector: twitch_connector,
+                    client_id: twitch_client_id,
+                    eventsub_url,
+                },
+                twitch_saved,
+                twitch_save,
+                notify_into(weak, Inner::emit_twitch),
+            );
             Inner {
                 os,
                 data_dir,
@@ -328,6 +375,8 @@ impl App {
                 recipe_spawn,
                 recipe_texts: recipes,
                 recipes: Mutex::new(recipes::RecipesState::default()),
+                // twitch:
+                twitch,
             }
         });
         App { inner }
@@ -352,6 +401,17 @@ impl App {
         if self.inner.overlay_choice().0 {
             overlay_switch(&self.inner).await;
         }
+    }
+
+    // twitch:
+    /// Loads the Twitch login and opens its event stream. Call once at start.
+    pub async fn start_twitch(&self) {
+        self.inner.twitch.start().await;
+    }
+
+    /// On quit: cancels pallago's open prediction at Twitch, then stops its tasks.
+    pub async fn shutdown_twitch(&self) {
+        self.inner.twitch.shutdown().await;
     }
 }
 
@@ -400,6 +460,8 @@ impl Inner {
         for moment in moments {
             self.sink.emit(Event::Moment(moment));
         }
+        // twitch:
+        self.twitch_room();
     }
 
     /// Remembers the room once the first join of it reaches Connected.
@@ -1265,35 +1327,39 @@ impl Backend for App {
 
     // twitch:
     async fn twitch(&self) -> api::TwitchView {
-        todo!("U6")
+        self.inner.twitch.view()
     }
     async fn twitch_connect(&self) -> api::TwitchView {
-        todo!("U6")
+        self.inner.twitch.connect().await;
+        self.inner.twitch.view()
     }
     async fn twitch_cancel_connect(&self) -> api::TwitchView {
-        todo!("U6")
+        self.inner.twitch.cancel_connect().await;
+        self.inner.twitch.view()
     }
     async fn twitch_disconnect(&self) -> api::TwitchView {
-        todo!("U6")
+        self.inner.twitch.disconnect().await;
+        self.inner.twitch.view()
     }
     async fn twitch_start(&self, question: api::TwitchQuestion) -> api::TwitchView {
-        let _ = question;
-        todo!("U6")
+        self.inner.twitch.start_question(question).await;
+        self.inner.twitch.view()
     }
     async fn twitch_cancel(&self) -> api::TwitchView {
-        todo!("U6")
+        self.inner.twitch.cancel().await;
+        self.inner.twitch.view()
     }
     async fn twitch_set_auto(&self, question: api::TwitchQuestion, on: bool) -> api::TwitchView {
-        let _ = (question, on);
-        todo!("U6")
+        self.inner.twitch.set_auto(question, on).await;
+        self.inner.twitch.view()
     }
     async fn twitch_set_settings(&self, settings: api::PredictionSettings) -> api::TwitchView {
-        let _ = settings;
-        todo!("U6")
+        self.inner.twitch.set_settings(settings).await;
+        self.inner.twitch.view()
     }
     async fn twitch_pause(&self, paused: bool) -> api::TwitchView {
-        let _ = paused;
-        todo!("U6")
+        self.inner.twitch.pause(paused).await;
+        self.inner.twitch.view()
     }
 }
 
@@ -1301,6 +1367,10 @@ impl Backend for App {
 #[path = "app_recipes.rs"]
 mod recipes;
 use crate::api::{RecipeGame, RecipePlan, RecipeRemoval, RecipeView};
+
+// twitch:
+#[path = "app_twitch.rs"]
+mod twitch_glue;
 
 // overlay:
 #[derive(Default)]
@@ -2066,6 +2136,9 @@ mod tests {
     use serde_json::json;
     use std::collections::BTreeMap;
     use std::io::{Cursor, Write};
+    // twitch:
+    use crate::predictions::RoomLink;
+    use crate::testing::{FakeKeychain, FakeTwitch, es_welcome};
 
     const ROOM_INFO: &str =
         r#"[{"cmd":"RoomInfo","seed_name":"S","password":false,"games":["Pokemon Emerald"]}]"#;
@@ -2498,6 +2571,10 @@ mod tests {
         recipe_runner: Arc<dyn crate::recipe_setup::Runner>,
         recipe_spawn: crate::recipe_setup::Spawn,
         recipes: Vec<String>,
+        // twitch:
+        twitch: Arc<FakeTwitch>,
+        keychain: Arc<FakeKeychain>,
+        twitch_connector: Arc<FakeConnector>,
     }
 
     impl Parts {
@@ -2516,6 +2593,10 @@ mod tests {
                     Err(std::io::Error::other("no games in tests"))
                 }),
                 recipes: Vec::new(),
+                // twitch:
+                twitch: FakeTwitch::new(),
+                keychain: FakeKeychain::new(),
+                twitch_connector: FakeConnector::new(Vec::new(), &[]),
             }
         }
 
@@ -2547,6 +2628,12 @@ mod tests {
                 recipe_runner: self.recipe_runner.clone(),
                 recipe_spawn: self.recipe_spawn.clone(),
                 recipes: self.recipes.clone(),
+                // twitch:
+                twitch_http: self.twitch.clone(),
+                keychain: self.keychain.clone(),
+                twitch_connector: self.twitch_connector.clone(),
+                twitch_client_id: "test-client".to_string(),
+                eventsub_url: "wss://eventsub.test/ws".to_string(),
             }
         }
     }
@@ -3807,5 +3894,192 @@ mod tests {
     mod recipes_tests {
         use super::*;
         include!("app_recipes_tests.rs");
+    }
+
+    // twitch:
+    fn oauth(path: &str) -> String {
+        format!("{}/{path}", crate::twitch_auth::OAUTH_BASE)
+    }
+
+    fn helix(path: &str) -> String {
+        format!("{}/{path}", crate::twitch_api::HELIX_BASE)
+    }
+
+    /// The device login's replies: one pending poll, then the approved token, an affiliate
+    /// channel, no predictions open and an accepted subscription.
+    fn twitch_device_replies(fake: &FakeTwitch) {
+        fake.reply(
+            "POST",
+            &oauth("device"),
+            200,
+            json!({"device_code": "dev-SECRET0", "user_code": "WDJB-MJHT",
+                "verification_uri": "https://www.twitch.tv/activate",
+                "expires_in": 1800, "interval": 1}),
+        );
+        fake.reply(
+            "POST",
+            &oauth("token"),
+            400,
+            json!({"message": "authorization_pending"}),
+        );
+        fake.reply(
+            "POST",
+            &oauth("token"),
+            200,
+            json!({"access_token": "acc-SECRET1", "refresh_token": "ref-SECRET2",
+                "scope": ["channel:manage:predictions"]}),
+        );
+        fake.reply(
+            "GET",
+            &helix("users"),
+            200,
+            json!({"data": [{"id": "100", "login": "bridgeplays", "display_name": "BridgePlays",
+                "broadcaster_type": "affiliate"}]}),
+        );
+        fake.reply("GET", &helix("predictions"), 200, json!({"data": []}));
+        fake.reply("POST", &helix("eventsub/subscriptions"), 202, Value::Null);
+    }
+
+    /// Runs the device login through the app until Twitch shows the account connected.
+    async fn connect_twitch(app: &App, parts: &Parts) {
+        twitch_device_replies(&parts.twitch);
+        app.start_twitch().await;
+        app.twitch_connect().await;
+        for _ in 0..60 {
+            if matches!(
+                app.twitch().await.account,
+                api::TwitchAccount::Connected { .. }
+            ) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        panic!("twitch never connected");
+    }
+
+    #[test]
+    fn room_link_lists_my_team_mates_by_slot() {
+        let mut state = SessionState {
+            status: Status::Connected,
+            room: "archipelago.gg:38281".into(),
+            team: 0,
+            slot: 2,
+            ..SessionState::default()
+        };
+        state.players = BTreeMap::from([
+            (1, "Ash".to_string()),
+            (2, "Bridge".to_string()),
+            (3, "Mara".to_string()),
+        ]);
+        assert_eq!(
+            twitch_glue::room_link(&state),
+            RoomLink::Connected {
+                room: "archipelago.gg:38281#0#2".into(),
+                own_slot: 2,
+                others: vec![(1, "Ash".into()), (3, "Mara".into())],
+            }
+        );
+        state.status = Status::Reconnecting;
+        assert_eq!(twitch_glue::room_link(&state), RoomLink::Reconnecting);
+        state.status = Status::Idle;
+        assert_eq!(twitch_glue::room_link(&state), RoomLink::Gone);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn twitch_without_a_client_id_is_not_set_up() {
+        let dir = temp_dir("twitch-not-set-up");
+        let parts = Parts::new(&dir);
+        let mut deps = parts.deps();
+        deps.twitch_client_id = String::new();
+        let app = App::with_deps(
+            AppOptions {
+                data_dir: dir.clone(),
+                helper: None,
+                sink: Recorder::new(),
+            },
+            deps,
+        );
+        assert_eq!(app.twitch().await.account, api::TwitchAccount::NotSetUp);
+    }
+
+    /// The leak test: no token or device code reaches a screen event, the settings file or the
+    /// source of the Twitch code (no debug printing that could show one).
+    #[tokio::test(start_paused = true)]
+    async fn no_twitch_secret_reaches_the_screens_or_the_settings_file() {
+        let dir = temp_dir("twitch-leak");
+        let mut parts = Parts::new(&dir);
+        parts.twitch_connector = FakeConnector::new(
+            vec![FakeTransport::new(&[es_welcome("s1", 10).as_str()], false)],
+            &[],
+        );
+        let sink = Recorder::new();
+        let app = new_app(&dir, None, &sink, &parts);
+        connect_twitch(&app, &parts).await;
+
+        let events: Vec<String> = lock(&sink.0)
+            .iter()
+            .map(|event| serde_json::to_string(event).unwrap())
+            .collect();
+        assert!(events.iter().any(|text| text.contains("bridgeplays")));
+        for text in &events {
+            assert!(!text.contains("SECRET"), "secret in an event: {text}");
+        }
+        let settings = fs::read_to_string(dir.join("settings.json")).unwrap();
+        assert!(
+            !settings.contains("SECRET"),
+            "secret in settings: {settings}"
+        );
+        assert!(settings.contains("bridgeplays"));
+
+        let sources = [
+            include_str!("twitch.rs"),
+            include_str!("twitch_api.rs"),
+            include_str!("twitch_auth.rs"),
+            include_str!("twitch_feed.rs"),
+            include_str!("twitch_net.rs"),
+            include_str!("eventsub.rs"),
+            include_str!("predictions.rs"),
+            include_str!("app_twitch.rs"),
+        ];
+        for source in sources {
+            for banned in ["println!", "eprintln!", "dbg!"] {
+                assert!(!source.contains(banned), "{banned} in Twitch code");
+            }
+        }
+        app.shutdown();
+    }
+
+    /// With the room joined, the session's link reaches the engine, so a question starts.
+    #[tokio::test(start_paused = true)]
+    async fn a_joined_room_lets_the_engine_start_a_prediction() {
+        let dir = temp_dir("twitch-engine");
+        let mut parts = Parts::new(&dir);
+        parts.connector = FakeConnector::new(vec![FakeTransport::new(&HANDSHAKE, false)], &[]);
+        parts.twitch_connector = FakeConnector::new(
+            vec![FakeTransport::new(&[es_welcome("s1", 10).as_str()], false)],
+            &[],
+        );
+        parts.twitch.reply(
+            "POST",
+            &helix("predictions"),
+            200,
+            json!({"data": [{"id": "p1", "status": "ACTIVE",
+                "outcomes": [{"id": "o1", "title": "Yes"}, {"id": "o2", "title": "No"}]}]}),
+        );
+        let sink = Recorder::new();
+        let app = new_app(&dir, Some(make_helper(&dir)), &sink, &parts);
+        connect_twitch(&app, &parts).await;
+
+        app.join(ADDRESS.into(), "Bridge".into(), None).await;
+        wait_for_session(&app, |s| s.status == Status::Connected).await;
+        app.twitch_start(api::TwitchQuestion::KeyItemSoon).await;
+        for _ in 0..50 {
+            if parts.twitch.count("POST", &helix("predictions")) == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(parts.twitch.count("POST", &helix("predictions")), 1);
+        app.shutdown();
     }
 }
