@@ -248,6 +248,59 @@ class ServeTests(unittest.TestCase):
                     proc.wait()
                 proc.stdout.close()
 
+    # flows: Continue serves the kept zip again, so a check made before a restart must still be made after.
+    def test_a_check_survives_stopping_and_serving_the_same_zip_again(self):
+        from websockets.sync.client import connect
+
+        def serve(game, env):
+            proc = subprocess.Popen([sys.executable, os.path.join(HERE, "host.py"), "serve", game,
+                                     "--host", "127.0.0.1", "--port", "0"],
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                    env=env, text=True)
+            return proc, json.loads(proc.stdout.readline())["port"]
+
+        def connected(ws):
+            while True:
+                for packet in json.loads(ws.recv(timeout=30)):
+                    if packet["cmd"] == "Connected":
+                        return packet
+
+        def join(port):
+            ws = connect(f"ws://127.0.0.1:{port}", open_timeout=10)
+            json.loads(ws.recv(timeout=30))  # RoomInfo
+            ws.send(json.dumps([{"cmd": "Connect", "password": "", "game": "Pokemon Emerald", "name": "Ash",
+                                 "uuid": "test", "version": {"major": 0, "minor": 6, "build": 0, "class": "Version"},
+                                 "items_handling": 0, "tags": [], "slot_data": False}]))
+            return ws, connected(ws)
+
+        def stop(proc):
+            proc.stdin.close()
+            self.assertEqual(proc.wait(timeout=30), 0)
+            proc.stdout.close()
+
+        with tempfile.TemporaryDirectory() as d:
+            game = host.generate([emerald(d, "Ash")], os.path.join(d, "out"), lambda _: None)
+            env = {**os.environ, "PALLAGO_AP_USER_DIR": os.path.join(d, "user")}
+            proc, port = serve(game, env)
+            try:
+                ws, first = join(port)
+                location = first["missing_locations"][0]
+                ws.send(json.dumps([{"cmd": "LocationChecks", "locations": [location]}]))
+                ws.send(json.dumps([{"cmd": "Sync"}]))
+                ws.recv(timeout=30)  # the server has handled the check before it answers the Sync
+                ws.close()
+            finally:
+                if proc.poll() is None:
+                    stop(proc)
+            self.assertTrue(os.path.exists(os.path.splitext(game)[0] + ".apsave"))
+            proc, port = serve(game, env)
+            try:
+                ws, again = join(port)
+                ws.close()
+                self.assertIn(location, again["checked_locations"])
+            finally:
+                stop(proc)
+
     def test_main_reports_errors_as_events(self):
         out = io.StringIO()
         code = host.main(["inspect", "/nonexistent/x.yaml"], out, io.StringIO())

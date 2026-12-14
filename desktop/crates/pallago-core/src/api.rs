@@ -29,6 +29,8 @@ pub enum Event {
     Moment(Moment),
     // twitch:
     Twitch(TwitchView),
+    // flows:
+    Start(StartView),
 }
 
 pub trait EventSink: Send + Sync + 'static {
@@ -679,6 +681,26 @@ pub trait Backend {
     async fn twitch_set_settings(&self, settings: PredictionSettings) -> TwitchView;
     /// Pauses or resumes auto-start; never cancels the open prediction.
     async fn twitch_pause(&self, paused: bool) -> TwitchView;
+    // flows: State also arrives as `Event::Start`.
+    /// The games pallago remembers, most recently played (else made) first.
+    async fn games(&self) -> Vec<SavedGame>;
+    /// Remembers a new game and starts it, as `game_start` does. `recipe` is the PC game's recipe
+    /// id, `None` for a ROM game. `values` holds every option's value; empty means Archipelago's
+    /// own defaults ("Recommended").
+    async fn game_new(&self, game: String, recipe: Option<String>, name: String, values: Map<String, Value>) -> Result<SavedGame, String>;
+    /// Starts or continues a remembered game and returns at once; progress arrives as
+    /// `Event::Start`. Refused while another game is starting.
+    async fn game_start(&self, id: String) -> Result<(), String>;
+    /// Answers the start's question (`StartView::ask`): true goes on, false stops the start.
+    async fn game_answer(&self, yes: bool);
+    /// Stops the start that is running. A room it already started keeps running.
+    async fn game_cancel(&self);
+    /// Forgets the game and deletes its folder, stopping its room if it runs. Refused while it starts.
+    async fn game_forget(&self, id: String) -> Result<(), String>;
+    /// The start that is running, or the last one; `None` before the first.
+    async fn game_start_view(&self) -> Option<StartView>;
+    /// Writes a copy of the game's settings file to `path` (Details' "Save my settings file").
+    async fn game_save_settings(&self, id: String, path: String) -> Result<(), String>;
 }
 
 // overlay:
@@ -833,6 +855,125 @@ pub struct RecipeRemoval {
     pub problem: Option<String>,
     /// The game folder was compared with how it was before setup, and nothing differs.
     pub matches: bool,
+}
+
+// flows:
+// ---------- Games pallago remembers, and starting one ----------
+
+/// How the local player's title starts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum GameStart {
+    /// Patched and played through RetroArch.
+    Rom,
+    /// Set up and started by its PC game recipe.
+    Recipe { id: String },
+}
+
+/// One game pallago remembers (a multiworld, in Archipelago's words), as Home's Continue lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedGame {
+    pub id: String,
+    /// The title being played, like "Stardew Valley".
+    pub game: String,
+    pub start: GameStart,
+    /// The player's name in the game.
+    pub name: String,
+    /// Unix time in milliseconds.
+    pub created_ms: i64,
+    /// When a start last reached the end; `None` until the first does.
+    pub played_ms: Option<i64>,
+    /// Checks done and in all, as the tracker last saw them; 0 of 0 before that.
+    pub done: usize,
+    pub total: usize,
+    /// A start is running for this game now.
+    pub starting: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StartStep {
+    Shuffle,
+    Room,
+    SetUp,
+    Launch,
+}
+
+/// The one action that fixes a failed step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StartFix {
+    /// `game_start` again.
+    Retry,
+    /// Choose the PC game's folder (`recipe_choose_folder`), then `game_start` again.
+    ChooseFolder,
+    /// Fix the ROM game's checklist (`Event::Play` and the `play_*` commands), then `game_start` again.
+    Checklist,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartStepView {
+    pub step: StartStep,
+    pub title: String,
+    /// One short line under the title; on a failed step, `state` carries the cause.
+    pub detail: String,
+    pub state: StepState,
+    /// Only on a failed step.
+    pub fix: Option<StartFix>,
+}
+
+/// A question the start waits on; `game_answer` answers it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum StartAsk {
+    /// Another game runs on this computer (or waits on the Host screen): stop it and go on?
+    Replace { message: String },
+    /// Setting the PC game up changes its folder: allow this plan?
+    Allow { plan: RecipePlan },
+}
+
+/// The Archipelago terms and values, shown only under Details.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameDetails {
+    /// host:port, what a client connects to.
+    pub address: String,
+    pub slot: String,
+    /// "" for none.
+    pub password: String,
+    pub seed: String,
+}
+
+/// What the player types into a game that can't be connected for them (`connect.how: manual`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InGameStep {
+    pub server: String,
+    pub name: String,
+    /// "" for none.
+    pub password: String,
+    /// The recipe's note, like "Create a new farm, then enter these on the character screen."
+    pub note: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartView {
+    pub game_id: String,
+    pub game: String,
+    /// Shuffle, Room, SetUp and Launch, in that order.
+    pub steps: Vec<StartStepView>,
+    pub ask: Option<StartAsk>,
+    /// The start is working or waiting on `ask`.
+    pub running: bool,
+    /// Every step is done and the tracker is in the game.
+    pub done: bool,
+    /// Once the game's room is up.
+    pub details: Option<GameDetails>,
+    /// Once launched, for a game the player connects by hand.
+    pub in_game: Option<InGameStep>,
 }
 
 #[cfg(test)]

@@ -616,7 +616,10 @@ impl App {
             });
             // Pallago's tracker follows the same slot, whatever the player types in the game.
             let password = (!password.is_empty()).then_some(password);
-            self.join(address, slot, password).await;
+            // flows: a tracker already in this room as this slot keeps its connection.
+            if !super::in_room_as(&inner.store, &address, &slot) {
+                self.join(address, slot, password).await;
+            }
             Ok(())
         })
         .await?;
