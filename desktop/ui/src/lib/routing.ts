@@ -14,7 +14,10 @@ export type Destination =
   // overlay:
   | { kind: "overlay" }
   // recipes:
-  | { kind: "recipe"; id: string };
+  | { kind: "recipe"; id: string }
+  // flows: Play by myself's first two steps, and the Play step that starts a game (fromSolo: it came from there).
+  | { kind: "solo" }
+  | { kind: "starting"; id: string; fromSolo: boolean };
 
 // chat:
 /** The tracker window's middle pane, picked in the sidebar. */
@@ -31,7 +34,8 @@ export function screenFor(destination: Destination | null, status: ConnectionSta
 /** A destination that joins a room (Join, Host, Play) closes once the connection is made, so the tracker shows. */
 export function afterStatusChange(destination: Destination | null, before: ConnectionStatus, after: ConnectionStatus) {
   const joined = after.kind === "connected" && before.kind !== "connected" && before.kind !== "reconnecting";
-  return joined && destination && destination.kind !== "playerFile" ? null : destination;
+  // flows: the Play step stays open while its game finishes starting; "Open the tracker" leaves it.
+  return joined && destination && destination.kind !== "playerFile" && destination.kind !== "starting" ? null : destination;
 }
 
 // polish:

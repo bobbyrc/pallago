@@ -25,7 +25,9 @@ export type PallagoEvent =
   // polish:
   | { kind: "moment"; value: Moment }
   // twitch:
-  | { kind: "twitch"; value: TwitchView };
+  | { kind: "twitch"; value: TwitchView }
+  // flows:
+  | { kind: "start"; value: StartView };
 
 // ---------- Session and tracker ----------
 
@@ -528,6 +530,25 @@ export interface Backend {
   /** Pauses or resumes auto-start. */
   twitchPause(paused: boolean): Promise<TwitchView>;
 
+  // flows: State also arrives as the "start" event.
+  /** The games pallago remembers, most recently played (else made) first. */
+  games(): Promise<SavedGame[]>;
+  /** Remembers a new game and starts it. `recipe` is the PC game's recipe id, null for a ROM game.
+   *  `values` holds every option's value; {} means Archipelago's own defaults ("Recommended"). */
+  gameNew(game: string, recipe: string | null, name: string, values: Record<string, JsonValue>): Promise<SavedGame>;
+  /** Starts or continues a remembered game and returns at once. Rejected while another game is starting. */
+  gameStart(id: string): Promise<void>;
+  /** Answers the start's question: true goes on, false stops the start. */
+  gameAnswer(yes: boolean): Promise<void>;
+  /** Stops the start that is running. A room it already started keeps running. */
+  gameCancel(): Promise<void>;
+  /** Forgets the game and deletes its folder. Rejected while it starts. */
+  gameForget(id: string): Promise<void>;
+  /** The start that is running, or the last one; null before the first. */
+  gameStartView(): Promise<StartView | null>;
+  /** Writes a copy of the game's settings file to `path`. */
+  gameSaveSettings(id: string, path: string): Promise<void>;
+
   /** Subscribe to snapshots; returns an unsubscribe function. */
   onEvent(handler: (event: PallagoEvent) => void): () => void;
 }
@@ -719,4 +740,79 @@ export interface TwitchView {
   recent: RecentPredictionView[];
   /** The last prediction problem, e.g. "Another prediction is already running.". */
   notice: string | null;
+}
+
+// flows:
+// ---------- Games pallago remembers, and starting one ----------
+
+/** How the local player's title starts. */
+export type GameStart = { kind: "rom" } | { kind: "recipe"; id: string };
+
+/** One game pallago remembers, as Home's Continue lists it. */
+export interface SavedGame {
+  id: string;
+  /** The title being played, like "Stardew Valley". */
+  game: string;
+  start: GameStart;
+  /** The player's name in the game. */
+  name: string;
+  /** Unix time in milliseconds. */
+  createdMs: number;
+  /** When a start last reached the end; null until the first does. */
+  playedMs: number | null;
+  /** Checks done and in all, as the tracker last saw them; 0 of 0 before that. */
+  done: number;
+  total: number;
+  /** A start is running for this game now. */
+  starting: boolean;
+}
+
+export type StartStep = "shuffle" | "room" | "setUp" | "launch";
+
+/** The one action that fixes a failed step. */
+export type StartFix = "retry" | "chooseFolder" | "checklist";
+
+export interface StartStepView {
+  step: StartStep;
+  title: string;
+  /** One short line under the title; on a failed step, `state` carries the cause. */
+  detail: string;
+  state: StepState;
+  /** Only on a failed step. */
+  fix: StartFix | null;
+}
+
+/** A question the start waits on; `gameAnswer` answers it. */
+export type StartAsk = { kind: "replace"; message: string } | { kind: "allow"; plan: RecipePlan };
+
+/** The Archipelago terms and values, shown only under Details. */
+export interface GameDetails {
+  address: string;
+  slot: string;
+  /** "" for none. */
+  password: string;
+  seed: string;
+}
+
+/** What the player types into a game that can't be connected for them. */
+export interface InGameStep {
+  server: string;
+  name: string;
+  /** "" for none. */
+  password: string;
+  note: string;
+}
+
+export interface StartView {
+  gameId: string;
+  game: string;
+  /** shuffle, room, setUp and launch, in that order. */
+  steps: StartStepView[];
+  ask: StartAsk | null;
+  /** The start is working or waiting on `ask`. */
+  running: boolean;
+  /** Every step is done and the tracker is in the game. */
+  done: boolean;
+  details: GameDetails | null;
+  inGame: InGameStep | null;
 }

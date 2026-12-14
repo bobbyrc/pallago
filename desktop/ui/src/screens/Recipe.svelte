@@ -251,7 +251,7 @@
           {:else if removal}
             <section class="panel">
               <h2 class="rounded">{removalTitle}</h2>
-              <p>Deleted {removal.removed.length} files{#if removal.restored.length} · put back {removal.restored.length}{/if}</p>
+              <p>Deleted {removal.removed.length} files{#if removal.restored.length}{` · put back ${removal.restored.length}`}{/if}</p>
               {#if removal.matches}<p class="note">The game folder matches how it was before setup.</p>{/if}
               {#if removal.left.length && leftovers.length}
                 <h3 class="label caps">STILL DIFFERENT FROM BEFORE SETUP</h3>

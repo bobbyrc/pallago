@@ -1,0 +1,332 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import type { Backend, ChecklistItem, PlayView, Shell, StartView, StepState } from "../lib/api";
+  import FlowSteps from "../lib/FlowSteps.svelte";
+  import Icon from "../lib/Icon.svelte";
+  import Spinner from "../lib/Spinner.svelte";
+
+  // flows: the Play step. It starts a remembered game (or watches one that is starting) and shows its steps.
+  let { backend, shell, id, fromSolo, onDone, onTracker }: {
+    backend: Backend; shell: Shell; id: string; fromSolo: boolean; onDone: () => void; onTracker: () => void;
+  } = $props();
+
+  let view = $state<StartView | null>(null);
+  let playView = $state<PlayView | null>(null);
+  let recipeId = $state<string | null>(null);
+  let error = $state("");
+  let copied = $state("");
+  let savedPath = $state("");
+  let coreError = $state("");
+  let romError = $state("");
+  let installing = $state(false);
+
+  const game = $derived(view?.game ?? "");
+  const running = $derived(view?.running ?? false);
+  const done = $derived(view?.done ?? false);
+  const failed = $derived(view?.steps.some((s) => s.state.kind === "failed") ?? false);
+  const fixByChecklist = $derived(view?.steps.some((s) => s.fix === "checklist") ?? false);
+  // The address is filled in by the start itself, so only the game's own checks are shown.
+  const checks = $derived(
+    (playView?.checklist ?? []).filter((c: ChecklistItem) => !c.done && c.row !== "roomAddress" && c.row !== "unsupported"));
+
+  onMount(() => {
+    const stop = backend.onEvent((e) => {
+      if (e.kind === "start" && e.value.gameId === id) view = e.value;
+      if (e.kind === "play") playView = e.value;
+    });
+    void load();
+    return stop;
+  });
+
+  async function load() {
+    try {
+      const saved = (await backend.games()).find((g) => g.id === id);
+      if (saved?.start.kind === "recipe") recipeId = saved.start.id;
+      const v = await backend.gameStartView();
+      if (v?.gameId === id) view ??= v;
+      // The game is already starting when it was just created; a remembered game starts here.
+      if (!fromSolo && !(v?.gameId === id && v.running)) await backend.gameStart(id);
+    } catch (e) {
+      error = (e as Error).message;
+    }
+  }
+
+  function markLabel(s: StepState) {
+    return s.kind === "done" ? "Done" : s.kind === "running" ? "In progress" : s.kind === "failed" ? "Failed" : "Not done yet";
+  }
+
+  async function retry() {
+    error = "";
+    try { await backend.gameStart(id); } catch (e) { error = (e as Error).message; }
+  }
+
+  async function chooseFolder() {
+    error = "";
+    const path = await shell.pickFolder(`Choose the folder ${game} is installed in`);
+    if (!path || !recipeId) return;
+    try {
+      await backend.recipeChooseFolder(recipeId, path);
+      await backend.gameStart(id);
+    } catch (e) { error = (e as Error).message; }
+  }
+
+  async function chooseRetroArch() {
+    const picked = await shell.pickFiles("Choose RetroArch", [], false);
+    if (picked?.[0]) await backend.playChooseRetroarch(picked[0]);
+  }
+
+  async function installCore() {
+    installing = true;
+    try { await backend.playInstallCore(); coreError = ""; } catch (e) { coreError = (e as Error).message; }
+    installing = false;
+  }
+
+  async function chooseRom() {
+    const picked = await shell.pickFiles("Choose your ROM", [], false);
+    if (!picked?.[0]) return;
+    try { await backend.playChooseRom(picked[0]); romError = ""; } catch (e) { romError = (e as Error).message; }
+  }
+
+  const rowError = (item: ChecklistItem) => (item.row === "core" ? coreError : item.row === "rom" ? romError : "");
+
+  async function answer(yes: boolean) {
+    error = "";
+    try {
+      await backend.gameAnswer(yes);
+      if (!yes) onDone();
+    } catch (e) { error = (e as Error).message; }
+  }
+
+  /** Copies one value and marks its row "Copied" until another copy. */
+  async function copy(key: string, text: string) {
+    await shell.copyText(text);
+    copied = key;
+  }
+
+  async function saveSettings() {
+    if (!view?.details) return;
+    const path = await shell.pickSavePath("Save your settings file", `${view.details.slot}.yaml`);
+    if (!path) return;
+    try {
+      await backend.gameSaveSettings(id, path);
+      savedPath = path;
+    } catch (e) { error = (e as Error).message; }
+  }
+
+  async function forget() {
+    error = "";
+    try {
+      await backend.gameForget(id);
+      onDone();
+    } catch (e) { error = (e as Error).message; }
+  }
+
+  const heading = $derived(
+    done ? `${game} is running` : failed ? "Something needs your attention" : "Getting everything ready…");
+  const subline = $derived(
+    done ? (view?.inGame ? "One step in the game, then you're in." : "The tracker is following your game.")
+      : failed ? "Fix the step below, then try again."
+        : "This takes about a minute the first time.");
+</script>
+
+<svelte:window onkeydown={(e) => { if (e.key === "Escape" && !running) onDone(); }} />
+
+{#snippet mark(state: StepState, number: number)}
+  <span class="mark {state.kind}" role="img" aria-label={markLabel(state)}>
+    {#if state.kind === "done"}<Icon name="check" size={11} />
+    {:else if state.kind === "running"}<span class="spinner small"></span>
+    {:else if state.kind === "failed"}<Icon name="exclamation" size={11} />
+    {:else}{number}{/if}
+  </span>
+{/snippet}
+
+{#snippet copyRow(label: string, value: string)}
+  <div class="link">
+    <span class="label">{label}</span>
+    <code>{value}</code>
+    <button class="plain small strong" aria-label="Copy the {label.toLowerCase()}" onclick={() => copy(label, value)}>
+      {copied === label ? "Copied" : "Copy"}
+    </button>
+  </div>
+{/snippet}
+
+<div class="wrap">
+  {#if fromSolo}<FlowSteps at={3} />{/if}
+  <h1 class="rounded">{heading}</h1>
+  <p class="sub muted">{subline}</p>
+
+  {#if view}
+    <div class="card steps">
+      <ol class="rows">
+        {#each view.steps as step, i (step.step)}
+          <li>
+            {@render mark(step.state, i + 1)}
+            <div class="text">
+              <div class="title">{step.title}</div>
+              <div class="detail" class:hint={step.state.kind === "failed"}>
+                {step.state.kind === "failed" ? step.state.message : step.detail}
+              </div>
+            </div>
+            {#if step.state.kind === "failed" && step.fix}
+              <div class="fix">
+                {#if step.fix === "chooseFolder"}
+                  <button class="accent-button" onclick={chooseFolder}>Choose its folder…</button>
+                {:else}
+                  <button class="accent-button" onclick={retry}>Try again</button>
+                {/if}
+              </div>
+            {/if}
+          </li>
+        {/each}
+      </ol>
+    </div>
+  {/if}
+
+  {#if fixByChecklist && checks.length}
+    <div class="card checklist">
+      {#each checks as item (item.row)}
+        <div class="todo">
+          <div class="text">
+            <div class="title">{item.title}</div>
+            <div class="detail" class:hint={rowError(item) !== ""}>{rowError(item) || item.detail}</div>
+          </div>
+          <div class="fix">
+            {#if item.row === "retroArch"}
+              <button class="accent-button" onclick={() => shell.openLink("https://www.retroarch.com/?page=platforms")}>Get RetroArch</button>
+              <button class="plain muted tiny" onclick={chooseRetroArch}>I have it elsewhere…</button>
+            {:else if item.row === "core"}
+              {#if installing}<Spinner label="Installing" />
+              {:else}<button class="accent-button" onclick={installCore}>Install</button>{/if}
+            {:else if item.row === "rom"}
+              <button class="accent-button" onclick={chooseRom}>Choose file…</button>
+            {/if}
+          </div>
+        </div>
+      {/each}
+    </div>
+  {/if}
+
+  {#if view?.ask}
+    {@const ask = view.ask}
+    {#if ask.kind === "replace"}
+      <div class="ask" role="group" aria-label={ask.message}>
+        <b>{ask.message}</b>
+        <div class="row">
+          <button class="accent-button" onclick={() => answer(true)}>Stop it and start this one</button>
+          <button class="plain small muted" onclick={() => answer(false)}>Not now</button>
+        </div>
+      </div>
+    {:else}
+      {@const plan = ask.plan}
+      <div class="ask" role="group" aria-label="pallago needs to add files to your {game} folder.">
+        <b>pallago needs to add files to your {game} folder.</b>
+        <p class="small muted">Everything it changes is recorded, and Remove setup puts it back.</p>
+        <details class="files">
+          <summary>Show the list</summary>
+          <ul class="small">
+            {#each plan.add as path (path)}<li>Adds {path}</li>{/each}
+            {#each plan.replace as path (path)}<li>Replaces {path}</li>{/each}
+            {#each plan.runs as run, i (i)}<li>Runs {run.program} from {run.release}</li>{/each}
+            {#each plan.notes as note (note)}<li>{note}</li>{/each}
+          </ul>
+          <p class="small muted">In {plan.folder}</p>
+        </details>
+        <div class="row">
+          <button class="accent-button" onclick={() => answer(true)}>Allow and continue</button>
+          <button class="plain small muted" onclick={() => answer(false)}>Not now</button>
+        </div>
+      </div>
+    {/if}
+  {/if}
+
+  {#if done && view?.inGame}
+    {@const g = view.inGame}
+    <div class="card in-game">
+      <p class="small">One step in the game: {g.note}</p>
+      {@render copyRow("Server", g.server)}
+      {@render copyRow("Name", g.name)}
+      {#if g.password}{@render copyRow("Password", g.password)}{/if}
+    </div>
+  {/if}
+
+  <details class="details">
+    <summary>Details (the Archipelago words for this)</summary>
+    {#if view?.details}
+      {@const d = view.details}
+      {@render copyRow("Room address", d.address)}
+      {@render copyRow("Slot name", d.slot)}
+      <p>{d.password ? `Password: ${d.password}` : "No password"}</p>
+      <p>Seed <code>{d.seed}</code></p>
+      <div class="row">
+        <button class="plain strong" onclick={saveSettings}>Save my settings file…</button>
+        {#if savedPath}
+          <span>Saved to <code>{savedPath}</code></span>
+          <button class="plain strong" onclick={() => shell.showInFolder(savedPath)}>Show in folder</button>
+        {/if}
+      </div>
+    {:else}
+      <p>The Archipelago details appear once your game is online.</p>
+    {/if}
+    <button class="plain strong" disabled={running} onclick={forget}>Forget this game</button>
+  </details>
+
+  {#if error}<p class="hint" role="alert">{error}</p>{/if}
+
+  <div class="foot">
+    {#if running}
+      <button class="plain small muted" onclick={() => backend.gameCancel()}>Stop</button>
+    {:else}
+      <button class="plain back" onclick={onDone}><Icon name="chevronLeft" size={12} /> Home</button>
+    {/if}
+    <button class="accent-button" disabled={!done} onclick={onTracker}>Open the tracker</button>
+  </div>
+</div>
+
+<style>
+  .wrap { width: 660px; max-width: 100%; margin: 0 auto; padding: 26px 0; }
+  h1 { font-size: 22px; margin-top: 18px; }
+  .sub { font-size: 13px; margin-top: 3px; }
+  .small { font-size: 12px; }
+  .tiny { font-size: 11px; }
+  .strong { font-weight: 600; color: var(--accent-text); }
+  .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+  .hint { margin-top: 10px; }
+  .foot { display: flex; justify-content: space-between; align-items: center; margin-top: 18px; }
+  .back { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+  .steps, .checklist { margin-top: 14px; padding: 0; overflow: hidden; }
+  .rows { list-style: none; margin: 0; padding: 0; }
+  .rows li, .todo { display: flex; align-items: center; gap: 12px; padding: 11px 14px; }
+  .rows li + li, .todo + .todo { border-top: 1px solid var(--separator); }
+  .text { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .title { font-size: 13px; font-weight: 600; }
+  .detail { font-size: 12px; color: var(--muted); }
+  .detail.hint { color: var(--hint); }
+  .fix { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: none; }
+  .mark {
+    width: 22px; height: 22px; border-radius: 50%; flex: none; display: grid; place-items: center;
+    font-size: 11px; font-weight: 700;
+  }
+  .mark.done { background: var(--accent); color: var(--on-accent); }
+  .mark.running { background: var(--track); }
+  .mark.failed { background: var(--hint); color: var(--on-accent); }
+  .mark.waiting { border: 1.5px solid var(--muted); color: var(--muted); }
+  .spinner.small { width: 11px; height: 11px; border-width: 1.5px; }
+  .ask {
+    margin-top: 10px; padding: 12px; border-radius: 12px; display: flex; flex-direction: column; gap: 6px;
+    background: color-mix(in srgb, var(--gold) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--gold) 45%, transparent);
+  }
+  .in-game { margin-top: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+  .link { display: flex; align-items: center; gap: 8px; }
+  .label { flex: none; width: 70px; font-size: 12px; color: var(--muted); }
+  .link code {
+    flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px;
+    background: var(--window); border: 1px solid var(--separator); border-radius: 9px; padding: 7px 10px;
+  }
+  .details { margin-top: 14px; font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 8px; }
+  .details code { color: var(--text); }
+  .details summary { cursor: pointer; }
+  /* The allow question's list is a plain disclosure line, not a field. */
+  .files summary { font-size: 12px; color: var(--accent-text); cursor: pointer; border: none; background: none; padding: 0; }
+  .details > p, .details > .link { margin: 0; }
+</style>

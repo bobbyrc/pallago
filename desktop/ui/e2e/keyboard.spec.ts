@@ -23,10 +23,21 @@ test.beforeEach(async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
 });
 
+/** flows: the screens for people who know Archipelago open from the Advanced menu: Tab to its button, Enter, ArrowDown to the item, Enter. */
+async function openAdvanced(page: Page, item: string | RegExp) {
+  await tabTo(page, page.getByRole("button", { name: "Advanced" }));
+  await page.keyboard.press("Enter");
+  const target = page.getByRole("menuitem", { name: item });
+  for (let i = 0; i < 10 && !(await target.evaluate((el) => el === document.activeElement)); i++) {
+    await page.keyboard.press("ArrowDown");
+  }
+  await expect(target).toBeFocused();
+  await page.keyboard.press("Enter");
+}
+
 test("join a room, use the tracker, disconnect", async ({ page }) => {
   await page.goto("/?delay=20");
-  await tabTo(page, page.getByRole("button", { name: "Join a game" }));
-  await page.keyboard.press("Enter");
+  await openAdvanced(page, "Join by address");
   await expect(page.getByLabel("Room link")).toBeFocused();
   await page.keyboard.type("https://archipelago.gg/room/aBcD123");
   await page.keyboard.press("Enter");
@@ -49,13 +60,12 @@ test("join a room, use the tracker, disconnect", async ({ page }) => {
   await page.keyboard.press("Shift+Tab");
   await tabTo(page, page.getByRole("button", { name: "Disconnect" }), 200);
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { name: "Ready to play?" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "What do you want to do?" })).toBeVisible();
 });
 
 test("make a player file", async ({ page }) => {
   await page.goto("/?delay=20");
-  await tabTo(page, page.getByRole("button", { name: "Player file" }));
-  await page.keyboard.press("Enter");
+  await openAdvanced(page, "Player file");
   await tabTo(page, page.getByRole("searchbox", { name: "Search games" }));
   await page.keyboard.type("emer");
   await tabTo(page, page.getByRole("button", { name: "Pokemon Emerald" }));
@@ -77,13 +87,12 @@ test("make a player file", async ({ page }) => {
   await page.keyboard.press("Enter");
   await expect(page.getByText(/Saved to/)).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("heading", { name: "Ready to play?" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "What do you want to do?" })).toBeVisible();
 });
 
 test("host on this computer and join it", async ({ page }) => {
   await page.goto("/?delay=20");
-  await tabTo(page, page.getByRole("button", { name: "Host a game" }));
-  await page.keyboard.press("Enter");
+  await openAdvanced(page, "Host a game");
   await tabTo(page, page.getByRole("button", { name: "Choose files…" }));
   await page.keyboard.press("Enter");
   await tabTo(page, page.getByRole("button", { name: "Remove Mara" }));
@@ -102,9 +111,8 @@ test("host on this computer and join it", async ({ page }) => {
 });
 
 test("play a patch file", async ({ page }) => {
-  await page.goto("/?delay=20&scenario=noServer");
-  await tabTo(page, page.getByRole("button", { name: /Drop your patch file here/ }));
-  await page.keyboard.press("Enter");
+  // The Home drop zone is gone; a patch file opens Play directly.
+  await page.goto("/?screen=play&scenario=noServer&delay=20");
   await tabTo(page, page.getByLabel("Room address"));
   await page.keyboard.type("localhost:38281");
   await tabTo(page, page.getByRole("button", { name: "I have it elsewhere…" }));
@@ -123,7 +131,31 @@ test("play a patch file", async ({ page }) => {
 
 test("resume a recent room", async ({ page }) => {
   await page.goto("/?delay=20&scenario=recent");
-  await tabTo(page, page.getByRole("button", { name: "Resume Pokemon Emerald as Bridge on archipelago.gg room" }));
+  await openAdvanced(page, "Resume Pokemon Emerald as Bridge");
+  await expect(page.getByRole("heading", { name: /of 194 checks/ })).toBeVisible();
+});
+
+test("play by myself, from Home to the tracker", async ({ page }) => {
+  await page.goto("/?delay=20");
+  await tabTo(page, page.getByRole("button", { name: "Play by myself" }));
+  await page.keyboard.press("Enter");
+  const stardew = page.getByRole("radio", { name: "Stardew Valley" });
+  await tabTo(page, stardew);
+  await page.keyboard.press("Space");
+  await expect(stardew).toBeChecked();
+  await tabTo(page, page.getByRole("button", { name: "Next" }));
+  await page.keyboard.press("Enter");
+  await tabTo(page, page.getByLabel("Your name in the game"));
+  await page.keyboard.type("Ash");
+  await tabTo(page, page.getByRole("button", { name: "Start playing" }));
+  await page.keyboard.press("Enter");
+  const allow = page.getByRole("button", { name: "Allow and continue" });
+  await expect(allow).toBeVisible();
+  await tabTo(page, allow);
+  await page.keyboard.press("Enter");
+  const open = page.getByRole("button", { name: "Open the tracker" });
+  await expect(open).toBeEnabled();
+  await tabTo(page, open);
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: /of 194 checks/ })).toBeVisible();
 });

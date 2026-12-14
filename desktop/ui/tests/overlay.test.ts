@@ -221,11 +221,16 @@ describe("Overlay screen", () => {
     return fake;
   }
   afterEach(() => { cleanup(); fakes.splice(0).forEach((f) => f.dispose()); });
+  // flows: the overlay opens from the Advanced menu in the title bar.
+  const advanced = async (item: string) => {
+    await fireEvent.click(await screen.findByRole("button", { name: "Advanced" }));
+    await fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+  };
 
   it("opens from Home, turns on, and builds each widget's URL from its options", async () => {
     const fake = start();
     const theme = resolveTheme(null);
-    await fireEvent.click(await screen.findByRole("button", { name: /Stream overlay/ }));
+    await advanced("Stream overlay");
     await fireEvent.click(await screen.findByRole("switch", { name: "Show the overlay to OBS" }));
     expect(await screen.findByText(`http://127.0.0.1:38291/overlay/cards?theme=${theme}`)).toBeTruthy();
     expect(screen.getByText("Suggested size: 440 × 420")).toBeTruthy();
@@ -244,7 +249,7 @@ describe("Overlay screen", () => {
 
   it("says when the port is taken, and moves to another", async () => {
     const fake = start("overlayPortInUse");
-    await fireEvent.click(await screen.findByRole("button", { name: /Stream overlay/ }));
+    await advanced("Stream overlay");
     expect((await screen.findByRole("alert")).textContent).toContain("Port 38291 is already in use");
     expect(screen.queryByRole("button", { name: "Preview" })).toBeNull();
     await fireEvent.change(screen.getByLabelText("Port"), { target: { value: "38292" } });
