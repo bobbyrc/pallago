@@ -411,9 +411,12 @@ impl Svc {
         };
         {
             let mut st = self.state.lock().unwrap();
+            // Without a login the engine can lose its prediction only through a failed Resolve or
+            // Cancel, which leaves it open at Twitch: keep the id so the next connect cancels it.
+            let keep = open.is_none() && !matches!(st.account, Account::Connected { .. });
             let saved = &mut st.saved;
             let mut dirty = false;
-            if saved.open_prediction != open {
+            if !keep && saved.open_prediction != open {
                 saved.open_prediction = open;
                 dirty = true;
             }
@@ -734,6 +737,7 @@ impl Svc {
             st.account = Account::Connected { user, scopes };
         });
         if applied {
+            self.cancel_left_open().await;
             self.open_stream();
         } else {
             // A cancel came while the login was being read: the pair must not stay behind.
@@ -1368,6 +1372,112 @@ mod tests {
         rig.service.start().await;
         sleep_secs(2).await;
         assert_eq!(fake.count("PATCH", &predictions_url()), 0);
+        assert_eq!(
+            rig.saves.lock().unwrap().last().unwrap().open_prediction,
+            None
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_prediction_left_open_by_a_lost_login_is_cancelled_after_reconnecting() {
+        let fake = FakeTwitch::new();
+        let keychain = FakeKeychain::new();
+        // `connected` queues the empty list for the Ready-time read at start. Then: the by-id read
+        // on reconnect finds p1 still ACTIVE, and the Ready-time read after it gets the empty list.
+        connected(&fake, &keychain);
+        fake.reply(
+            "GET",
+            &predictions_url(),
+            200,
+            json!({"data": [{"id": "p1", "status": "ACTIVE", "outcomes": []}]}),
+        );
+        fake.reply("GET", &predictions_url(), 200, json!({"data": []}));
+        // The Resolve's 401 refreshes the token, which Twitch refuses; the device login that
+        // follows is approved with new tokens. The PATCH after that reconnect succeeds.
+        fake.reply(
+            "POST",
+            &device_url(),
+            200,
+            json!({"device_code": "dev-code", "user_code": "WXYZ-1234",
+                "verification_uri": "https://www.twitch.tv/activate",
+                "expires_in": 1800, "interval": 5}),
+        );
+        fake.reply(
+            "POST",
+            &token_url(),
+            400,
+            json!({"status": 400, "message": "Invalid refresh token"}),
+        );
+        fake.reply(
+            "POST",
+            &token_url(),
+            200,
+            json!({"access_token": "acc-2", "refresh_token": "ref-2",
+                "scope": ["channel:manage:predictions"]}),
+        );
+        fake.reply(
+            "PATCH",
+            &predictions_url(),
+            401,
+            json!({"error": "Unauthorized", "status": 401, "message": "invalid access token"}),
+        );
+        fake.reply("PATCH", &predictions_url(), 200, json!({"data": []}));
+        outcomes_reply(&fake);
+
+        let transport = welcome_transport();
+        let rig = rig(
+            &fake,
+            &keychain,
+            vec![transport.clone(), welcome_transport()],
+            TwitchSaved::default(),
+        );
+        rig.service.start().await;
+        sleep_secs(2).await;
+        rig.service.room(vec![], room_link(), StuckReading::Full);
+        sleep_secs(1).await;
+        rig.service
+            .start_question(TwitchQuestion::KeyItemSoon)
+            .await;
+        sleep_secs(1).await;
+        transport.push(&es_notification(
+            "channel.prediction.begin",
+            json!({"id": "p1"}),
+        ));
+        sleep_secs(1).await;
+        transport.push(&es_notification(
+            "channel.prediction.lock",
+            json!({"id": "p1"}),
+        ));
+        sleep_secs(1).await;
+        rig.service.room(
+            vec![RoomEvent::Received {
+                kind: crate::api::ItemKind::Progression,
+                sender: 2,
+                replayed: false,
+            }],
+            room_link(),
+            StuckReading::Full,
+        );
+        sleep_secs(3).await;
+        assert_eq!(fake.count("PATCH", &predictions_url()), 1);
+        assert_eq!(rig.service.view().account, TwitchAccount::SignedOut);
+        assert_eq!(
+            rig.saves
+                .lock()
+                .unwrap()
+                .last()
+                .unwrap()
+                .open_prediction
+                .as_deref(),
+            Some("p1")
+        );
+
+        rig.service.connect().await;
+        sleep_secs(8).await;
+        let patches = bodies(&fake, "PATCH", &predictions_url());
+        assert_eq!(patches.len(), 2);
+        assert_eq!(patches[1]["status"], "CANCELED");
+        assert_eq!(patches[1]["id"], "p1");
         assert_eq!(
             rig.saves.lock().unwrap().last().unwrap().open_prediction,
             None
