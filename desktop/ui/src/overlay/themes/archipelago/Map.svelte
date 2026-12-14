@@ -12,11 +12,18 @@
 
   // Islands shrink and spread as the fleet grows, so twelve still fit with their labels.
   const many = $derived(nodes.length > 7);
+  // Past five islands a ring can't keep every label clear of its neighbours.
+  const gridded = $derived(nodes.length > 5);
   const size = $derived(nodes.length <= 4 ? 1 : nodes.length <= 7 ? 0.8 : 0.62);
-  const labelWidth = $derived(nodes.length <= 2 ? 200 : nodes.length <= 4 ? 170 : nodes.length <= 7 ? 150 : 100);
+  const rows = $derived(nodes.length <= 8 ? 2 : 3);
+  const cols = $derived(Math.ceil(nodes.length / rows));
+  // On the ring the streamer's label may be wider; in the grid every label fits its cell, with a gap.
+  const labelWidth = $derived(gridded ? W / cols - 16 : nodes.length <= 2 ? 200 : 170);
+  const ownExtra = $derived(gridded ? 0 : 40);
   const spots = $derived.by(() => {
     if (nodes.length === 1) return new Map([[nodes[0].slot, { x: W / 2, y: 196 }]]);
-    const [cx, cy, rx, ry] = many ? [320, 200, 252, 138] : [320, 208, 226, 116];
+    if (gridded) return grid();
+    const [cx, cy, rx, ry] = [320, 208, 226, 116];
     // The streamer on the left; the others round the ring, evenly spaced by distance (not angle), so the
     // flat ends of the ellipse don't crowd.
     const ring = Array.from({ length: 721 }, (_, k) => {
@@ -31,6 +38,20 @@
       return [n.slot, ring[k]];
     }));
   });
+
+  /** Each island and its label get a cell of a staggered grid below the banner: two rows up to eight
+   *  islands, three past that. */
+  function grid() {
+    const top = 40, cellW = W / cols, cellH = (H - top) / rows;
+    return new Map(nodes.map((n, i) => {
+      const row = Math.floor(i / cols), col = i % cols;
+      // A short last row is centred.
+      const inRow = Math.min(cols, nodes.length - row * cols);
+      const x = cellW * (col + 0.5 + (cols - inRow) / 2) + (row % 2 ? 14 : -14);
+      const y = top + cellH * row + cellH * 0.37 + (col % 2 ? 8 : 0);
+      return [n.slot, { x, y }];
+    }));
+  }
   const scaleOf = (own: boolean) => (own ? Math.min(1.2, size * (many ? 1.15 : 1.3)) : size);
 
   /** A route bowed toward the middle of the sea: start, control point, end. */
@@ -87,11 +108,13 @@
         <path d="M70 352 q 20 -10 40 0 t 40 0 t 40 0" /><path d="M470 52 q 20 -10 40 0 t 40 0" />
         <path d="M500 330 q 20 -10 40 0 t 40 0" /><path d="M200 230 q 20 -10 40 0" /><path d="M560 200 q 20 -10 40 0" />
       </g>
-      <!-- A compass rose in the corner. -->
-      <g transform="translate(36 364)" opacity="0.35" fill="#dff6ff">
-        <path d="M0 -20 L4 0 L0 20 L-4 0z" /><path d="M-20 0 L0 -4 L20 0 L0 4z" opacity="0.7" />
-        <circle r="12" fill="none" stroke="#dff6ff" stroke-width="1.2" />
-      </g>
+      <!-- A compass rose in the corner, where the ring leaves room for it. -->
+      {#if !gridded}
+        <g transform="translate(36 364)" opacity="0.35" fill="#dff6ff">
+          <path d="M0 -20 L4 0 L0 20 L-4 0z" /><path d="M-20 0 L0 -4 L20 0 L0 4z" opacity="0.7" />
+          <circle r="12" fill="none" stroke="#dff6ff" stroke-width="1.2" />
+        </g>
+      {/if}
       <rect width={W} height={H} rx="18" fill="none" stroke="#fff" stroke-opacity="0.1" stroke-width="4" />
 
       {#each voyages as v (v.id)}
@@ -103,7 +126,7 @@
       {#each nodes as node (node.slot)}
         {@const p = spots.get(node.slot)!}
         {@const s = scaleOf(node.own)}
-        <g transform="translate({p.x} {p.y}) scale({s})">
+        <g class="island" data-x={p.x} data-y={p.y} data-scale={s} data-own={node.own} transform="translate({p.x} {p.y}) scale({s})">
           {#if node.pulse}
             <circle class="ripple" r="46" fill="none" stroke="#ffd766" stroke-width="4" />
             <circle class="ripple late" r="46" fill="none" stroke="#ffd766" stroke-width="3" />
@@ -172,7 +195,7 @@
 
   {#each nodes as node (node.slot)}
     {@const p = spots.get(node.slot)!}
-    {@const width = node.own ? labelWidth + 40 : labelWidth}
+    {@const width = node.own ? labelWidth + ownExtra : labelWidth}
     {@const top = p.y + (node.own ? 64 : 34) * scaleOf(node.own) + 2}
     <div class="label" class:own={node.own} class:finished={node.finished} style:left="{Math.min(W - width / 2 - 6, Math.max(width / 2 + 6, p.x))}px" style:top="{top}px" style:max-width="{width}px">
       <div class="name"><span class="clip">{node.name}</span>{#if node.own && node.percent !== null}<span class="pct">· {node.percent}%</span>{/if}</div>
@@ -191,7 +214,7 @@
     </div>
   {/if}
   {#if nodes.length === 0}<div class="empty">No islands charted yet</div>{/if}
-  {#if more > 0}<div class="more">+{more} more {more === 1 ? "island" : "islands"}</div>{/if}
+  {#if more > 0}<div class="more">+{more} more</div>{/if}
 
   <!-- The boats carry colour only; name each for screen readers. -->
   <ul class="sr-only">
@@ -223,7 +246,7 @@
   .many .game { font-size: 9.5px; }
 
   .latest {
-    position: absolute; top: 10px; left: 50%; transform: translateX(-50%); max-width: 560px; box-sizing: border-box;
+    position: absolute; top: 10px; left: 50%; transform: translateX(-50%); max-width: 440px; box-sizing: border-box;
     display: flex; align-items: center; gap: 6px; padding: 4px 14px; border-radius: 14px; white-space: nowrap;
     background: rgb(4 32 43 / 0.9); box-shadow: 0 0 0 1.5px rgb(255 215 102 / 0.6); color: #ffd766; font-size: 13.5px; font-weight: 800;
   }
@@ -236,7 +259,7 @@
     background: rgb(4 32 43 / 0.82); color: #bfe3ee; font-size: 15px; font-weight: 700;
   }
   .more {
-    position: absolute; right: 12px; bottom: 10px; padding: 3px 10px; border-radius: 10px;
+    position: absolute; right: 12px; top: 10px; padding: 4px 10px; border-radius: 12px;
     background: rgb(4 32 43 / 0.85); color: #dff6ff; font-size: 12.5px; font-weight: 800;
   }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); margin: 0; padding: 0; }

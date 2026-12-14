@@ -104,19 +104,46 @@ describe("archipelago map", () => {
     expect(container.querySelector("circle[pathLength]")).toBeNull();
   });
 
-  it("fits twelve islands with +N more, each on the canvas", () => {
-    const { container } = map({ nodes: Array.from({ length: 12 }, (_, i) => node(i + 1)), more: 8 });
-    expect(container.querySelectorAll(".label")).toHaveLength(12);
-    expect(screen.getByText("+8 more islands")).toBeTruthy();
-    for (const label of container.querySelectorAll<HTMLElement>(".label")) {
-      const left = parseFloat(label.style.left), top = parseFloat(label.style.top);
-      expect(left).toBeGreaterThan(0);
-      expect(left).toBeLessThan(640);
-      expect(top).toBeLessThan(400 - 20);
+  // Boxes in canvas pixels, from what the map drew: each island with what stands on it (ring, lighthouse, palm),
+  // each label at its full max-width (the widest a long name can make it), the banner and the "+N more" note.
+  type Box = { x0: number; y0: number; x1: number; y1: number; what: string };
+  const hit = (a: Box, b: Box) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+  function boxes(container: HTMLElement) {
+    const islands: Box[] = [...container.querySelectorAll<SVGGElement>("g.island")].map((g, i) => {
+      const [x, y, s] = ["x", "y", "scale"].map((k) => Number(g.dataset[k]));
+      const own = g.dataset.own === "true";
+      return { x0: x - (own ? 61 : 52) * s, x1: x + (own ? 61 : 52) * s, y0: y - (own ? 61 : 52) * s, y1: y + (own ? 61 : 30) * s, what: `island ${i}` };
+    });
+    const many = container.querySelector(".many") !== null;
+    const labels: Box[] = [...container.querySelectorAll<HTMLElement>(".label")].map((l, i) => {
+      const x = parseFloat(l.style.left), y = parseFloat(l.style.top), w = parseFloat(l.style.maxWidth);
+      return { x0: x - w / 2, x1: x + w / 2, y0: y, y1: y + (many ? 30 : 38), what: `label ${i}` };
+    });
+    const chrome: Box[] = [{ x0: 100, x1: 540, y0: 10, y1: 36, what: "banner" }, { x0: 548, x1: 628, y0: 10, y1: 34, what: "+N more" }];
+    return { islands, labels, chrome };
+  }
+
+  it("keeps every label clear of other islands, other labels, the banner and +N more, from 2 to 12 islands", () => {
+    for (let count = 2; count <= 12; count++) {
+      const { container } = map({
+        nodes: Array.from({ length: count }, (_, i) => node(i + 1, { name: LONG, game: LONG, finished: i % 3 === 2, sent: 99 })),
+        more: 88, latest: { item: LONG, sender: LONG, receiver: LONG },
+      });
+      const { islands, labels, chrome } = boxes(container);
+      expect(labels).toHaveLength(count);
+      const clashes: string[] = [];
+      labels.forEach((l, i) => {
+        if (l.x0 < 0 || l.x1 > 640 || l.y1 > 400) clashes.push(`${l.what} off the canvas`);
+        for (const other of [...islands.filter((_, j) => j !== i), ...labels.filter((_, j) => j !== i), ...chrome]) {
+          if (hit(l, other)) clashes.push(`${l.what} on ${other.what}`);
+        }
+      });
+      islands.forEach((a, i) => islands.slice(i + 1).concat(chrome).forEach((b) => hit(a, b) && clashes.push(`${a.what} on ${b.what}`)));
+      expect(clashes, `${count} islands`).toEqual([]);
+      cleanup();
     }
-    cleanup();
-    map({ nodes: [node(1), node(2)], more: 1 });
-    expect(screen.getByText("+1 more island")).toBeTruthy();
+    map({ nodes: Array.from({ length: 12 }, (_, i) => node(i + 1)), more: 8 });
+    expect(screen.getByText("+8 more")).toBeTruthy();
   });
 
   it("without motion, shows every voyage's boat docked and names it for screen readers", () => {
