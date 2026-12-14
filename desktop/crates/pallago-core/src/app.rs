@@ -1703,7 +1703,8 @@ impl Inner {
     async fn catalog_games(&self) -> Result<Vec<String>, String> {
         let reply = self
             .catalog()?
-            .games(self.catalog_cache("games.json").as_deref())
+            // recipes: a new name, so a list cached before it carried world versions is asked again.
+            .games(self.catalog_cache("games-2.json").as_deref())
             .await
             .map_err(|e| e.message())?;
         lock(&self.community).loads = Some(reply.installed);

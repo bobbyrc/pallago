@@ -16,6 +16,11 @@ def options_by_key(game: str) -> dict:
 
 
 class ListGames(unittest.TestCase):
+    def test_reports_each_games_world_version(self):
+        reply = catalog.list_games()
+        self.assertEqual(set(reply["world_versions"]), set(reply["games"]))
+        self.assertEqual(reply["world_versions"]["Stardew Valley"], "7.4.25")
+
     def test_lists_installed_games_sorted_without_hidden_ones(self):
         reply = catalog.list_games()
         games = reply["games"]
