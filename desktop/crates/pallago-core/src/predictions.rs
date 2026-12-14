@@ -87,8 +87,9 @@ pub enum TwitchInput {
         id: String,
         resolved: bool,
     },
-    /// The channel's most recent prediction after the event stream came back from a drop
-    /// (Get Predictions), or None when it has none.
+    /// A prediction's status re-read after the event stream came back: the channel's most recent
+    /// (Get Predictions), and pallago's own by its id. None when the channel has none. Only a read
+    /// of pallago's own id can finish pallago's prediction.
     Current(Option<(String, PredictionStatus)>),
     /// The reply to `Command::Create`: the prediction's id and its outcome ids, in order.
     Created {
@@ -783,12 +784,8 @@ impl Engine {
                     self.foreign =
                         matches!(status, PredictionStatus::Active | PredictionStatus::Locked)
                             .then_some(other);
-                    self.finish_untracked(now);
                 }
-                None => {
-                    self.foreign = None;
-                    self.finish_untracked(now);
-                }
+                None => self.foreign = None,
             },
             TwitchInput::EndDone { id } => {
                 if let Some(result) = self.ending_result(&id) {
@@ -834,14 +831,6 @@ impl Engine {
         } else if self.foreign.as_deref() == Some(id) {
             self.foreign = None;
             self.gap_from = Some(now);
-        }
-    }
-
-    /// Our prediction, which Twitch says is gone without a note from us: finished as "Ended at
-    /// Twitch". Nothing to do while it is still being created.
-    fn finish_untracked(&mut self, now: i64) {
-        if self.open.as_ref().is_some_and(|o| o.id.is_some()) {
-            self.finish("Ended at Twitch".to_string(), now);
         }
     }
 
@@ -2093,12 +2082,51 @@ mod tests {
     }
 
     #[test]
-    fn twitch_current_none_finishes_ours() {
+    fn twitch_current_about_another_prediction_leaves_ours_alone() {
+        let mut e = ready_engine();
+        let cmds = start(&mut e, KeyItemSoon, 0);
+        bet(&mut e, &cmds, 0);
+        assert!(twitch(&mut e, TwitchInput::Current(None), 10).is_empty());
+        assert_eq!(e.open_id(), Some("p1".to_string()));
+        assert!(e.recent().is_empty());
+        assert!(
+            twitch(
+                &mut e,
+                TwitchInput::Current(Some(("old".into(), PredictionStatus::Resolved))),
+                11
+            )
+            .is_empty()
+        );
+        assert_eq!(e.open_id(), Some("p1".to_string()));
+        assert!(e.recent().is_empty());
+        assert!(
+            twitch(
+                &mut e,
+                TwitchInput::Current(Some(("x".into(), PredictionStatus::Active))),
+                12
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            e.why_not(KeyItemSoon),
+            Some("A prediction is already running.".to_string())
+        );
+    }
+
+    #[test]
+    fn twitch_current_of_ours_resolved_finishes_it() {
         let mut e = ready_engine();
         open(&mut e, KeyItemSoon, 0);
-        assert!(twitch(&mut e, TwitchInput::Current(None), 10).is_empty());
-        assert_eq!(last_result(&e), "Ended at Twitch");
+        assert!(
+            twitch(
+                &mut e,
+                TwitchInput::Current(Some(("p1".into(), PredictionStatus::Resolved))),
+                10
+            )
+            .is_empty()
+        );
         assert_eq!(e.open_id(), None);
+        assert_eq!(last_result(&e), "Settled by hand at Twitch");
     }
 
     #[test]
