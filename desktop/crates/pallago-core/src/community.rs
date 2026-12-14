@@ -209,7 +209,7 @@ pub async fn download(fetch: &dyn Fetch, release: &Release) -> Result<Vec<u8>, S
     .await
     .map_err(|e| match e {
         Mismatch => format!(
-            "The download of {} doesn't match the community list, so Pallago didn't install it.",
+            "The download of {} doesn't match the community list, so pallago didn't install it.",
             release.game
         ),
         other => other.message(),
@@ -230,7 +230,7 @@ impl DownloadError {
     pub fn message(self) -> String {
         match self {
             DownloadError::Refused(message) => message,
-            Mismatch => "The download didn't match what Pallago expected.".to_string(),
+            Mismatch => "The download didn't match what pallago expected.".to_string(),
         }
     }
 }
@@ -248,12 +248,12 @@ pub async fn download_checked(
     let refused = |m: String| Err(DownloadError::Refused(m));
     if release_repo(url).is_none() {
         return refused(format!(
-            "Pallago only downloads games from GitHub releases, and {what} isn't one."
+            "pallago only downloads games from GitHub releases, and {what} isn't one."
         ));
     }
     if size > limit {
         return refused(format!(
-            "{what} is too big to install ({} MB; Pallago's limit is {} MB).",
+            "{what} is too big to install ({} MB; pallago's limit is {} MB).",
             size >> 20,
             limit >> 20
         ));
@@ -296,7 +296,7 @@ impl CommunityFetch {
             if attempt.previous().len() < 10 && redirect_allowed(attempt.url()) {
                 attempt.follow()
             } else {
-                attempt.error("redirect to a host Pallago doesn't download from")
+                attempt.error("redirect to a host pallago doesn't download from")
             }
         });
         let client = reqwest::Client::builder()

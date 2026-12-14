@@ -97,7 +97,7 @@
     {#if host.phase.kind === "hosted"}
       {@const game = host.phase.game}
       {@render header("Your game is ready",
-        game.onThisComputer ? "Running on this computer. Keep Pallago open while you play." : "Running on archipelago.gg.")}
+        game.onThisComputer ? "Running on this computer. Keep pallago open while you play." : "Running on archipelago.gg.")}
       <div class="stack">
         <p class="label">Send your friends this link</p>
         <div class="link">
@@ -173,7 +173,7 @@
           <label class="choice" class:on={onThisComputer}>
             <input type="radio" name="where" value={true} bind:group={onThisComputer} />
             <span><span class="choice-title">On this computer</span>
-              <span class="choice-detail">Friends on your Wi-Fi can join. Friends elsewhere need your router to let them in (port forwarding, port 38281). Stops when you quit Pallago.{firewall ? ` ${firewall}` : ""}</span></span>
+              <span class="choice-detail">Friends on your Wi-Fi can join. Friends elsewhere need your router to let them in (port forwarding, port 38281). Stops when you quit pallago.{firewall ? ` ${firewall}` : ""}</span></span>
           </label>
           {#if onThisComputer}
             <input class="field" bind:value={password} placeholder="Password for friends (optional)"

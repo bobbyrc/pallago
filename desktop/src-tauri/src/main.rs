@@ -583,7 +583,7 @@ fn main() {
         ])
         .setup(|app| {
             let data_dir = pallago_core::platform::default_app_data_dir()
-                .ok_or("Pallago couldn't find its data folder in your home folder.")?;
+                .ok_or("pallago couldn't find its data folder in your home folder.")?;
             let env = inherited_env();
             let helper = find_helper(app.path().resource_dir().ok(), &data_dir, &env);
 

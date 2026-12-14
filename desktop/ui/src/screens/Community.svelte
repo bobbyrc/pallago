@@ -96,7 +96,7 @@
       <Tile size={40} />
       <div>
         <h1 class="rounded">Community games</h1>
-        <p class="subtitle">Games other players made for Archipelago. Pallago adds them to its own copy of Archipelago.</p>
+        <p class="subtitle">Games other players made for Archipelago. pallago adds them to its own copy of Archipelago.</p>
       </div>
     </div>
 

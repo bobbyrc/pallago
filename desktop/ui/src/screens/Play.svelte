@@ -41,9 +41,9 @@
     if (state.kind === "failed") return state.message;
     const done = state.kind === "done";
     switch (index) {
-      case 0: return done ? "Saved in Pallago's own folder; your ROM is untouched" : "Applying your patch to a copy of your ROM";
+      case 0: return done ? "Saved in pallago's own folder; your ROM is untouched" : "Applying your patch to a copy of your ROM";
       case 1: return done ? `${view?.patch.game} is running` : "Opening the game in RetroArch";
-      case 2: return done ? "Pallago can see your game" : "Waiting for the game to start in RetroArch";
+      case 2: return done ? "pallago can see your game" : "Waiting for the game to start in RetroArch";
       default: return `Connecting to ${address}`;
     }
   }
@@ -112,7 +112,7 @@
   <section class="play card">
     <button class="plain back" onclick={onDone} disabled={showSteps && anyRunning}><Icon name="chevronLeft" size={12} /> Home</button>
     {#if view?.retroarchClosed && !showSteps}
-      {@render header("RetroArch closed", "Pallago stopped the link to your game.")}
+      {@render header("RetroArch closed", "pallago stopped the link to your game.")}
       <button class="accent-button wide" onclick={play}>Play again</button>
     {:else if view && showSteps}
       {@render header("Starting your game", failed ? "Something needs your attention." : "This takes a few seconds.")}

@@ -23,7 +23,7 @@ pub const NETWORK_CONFIG: &str = "network_cmd_enable = \"true\"\nnetwork_cmd_por
 /// The BizHawk client logs this once it has reached the game through the bridge and recognised the ROM.
 pub const LINKED_MARKER: &str = "Running handler for";
 
-const COULDNT_START_HELPER: &str = r#"{"error": "Pallago couldn't start its helper."}"#;
+const COULDNT_START_HELPER: &str = r#"{"error": "pallago couldn't start its helper."}"#;
 const RETROARCH_CLOSED: &str = "RetroArch closed before the game was linked.";
 const BRIDGE_CLOSED: &str =
     "The link to RetroArch stopped. Another emulator link may be running; quit it and try again.";

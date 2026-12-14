@@ -62,7 +62,7 @@ pub fn safe_path(root: &Path, rel: &str) -> Result<PathBuf, String> {
         path.push(part);
         if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
             return Err(format!(
-                "{} is a link, so Pallago won't use it.",
+                "{} is a link, so pallago won't use it.",
                 path.display()
             ));
         }
@@ -215,7 +215,7 @@ pub async fn fetch_downloads(
                 .await
                 .map_err(|e| match e {
                     DownloadError::Mismatch => format!(
-                        "The download of {file} doesn't match the recipe, so Pallago didn't use it."
+                        "The download of {file} doesn't match the recipe, so pallago didn't use it."
                     ),
                     other => other.message(),
                 })?;
@@ -257,7 +257,7 @@ struct Entry {
 /// Every file in the zip, or in the zip `inner` inside it. Refuses links, encrypted entries,
 /// names that aren't plain relative paths, and more than `MAX_UNPACKED` bytes.
 fn archive_files(bytes: &[u8], inner: Option<&str>) -> Result<Vec<Entry>, String> {
-    let bad = |m: &str| format!("The download isn't the archive Pallago expected: {m}.");
+    let bad = |m: &str| format!("The download isn't the archive pallago expected: {m}.");
     let mut zip = zip::ZipArchive::new(io::Cursor::new(bytes)).map_err(|_| bad("not a zip"))?;
     if let Some(inner) = inner {
         let mut nested = Vec::new();
@@ -382,7 +382,7 @@ fn journal_unreadable(data: &Path) -> bool {
 }
 
 const UNREADABLE: &str =
-    "Pallago can't read its record of this setup, so it changed nothing in the game folder.";
+    "pallago can't read its record of this setup, so it changed nothing in the game folder.";
 
 /// Through a temp file and a rename, synced, so a crash leaves the old journal or the new one.
 fn save_journal(data: &Path, journal: &Journal) -> Result<(), String> {
@@ -390,7 +390,7 @@ fn save_journal(data: &Path, journal: &Journal) -> Result<(), String> {
 }
 
 fn save_record(data: &Path, name: &str, value: &impl Serialize) -> Result<(), String> {
-    let failed = |e: io::Error| format!("Pallago couldn't write its record of the setup: {e}");
+    let failed = |e: io::Error| format!("pallago couldn't write its record of the setup: {e}");
     fs::create_dir_all(data).map_err(failed)?;
     let temp = data.join(format!("{name}.tmp"));
     let bytes = serde_json::to_vec_pretty(value)
@@ -792,12 +792,12 @@ pub async fn install(
         let loader_stayed = ours && loader_state(recipe, folders, None) != Loader::Missing;
         if let Some(problem) = &removal.problem {
             return Err(format!(
-                "Pallago couldn't remove its earlier setup first: {problem}"
+                "pallago couldn't remove its earlier setup first: {problem}"
             ));
         }
         if loader_stayed {
             return Err(
-                "Pallago removed its earlier setup first, but the mod loader it installed is still there. Remove it, then set up again."
+                "pallago removed its earlier setup first, but the mod loader it installed is still there. Remove it, then set up again."
                     .into(),
             );
         }
@@ -807,11 +807,11 @@ pub async fn install(
         Err(error) => {
             let undo = remove(recipe, folders, downloads, runner).await;
             let suffix = if undo.left.is_empty() && undo.problem.is_none() {
-                " Pallago put the game folder back as it was.".to_string()
+                " pallago put the game folder back as it was.".to_string()
             } else {
                 let paths: Vec<&str> = undo.left.iter().take(5).map(|l| l.path.as_str()).collect();
                 format!(
-                    " Pallago undid what it could; still different: {}.",
+                    " pallago undid what it could; still different: {}.",
                     if paths.is_empty() {
                         "see the log".to_string()
                     } else {
@@ -898,7 +898,7 @@ fn write_files(
     journal: &mut Journal,
 ) -> Result<(), String> {
     let failed =
-        |path: &Path, e: io::Error| format!("Pallago couldn't write {}: {e}", path.display());
+        |path: &Path, e: io::Error| format!("pallago couldn't write {}: {e}", path.display());
     // 1. The record, and backups, before anything in the game folder changes.
     for file in files {
         let path = folders.path(&file.place)?;
@@ -1007,7 +1007,7 @@ async fn run_program(
     let expected = journal.data.get(&run.program.path);
     if expected.is_none() || sha_file(&path).as_ref() != expected {
         return Err(format!(
-            "{name} isn't the file Pallago unpacked, so it didn't run it."
+            "{name} isn't the file pallago unpacked, so it didn't run it."
         ));
     }
     let values = template_values(folders, None);
@@ -1101,7 +1101,7 @@ pub async fn remove(
             .and_then(|b| serde_json::from_slice::<BTreeMap<String, String>>(&b).ok());
         if before.is_none() {
             out.problem = Some(
-                "Pallago's record of the game folder from before setup is missing, so it can't say what is still different."
+                "pallago's record of the game folder from before setup is missing, so it can't say what is still different."
                     .into(),
             );
         }
@@ -1164,7 +1164,7 @@ fn undo_files(journal: &Journal, folders: &Folders, out: &mut Removal) {
                     continue;
                 }
                 if !unchanged {
-                    left(out, &file.path, "changed since Pallago added it");
+                    left(out, &file.path, "changed since pallago added it");
                 } else if fs::remove_file(&path).is_ok() {
                     out.removed.push(file.path.clone());
                 } else {
@@ -1178,9 +1178,9 @@ fn undo_files(journal: &Journal, folders: &Folders, out: &mut Removal) {
                 }
                 let backup = folders.data.join(&original.backup);
                 if sha_file(&backup).as_ref() != Some(&original.sha256) {
-                    left(out, &file.path, "Pallago's backup of it is missing");
+                    left(out, &file.path, "pallago's backup of it is missing");
                 } else if !(unchanged || now.is_none()) {
-                    left(out, &file.path, "changed since Pallago replaced it");
+                    left(out, &file.path, "changed since pallago replaced it");
                 } else if restore(&backup, &path).is_ok() {
                     out.restored.push(file.path.clone());
                 } else {
@@ -1317,7 +1317,7 @@ pub fn prepare_launch(
     room: &Room,
 ) -> Result<LaunchSpec, String> {
     let values = template_values(folders, Some(room));
-    let mut journal = load_journal(&folders.data).ok_or("Pallago hasn't set this game up yet.")?;
+    let mut journal = load_journal(&folders.data).ok_or("pallago hasn't set this game up yet.")?;
     for step in &recipe.steps {
         let Action::Write { to, text } = &step.action else {
             continue;

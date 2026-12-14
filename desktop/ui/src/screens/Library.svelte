@@ -83,7 +83,7 @@
     <div class="stack">
       <h2 class="label caps">ROM FOLDERS</h2>
       {#if view.folders.length === 0}
-        <p class="note muted">Add the folders where you keep your ROMs. Pallago only reads them: it never changes, moves or copies a file.</p>
+        <p class="note muted">Add the folders where you keep your ROMs. pallago only reads them: it never changes, moves or copies a file.</p>
       {:else}
         <ul class="list">
           {#each view.folders as folder (folder)}
@@ -149,10 +149,10 @@
             <li class="pc-game">
               <div class="who">
                 <div class="name">{game.game}</div>
-                {#if status.kind === "notFound"}<div class="detail">Pallago couldn't find it.</div>
-                {:else if status.kind === "setUpAgain"}<div class="detail">Something Pallago set up is missing, perhaps after a game update.</div>
+                {#if status.kind === "notFound"}<div class="detail">pallago couldn't find it.</div>
+                {:else if status.kind === "setUpAgain"}<div class="detail">Something pallago set up is missing, perhaps after a game update.</div>
                 {:else if status.kind === "mismatch"}<div class="detail">{status.message}</div>
-                {:else if status.kind === "unsupported"}<div class="detail">Pallago can't set this game up on this computer yet.</div>{/if}
+                {:else if status.kind === "unsupported"}<div class="detail">pallago can't set this game up on this computer yet.</div>{/if}
               </div>
               <div class="pills">
                 {#if status.kind === "notFound"}<Pill text="Not found" style="muted" />

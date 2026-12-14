@@ -68,7 +68,7 @@ pub fn play_checklist(patch: &PatchInfo, setup: &PlaySetup, os: Os) -> Vec<Check
         return vec![ChecklistItem {
             row: ChecklistRow::Unsupported,
             done: false,
-            title: format!("Pallago can't start {} yet", patch.game),
+            title: format!("pallago can't start {} yet", patch.game),
             detail: "You can still join the room to follow your checks.".into(),
         }];
     };
@@ -104,7 +104,7 @@ pub fn play_checklist(patch: &PatchInfo, setup: &PlaySetup, os: Os) -> Vec<Check
     let (done, detail) = match &setup.rom {
         RomCheck::None => (
             false,
-            "Your own copy of the game. Pallago asks once and remembers it.".to_string(),
+            "Your own copy of the game. pallago asks once and remembers it.".to_string(),
         ),
         RomCheck::Checking => (false, "Checking…".to_string()),
         RomCheck::Ok(path) => (
@@ -145,7 +145,7 @@ pub fn play_script_error(lines: &[String]) -> Option<String> {
         ok: Option<bool>,
         error: Option<String>,
     }
-    const GENERIC: &str = "Something went wrong inside Pallago.";
+    const GENERIC: &str = "Something went wrong inside pallago.";
     let Some(last) = lines.last() else {
         return Some(GENERIC.into());
     };
@@ -306,7 +306,7 @@ mod tests {
         );
         assert_eq!(
             play_script_error(&[]),
-            Some("Something went wrong inside Pallago.".into())
+            Some("Something went wrong inside pallago.".into())
         );
     }
 

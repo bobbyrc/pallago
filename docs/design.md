@@ -1,4 +1,4 @@
-# Pallago: a one-download Archipelago client
+# pallago: a one-download Archipelago client
 
 Status: draft, 2026-12-09. The RetroArch bridge (milestone 0) is built and proven with Pokémon Emerald.
 Updated 2026-12-12: the app is Rust and Tauri on macOS, Windows and Linux.
@@ -6,7 +6,7 @@ Updated 2026-12-12: the app is Rust and Tauri on macOS, Windows and Linux.
 ## Goal
 
 A player on macOS, Windows or Linux downloads one app, installs an emulator, brings their own ROM,
-and plays [Archipelago](https://archipelago.gg) multiworld seeds. Before Pallago, that took
+and plays [Archipelago](https://archipelago.gg) multiworld seeds. Before pallago, that took
 building Archipelago from source with Python on a Mac, because the project ships no macOS release
 (v0.6.8 has Windows and Linux assets only), and many games depend on BizHawk, which does not run
 on macOS.
@@ -40,7 +40,7 @@ into memory. How it reaches the emulator depends on the game. In the official re
 ## Architecture
 
 ```
-┌──────────────── Pallago (Tauri app) ────────────┐
+┌──────────────── pallago (Tauri app) ────────────┐
 │  Svelte screens in a Tauri window                │
 │  pallago-core (Rust)                             │
 │   • Archipelago protocol client  ──────────── WebSocket ──► Archipelago server
@@ -216,7 +216,7 @@ An Emerald-shaped poll (2 reads and 3 guarded reads) takes 66 ms, inside the cli
 <!-- overlay: -->
 ## Stream overlay (2026-12-13)
 
-Four OBS widgets served by Pallago itself on `127.0.0.1`, fed by the session it already tracks:
+Four OBS widgets served by pallago itself on `127.0.0.1`, fed by the session it already tracks:
 item cards, a multiworld map, a stuck meter and a recap. The design is
 [`superpowers/specs/2026-12-13-stream-overlay-design.md`](superpowers/specs/2026-12-13-stream-overlay-design.md),
 the feed is [`overlay-feed.md`](overlay-feed.md). The only new messages to the room are data

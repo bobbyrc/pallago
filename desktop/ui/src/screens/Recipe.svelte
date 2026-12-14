@@ -85,14 +85,14 @@
         <Tile size={40} />
         <div>
           <h1 class="rounded">{view.game}</h1>
-          <p class="subtitle">Set up once, then Play. Pallago records every file it changes, and Remove setup puts the game folder back.</p>
+          <p class="subtitle">Set up once, then Play. pallago records every file it changes, and Remove setup puts the game folder back.</p>
         </div>
       </div>
 
       {#if view.status.kind === "mismatch"}
         <p class="note hint" role="alert">{view.status.message}</p>
       {:else if view.status.kind === "unsupported"}
-        <p class="note muted">Pallago can't set this game up on this computer yet.</p>
+        <p class="note muted">pallago can't set this game up on this computer yet.</p>
       {:else}
         <div class="stack">
           <h2 class="label caps">SET UP</h2>
@@ -134,14 +134,14 @@
                 <h3 class="label caps">PROGRAM THAT WILL RUN</h3>
                 <p><code>{run.program}</code> from {run.release}</p>
                 <code class="args">{run.args.join(" ")}</code>
-                <p class="note muted">It will change the game folder. Pallago records the folder first and checks it afterwards; Remove setup runs it again to undo.</p>
+                <p class="note muted">It will change the game folder. pallago records the folder first and checks it afterwards; Remove setup runs it again to undo.</p>
               </div>
             {/each}
             <div class="block">
               <h3 class="label caps">FILES PALLAGO WILL ADD ({plan.add.length})</h3>
               <!-- Scrolls when long, so keyboard users can reach it. -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-<ul class="files" tabindex="0" aria-label="Files Pallago will add">
+<ul class="files" tabindex="0" aria-label="Files pallago will add">
                 {#each plan.add as path}<li>{path}</li>{/each}
               </ul>
             </div>
@@ -150,10 +150,10 @@
                 <h3 class="label caps">FILES PALLAGO WILL REPLACE ({plan.replace.length})</h3>
                 <!-- Scrolls when long, so keyboard users can reach it. -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-<ul class="files" tabindex="0" aria-label="Files Pallago will replace">
+<ul class="files" tabindex="0" aria-label="Files pallago will replace">
                   {#each plan.replace as path}<li>{path}</li>{/each}
                 </ul>
-                <p class="note muted">Pallago keeps a copy of each and puts it back on Remove setup.</p>
+                <p class="note muted">pallago keeps a copy of each and puts it back on Remove setup.</p>
               </div>
             {/if}
             {#each plan.notes as note}<p class="note">{note}</p>{/each}
@@ -191,7 +191,7 @@
             {#if view.manual}<p class="note muted">{view.note}</p>{/if}
           </div>
           <div class="actions">
-            {#if view.running}<p class="note muted">{view.game} is running. Pallago's tracker follows your slot.</p>{/if}
+            {#if view.running}<p class="note muted">{view.game} is running. pallago's tracker follows your slot.</p>{/if}
             <button class="accent-button" onclick={play} disabled={!canPlay}>Play</button>
           </div>
         {/if}
@@ -208,7 +208,7 @@
 <ul class="files" tabindex="0" aria-label="Still different from before setup">
                   {#each removal.left as left}<li>{left.path} — {left.why}</li>{/each}
                 </ul>
-                <p class="note muted">Pallago left these alone. Delete them yourself if you don't want them.</p>
+                <p class="note muted">pallago left these alone. Delete them yourself if you don't want them.</p>
               {/if}
               {#if removal.problem}<p class="note hint" role="alert">{removal.problem}</p>{/if}
               <div class="actions"><button class="plain" onclick={() => (removal = null)}>Done</button></div>
@@ -216,7 +216,7 @@
           {:else if confirmingRemove}
             <section class="panel">
               <h2 class="rounded">Remove setup?</h2>
-              <p class="note">Pallago deletes the files it added, puts back the ones it replaced, runs the mod loader's uninstaller, then checks the game folder against how it was before setup.</p>
+              <p class="note">pallago deletes the files it added, puts back the ones it replaced, runs the mod loader's uninstaller, then checks the game folder against how it was before setup.</p>
               <div class="actions">
                 <button class="plain" onclick={() => (confirmingRemove = false)}>Cancel</button>
                 <button class="accent-button" onclick={remove}>Remove setup</button>

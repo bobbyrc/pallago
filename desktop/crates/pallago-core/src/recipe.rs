@@ -534,7 +534,7 @@ fn check_data_destinations(written: &[(usize, String)]) -> Result<(), String> {
         let first = place.path.split('/').next().unwrap_or_default();
         if place.path.is_empty() || RESERVED.contains(&first) {
             return Err(format!(
-                "step {n} writes {}, which is Pallago's own",
+                "step {n} writes {}, which is pallago's own",
                 place.show()
             ));
         }
@@ -1113,7 +1113,7 @@ pub(crate) mod tests {
             "data:backup/0",
         ] {
             let m = invalid(|v| v["steps"][3]["to"] = own.into());
-            assert!(m.contains("Pallago's own"), "{own}: {m}");
+            assert!(m.contains("pallago's own"), "{own}: {m}");
         }
     }
 

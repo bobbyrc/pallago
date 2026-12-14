@@ -26,7 +26,7 @@ pub(super) struct RecipesState {
 }
 
 const NO_ARCHIPELAGO: &str =
-    "Pallago's copy of Archipelago isn't installed, so it can't check this recipe.";
+    "pallago's copy of Archipelago isn't installed, so it can't check this recipe.";
 
 impl Inner {
     fn recipe_text(&self, id: &str) -> Option<&str> {
@@ -42,17 +42,17 @@ impl Inner {
     fn recipe(&self, id: &str) -> Result<(Recipe, String), String> {
         let text = self
             .recipe_text(id)
-            .ok_or_else(|| "Pallago has no recipe for that game.".to_string())?;
+            .ok_or_else(|| "pallago has no recipe for that game.".to_string())?;
         let hash = crate::community::sha256_hex(text.as_bytes());
         match recipe::parse(text, self.os) {
             Ok(recipe) => Ok((recipe, hash)),
             Err(RecipeError::Unsupported) => Err(format!(
-                "Pallago can't set this game up on {} yet.",
+                "pallago can't set this game up on {} yet.",
                 self.os.this_machine()
             )),
             Err(RecipeError::Invalid(why)) => {
                 eprintln!("pallago: recipe {id} is invalid: {why}");
-                Err("This recipe is broken, so Pallago won't use it.".to_string())
+                Err("This recipe is broken, so pallago won't use it.".to_string())
             }
         }
     }
@@ -78,11 +78,11 @@ impl Inner {
         };
         match versions.get(&recipe.game) {
             None => Some(format!(
-                "This Pallago's Archipelago doesn't have {}.",
+                "This pallago's Archipelago doesn't have {}.",
                 recipe.game
             )),
             Some(v) if !world_matches(&recipe.world, v) => Some(format!(
-                "The recipe is for version {} of Archipelago's {} world; this Pallago has {v}.",
+                "The recipe is for version {} of Archipelago's {} world; this pallago has {v}.",
                 recipe.world, recipe.game
             )),
             Some(_) => None,
@@ -122,7 +122,7 @@ impl Inner {
         }
         let game = self
             .game_folder(&recipe)
-            .ok_or_else(|| format!("Pallago couldn't find {}. Choose its folder.", recipe.game))?;
+            .ok_or_else(|| format!("pallago couldn't find {}. Choose its folder.", recipe.game))?;
         let folders = self.folders(id, game);
         Ok((recipe, hash, folders))
     }
@@ -197,7 +197,7 @@ impl Inner {
         let Some((recipe, folders, check)) = found else {
             view.rows.push(folder_row(
                 false,
-                format!("Pallago couldn't find {game}. Choose the folder it's installed in."),
+                format!("pallago couldn't find {game}. Choose the folder it's installed in."),
             ));
             return view;
         };
@@ -223,13 +223,13 @@ impl Inner {
                 if check.journal.is_some() {
                     "It's gone from the game folder, perhaps after a game update. Set up again.".into()
                 } else {
-                    "Pallago installs it when you set up.".into()
+                    "pallago installs it when you set up.".into()
                 },
             )),
-            Loader::Ours => view.rows.push(loader_row(true, "Installed by Pallago".into())),
+            Loader::Ours => view.rows.push(loader_row(true, "Installed by pallago".into())),
             Loader::Theirs { version: v, ok: true } => view.rows.push(loader_row(
                 true,
-                format!("Yours (version {}). Pallago uses it as it is.", version(v)),
+                format!("Yours (version {}). pallago uses it as it is.", version(v)),
             )),
             Loader::Theirs { version: v, ok: false } => view.rows.push(loader_row(
                 false,
@@ -246,7 +246,7 @@ impl Inner {
             .find(|k| !k.matches());
         let mod_detail = match (kept_wrong, &check.journal) {
             (Some(k), _) => format!(
-                "You already have {} ({}); Pallago won't change it. Archipelago needs version {}: update or remove it yourself.",
+                "You already have {} ({}); pallago won't change it. Archipelago needs version {}: update or remove it yourself.",
                 k.folder,
                 k.version
                     .as_deref()
@@ -254,11 +254,11 @@ impl Inner {
                 k.wanted.as_deref().unwrap_or("?")
             ),
             (None, Some(j)) if !j.kept.is_empty() && check.mod_ready => {
-                format!("Yours, in {}. Pallago uses it as it is.", j.kept[0].folder)
+                format!("Yours, in {}. pallago uses it as it is.", j.kept[0].folder)
             }
             (None, Some(_)) if check.mod_ready => "Downloaded, checked and installed".into(),
             (None, Some(_)) => "Some of its files are missing. Set up again.".into(),
-            (None, None) => "Pallago downloads it and checks it when you set up.".into(),
+            (None, None) => "pallago downloads it and checks it when you set up.".into(),
         };
         view.rows.push(RecipeRow {
             kind: RecipeRowKind::Mod,
@@ -297,7 +297,7 @@ impl Inner {
     fn claim(&self, id: &str, words: &str) -> Result<(), String> {
         let mut state = lock(&self.recipes);
         if state.busy.contains_key(id) {
-            return Err("Pallago is already working on this game.".into());
+            return Err("pallago is already working on this game.".into());
         }
         if state.running.contains(id) {
             return Err("The game is running. Close it first.".into());
@@ -376,7 +376,7 @@ impl App {
     pub(super) async fn recipe_open_view(&self, id: String) -> Result<RecipeView, String> {
         self.inner
             .recipe_text(&id)
-            .ok_or("Pallago has no recipe for that game.")?;
+            .ok_or("pallago has no recipe for that game.")?;
         Ok(self.inner.recipe_view(&id).await)
     }
 
@@ -410,17 +410,17 @@ impl App {
             if let Some(Loader::Theirs { version, ok }) = &preview.existing_loader {
                 let v = version.clone().unwrap_or_else(|| "unknown".into());
                 notes.push(if *ok {
-                    format!("Your own mod loader (version {v}) is already installed. Pallago uses it as it is and won't remove it.")
+                    format!("Your own mod loader (version {v}) is already installed. pallago uses it as it is and won't remove it.")
                 } else {
-                    format!("Your own mod loader (version {v}) is too old for the Archipelago mod. Pallago won't change it: update it yourself.")
+                    format!("Your own mod loader (version {v}) is too old for the Archipelago mod. pallago won't change it: update it yourself.")
                 });
             }
             for kept in &preview.kept {
                 notes.push(if kept.matches() {
-                    format!("You already have {}, the same version. Pallago uses it as it is.", kept.folder)
+                    format!("You already have {}, the same version. pallago uses it as it is.", kept.folder)
                 } else {
                     format!(
-                        "You already have {} ({}). Pallago won't change it, and Play needs version {}.",
+                        "You already have {} ({}). pallago won't change it, and Play needs version {}.",
                         kept.folder,
                         kept.version.as_deref().map_or("no version".to_string(), |v| format!("version {v}")),
                         kept.wanted.as_deref().unwrap_or("?")
@@ -477,7 +477,7 @@ impl App {
             };
             let game = journal_game
                 .or_else(|| inner.game_folder(&recipe))
-                .ok_or("Pallago hasn't set this game up.")?;
+                .ok_or("pallago hasn't set this game up.")?;
             let folders = inner.folders(&id, game);
             // The undo program's download, from the cache; without it Remove still undoes
             // Pallago's own files and says the program couldn't run.

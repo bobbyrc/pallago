@@ -324,7 +324,7 @@ async fn remove_leaves_a_file_the_player_changed_and_restores_replaced_ones() {
     );
     assert!(removal.left.contains(&Left {
         path: "Mods/Archi/Archi.dll".into(),
-        why: "changed since Pallago added it".into()
+        why: "changed since pallago added it".into()
     }));
     assert!(
         removal
@@ -498,7 +498,7 @@ async fn a_changed_program_is_not_run() {
     let error = run_program(run, &folders, &journal, &runner, "x")
         .await
         .unwrap_err();
-    assert!(error.contains("isn't the file Pallago unpacked"), "{error}");
+    assert!(error.contains("isn't the file pallago unpacked"), "{error}");
     assert!(runner.calls().is_empty());
     fs::remove_dir_all(&home).unwrap();
 }
@@ -627,7 +627,7 @@ async fn archive_entries_that_escape_are_refused_and_nothing_is_written() {
         .await
         .unwrap_err();
         assert!(
-            error.contains("isn't the archive Pallago expected"),
+            error.contains("isn't the archive pallago expected"),
             "{bad}: {error}"
         );
         assert_eq!(fingerprint(&folders.game), before, "{bad}");
@@ -810,7 +810,7 @@ async fn a_room_file_the_player_made_before_play_is_left_alone() {
         removal
             .left
             .iter()
-            .any(|l| l.path == "Mods/Archi/room.txt" && l.why == "changed since Pallago added it"),
+            .any(|l| l.path == "Mods/Archi/room.txt" && l.why == "changed since pallago added it"),
         "{removal:?}"
     );
     assert_eq!(

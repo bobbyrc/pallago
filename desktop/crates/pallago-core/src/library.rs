@@ -20,7 +20,7 @@ pub const MAX_ROM_SIZE: u64 = 64 * 1024 * 1024;
 /// The Library lists at most this many unrecognised files; the rest are only counted.
 pub const UNRECOGNISED_LIMIT: usize = 100;
 pub const NO_HELPER: &str =
-    "Pallago's copy of Archipelago isn't installed, so it can't list games.";
+    "pallago's copy of Archipelago isn't installed, so it can't list games.";
 
 /// One game from `catalog.py roms`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

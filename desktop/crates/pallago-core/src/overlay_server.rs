@@ -44,7 +44,7 @@ pub fn bind_error(port: u16, error: &io::Error) -> String {
             port.wrapping_add(1).max(1024)
         )
     } else {
-        format!("Pallago couldn't open port {port} for the overlay ({error}).")
+        format!("pallago couldn't open port {port} for the overlay ({error}).")
     }
 }
 
