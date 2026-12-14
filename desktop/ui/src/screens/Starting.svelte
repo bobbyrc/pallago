@@ -19,6 +19,9 @@
   let coreError = $state("");
   let romError = $state("");
   let installing = $state(false);
+  // invited: a game a friend runs keeps no settings file here, and may ask for a password or the friend's file.
+  let joined = $state(false);
+  let password = $state("");
 
   const game = $derived(view?.game ?? "");
   const running = $derived(view?.running ?? false);
@@ -42,6 +45,7 @@
     try {
       const saved = (await backend.games()).find((g) => g.id === id);
       if (saved?.start.kind === "recipe") recipeId = saved.start.id;
+      joined = saved?.joined ?? false;
       const v = await backend.gameStartView();
       if (v?.gameId === id) view ??= v;
       // The game is already starting when it was just created; a remembered game starts here.
@@ -68,6 +72,19 @@
       await backend.recipeChooseFolder(recipeId, path);
       await backend.gameStart(id);
     } catch (e) { error = (e as Error).message; }
+  }
+
+  // invited:
+  async function sendPassword() {
+    error = "";
+    try { await backend.gameSetPassword(id, password); } catch (e) { error = (e as Error).message; }
+  }
+
+  async function chooseFriendsFile() {
+    error = "";
+    const picked = await shell.pickFiles(`Choose the file your friend sent for ${game}`, [], false);
+    if (!picked?.[0]) return;
+    try { await backend.gameAddFile(id, picked[0]); } catch (e) { error = (e as Error).message; }
   }
 
   async function chooseRetroArch() {
@@ -173,6 +190,14 @@
                   <button class="accent-button" onclick={chooseFolder}>Choose its folder…</button>
                 {:else if step.fix === "forget"}
                   <button class="accent-button" onclick={forget}>Forget this game</button>
+                <!-- invited: -->
+                {:else if step.fix === "password"}
+                  <form class="row password" onsubmit={(e) => { e.preventDefault(); void sendPassword(); }}>
+                    <input class="field" type="password" aria-label="Password from your friend" placeholder="Password" autocomplete="off" bind:value={password} />
+                    <button class="accent-button" type="submit" disabled={!password}>Join</button>
+                  </form>
+                {:else if step.fix === "chooseFile"}
+                  <button class="accent-button" onclick={chooseFriendsFile}>Choose the file…</button>
                 {:else}
                   <button class="accent-button" onclick={retry}>Try again</button>
                 {/if}
@@ -258,14 +283,16 @@
       {@render copyRow("Room address", d.address)}
       {@render copyRow("Slot name", d.slot)}
       <p>{d.password ? `Password: ${d.password}` : "No password"}</p>
-      <p>Seed <code>{d.seed}</code></p>
-      <div class="row">
-        <button class="plain strong" onclick={saveSettings}>Save my settings file…</button>
-        {#if savedPath}
-          <span>Saved to <code>{savedPath}</code></span>
-          <button class="plain strong" onclick={() => shell.showInFolder(savedPath)}>Show in folder</button>
-        {/if}
-      </div>
+      {#if d.seed}<p>Seed <code>{d.seed}</code></p>{/if}
+      {#if !joined}
+        <div class="row">
+          <button class="plain strong" onclick={saveSettings}>Save my settings file…</button>
+          {#if savedPath}
+            <span>Saved to <code>{savedPath}</code></span>
+            <button class="plain strong" onclick={() => shell.showInFolder(savedPath)}>Show in folder</button>
+          {/if}
+        </div>
+      {/if}
     {:else}
       <p>The Archipelago details appear once your game is online.</p>
     {/if}
@@ -325,6 +352,8 @@
     flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px;
     background: var(--window); border: 1px solid var(--separator); border-radius: 9px; padding: 7px 10px;
   }
+  .password { margin-top: 0; flex-wrap: nowrap; }
+  .password .field { width: 150px; }
   .details { margin-top: 14px; font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 8px; }
   .details code { color: var(--text); }
   .details summary { cursor: pointer; }

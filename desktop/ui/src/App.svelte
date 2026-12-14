@@ -30,6 +30,8 @@
   // twitch-screen:
   import Twitch from "./screens/Twitch.svelte";
   import { backLabel } from "./lib/routing";
+  // invited:
+  import Invited from "./screens/Invited.svelte";
   // polish:
   import { fade, fly } from "svelte/transition";
   import Celebration from "./lib/Celebration.svelte";
@@ -57,6 +59,9 @@
     solo: { kind: "solo" },
     // twitch-screen:
     twitch: { kind: "twitch" },
+    // invited:
+    invited: { kind: "invited", file: null },
+    noLink: { kind: "noLink" },
   };
 
   let session = $state<SessionView | null>(null);
@@ -181,6 +186,14 @@
         <PlayAlone {backend} {shell} onDone={back}
           onStarted={(id) => (destination = { kind: "starting", id, fromSolo: true })}
           onLibrary={() => (destination = { kind: "library" })} />
+      <!-- invited: -->
+      {:else if destination.kind === "invited"}
+        <Invited {backend} {shell} file={destination.file} onDone={back}
+          onStarted={(id) => (destination = { kind: "starting", id, fromSolo: false })}
+          onNoLink={() => (destination = { kind: "noLink" })} />
+      {:else if destination.kind === "noLink"}
+        <PlayAlone {backend} {shell} forFriend onDone={() => (destination = { kind: "invited", file: null })}
+          onStarted={() => {}} onLibrary={() => (destination = { kind: "library" })} />
       {:else if destination.kind === "starting"}
         <Starting {backend} {shell} id={destination.id} fromSolo={destination.fromSolo} onDone={back} onTracker={() => (destination = null)} />
       <!-- twitch-screen: -->
@@ -208,9 +221,9 @@
       <!-- flows: Home's goals; the screens they open are the ones above. -->
       <Home {backend} {shell} onSolo={() => (destination = { kind: "solo" })}
         onFriends={() => (destination = { kind: "host" })}
-        onInvited={() => (destination = { kind: "join", resume: null })}
+        onInvited={() => (destination = { kind: "invited", file: null })}
         onContinue={(id) => (destination = { kind: "starting", id, fromSolo: false })}
-        onPatch={(path) => (destination = { kind: "play", path })}
+        onPatch={(path) => (destination = { kind: "invited", file: path })}
         onWorld={(file) => (destination = { kind: "community", file })}
         onHostFile={async (path) => { await backend.hostAdd([path]); destination = { kind: "host" }; }} />
     {/if}

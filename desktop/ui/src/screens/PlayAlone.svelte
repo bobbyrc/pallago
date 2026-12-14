@@ -9,14 +9,16 @@
   import { valuesOf } from "../lib/options";
 
   // flows: Play by myself, steps 1 and 2: pick a game you own, then its settings and your name. Step 3 is Starting.
-  let { backend, shell, onDone, onStarted, onLibrary }: {
+  // invited: `forFriend` ends in the file to send the friend who is setting up, not in a start.
+  let { backend, shell, onDone, onStarted, onLibrary, forFriend = false }: {
     backend: Backend; shell: Shell; onDone: () => void; onStarted: (id: string) => void; onLibrary: () => void;
+    forFriend?: boolean;
   } = $props();
 
   // Recipes that can be played now, and the ones that need a folder chosen first; the library works the same way.
   const READY = ["found", "ready", "setUpAgain"];
 
-  let step = $state<1 | 2>(1);
+  let step = $state<1 | 2 | 3>(1);
   let library = $state<LibraryGame[] | null>(null);
   let recipes = $state<RecipeGame[] | null>(null);
   let selected = $state("");
@@ -34,6 +36,9 @@
   let prefilled = false;
   let busy = $state(false);
   let startError = $state("");
+  // invited: step 3 of the friend's file
+  let savedPath = $state("");
+  const savedFolder = $derived(savedPath.replace(/[\\/][^\\/]*$/, ""));
 
   onMount(() => {
     const stop = backend.onEvent((e) => { if (e.kind === "library") library = e.value.games; });
@@ -114,12 +119,35 @@
 
   const canStart = $derived(!busy && name.trim() !== "" && nameProblem === null && (mode === "recommended" || layout !== null));
 
-  async function start() {
+  const chosenValues = () => (mode === "choose" && layout ? valuesOf(layout, changes) : {});
+
+  // invited: writes the file for the friend, in Documents unless the player picks another folder.
+  async function makeFile() {
     if (!picked) return;
     busy = true;
     startError = "";
     try {
-      const values = mode === "choose" && layout ? valuesOf(layout, changes) : {};
+      const game = picked.game;
+      const suggested = await backend.playerFileName(game, name.trim());
+      const path = await shell.pickSavePath(`Save your file for ${game}`, suggested);
+      if (path) {
+        await backend.savePlayerFile(game, name.trim(), chosenValues(), path);
+        savedPath = path;
+        step = 3;
+      }
+    } catch (e) {
+      startError = (e as Error).message;
+    }
+    busy = false;
+  }
+
+  async function start() {
+    if (!picked) return;
+    if (forFriend) return makeFile();
+    busy = true;
+    startError = "";
+    try {
+      const values = chosenValues();
       const saved = await backend.gameNew(picked.game, picked.recipe, name.trim(), values);
       onStarted(saved.id);
     } catch (e) {
@@ -130,14 +158,14 @@
 
   function onKey(e: KeyboardEvent) {
     if (e.key !== "Escape") return;
-    if (step === 1) onDone(); else step = 1;
+    if (step === 1 || step === 3) onDone(); else step = 1;
   }
 </script>
 
 <svelte:window onkeydown={onKey} />
 
 <div class="wrap">
-  <FlowSteps at={step === 1 ? 1 : 2} />
+  <FlowSteps at={step} last={forFriend ? "Send it" : "Play"} />
 
   {#if step === 1}
     <h1 class="rounded">Which game do you want to play?</h1>
@@ -195,7 +223,7 @@
       <button class="plain back" onclick={onDone}><Icon name="chevronLeft" size={12} /> Back</button>
       <button class="accent-button" disabled={!chosen} onclick={next}>Next</button>
     </div>
-  {:else if picked}
+  {:else if step === 2 && picked}
     <h1 class="rounded">How do you want to play {picked.game}?</h1>
     <p class="sub muted">You can't break anything here. The recommended settings make a good first run.</p>
 
@@ -234,7 +262,28 @@
     {#if startError}<p class="small hint" role="alert">{startError}</p>{/if}
     <div class="foot">
       <button class="plain back" onclick={() => (step = 1)}><Icon name="chevronLeft" size={12} /> Back</button>
-      <button class="accent-button" disabled={!canStart} onclick={start}>Start playing</button>
+      <button class="accent-button" disabled={!canStart} onclick={start}>{forFriend ? "Make the file" : "Start playing"}</button>
+    </div>
+  {:else if step === 3 && picked}
+    <!-- invited: the file is made; the friend setting up the game needs it. -->
+    <h1 class="rounded">Send this file to your friend</h1>
+    <p class="sub muted">It holds your game, {picked.game}, and your settings. Your friend adds it to the game they are setting up.</p>
+    <div class="card sent">
+      <span class="pair-player-file"><Tile size={40} radius={12}><Icon name="check" size={16} /></Tile></span>
+      <span class="copy">
+        <b>Your file for {picked.game} is saved</b>
+        <small class="muted">In {savedFolder}</small>
+      </span>
+      <div class="actions">
+        <!-- invited: no Copy: the friend's side adds players from files, never from pasted text. -->
+        <button class="accent-button" onclick={() => shell.showInFolder(savedPath)}>Show in folder</button>
+      </div>
+    </div>
+    <p class="sub">When your friend sends you a link, come back to <b>I was invited</b> and paste it there.</p>
+    {#if startError}<p class="small hint" role="alert">{startError}</p>{/if}
+    <div class="foot">
+      <button class="plain back" onclick={() => (step = 2)}><Icon name="chevronLeft" size={12} /> Back</button>
+      <button class="accent-button" onclick={onDone}>Done</button>
     </div>
   {/if}
 </div>
@@ -294,5 +343,9 @@
   .card.name-row { display: flex; align-items: center; gap: 12px; padding: 14px 16px; margin-top: 14px; }
   .name-row label { flex: none; }
   .hint { margin-top: 6px; }
+  .card.sent { display: flex; align-items: center; gap: 12px; padding: 14px 16px; margin-top: 14px; }
+  .sent .copy { flex: 1; }
+  .sent b { font-size: 13px; }
+  .sent .actions { display: flex; align-items: center; gap: 12px; flex: none; }
   .back { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
 </style>

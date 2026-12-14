@@ -1420,6 +1420,27 @@ impl Backend for App {
     async fn game_save_settings(&self, id: String, path: String) -> Result<(), String> {
         self.flows_game_save_settings(id, path).await
     }
+    // invited:
+    async fn invite_look_up(&self, input: String) -> Result<RoomLookup, String> {
+        self.flows_invite_look_up(input).await
+    }
+    async fn game_join(
+        &self,
+        target: String,
+        name: String,
+        game: String,
+    ) -> Result<SavedGame, String> {
+        self.flows_game_join(target, name, game).await
+    }
+    async fn game_join_file(&self, path: String) -> Result<SavedGame, String> {
+        self.flows_game_join_file(path).await
+    }
+    async fn game_set_password(&self, id: String, password: String) -> Result<(), String> {
+        self.flows_game_set_password(id, password).await
+    }
+    async fn game_add_file(&self, id: String, path: String) -> Result<(), String> {
+        self.flows_game_add_file(id, path).await
+    }
 }
 
 // recipes:

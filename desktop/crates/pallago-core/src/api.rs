@@ -701,6 +701,20 @@ pub trait Backend {
     async fn game_start_view(&self) -> Option<StartView>;
     /// Writes a copy of the game's settings file to `path` (Details' "Save my settings file").
     async fn game_save_settings(&self, id: String, path: String) -> Result<(), String>;
+    // invited: a game in a room someone else runs. State also arrives as `Event::Start`.
+    /// "I was invited"'s look-up of a pasted link or address, its refusals in plain words.
+    async fn invite_look_up(&self, input: String) -> Result<RoomLookup, String>;
+    /// Remembers a game someone else runs and starts it, as `game_start` does. `target` is
+    /// `RoomLookup::target`; `game` the player's title, "" when a bare address listed no players
+    /// (the start learns it when the tracker joins).
+    async fn game_join(&self, target: String, name: String, game: String) -> Result<SavedGame, String>;
+    /// Remembers and starts the game a friend's file (a patch) is for; its title, name and address
+    /// come from the file, which is copied into the game's folder.
+    async fn game_join_file(&self, path: String) -> Result<SavedGame, String>;
+    /// Keeps the password for a joined game, then starts it again (`StartFix::Password`).
+    async fn game_set_password(&self, id: String, password: String) -> Result<(), String>;
+    /// Keeps a copy of the friend's file for a joined ROM game, then starts it again (`StartFix::ChooseFile`).
+    async fn game_add_file(&self, id: String, path: String) -> Result<(), String>;
 }
 
 // overlay:
@@ -889,6 +903,9 @@ pub struct SavedGame {
     pub total: usize,
     /// A start is running for this game now.
     pub starting: bool,
+    // invited:
+    /// Someone else runs its room: pallago joins it rather than hosting it.
+    pub joined: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -912,6 +929,11 @@ pub enum StartFix {
     Checklist,
     /// The game can't be started again (its files are gone): `game_forget` it.
     Forget,
+    // invited:
+    /// The friend's game needs a password: `game_set_password`.
+    Password,
+    /// A joined ROM game needs the file the friend sent: `game_add_file`.
+    ChooseFile,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -965,7 +987,7 @@ pub struct InGameStep {
 pub struct StartView {
     pub game_id: String,
     pub game: String,
-    /// Shuffle, Room, SetUp and Launch, in that order.
+    /// Shuffle, Room, SetUp and Launch, in that order; a joined game has no Shuffle.
     pub steps: Vec<StartStepView>,
     pub ask: Option<StartAsk>,
     /// The start is working or waiting on `ask`.

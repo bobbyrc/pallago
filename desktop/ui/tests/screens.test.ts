@@ -62,12 +62,13 @@ describe("App routing", () => {
     expect(fake.calls.find((c) => c.method === "join")?.args).toEqual(["localhost:38281", "Bridge", null]);
   });
 
-  it("opens Play for a patch file dropped on the window", async () => {
+  // invited: a friend's file dropped on Home goes to "I was invited" at the Play step.
+  it("starts the game a patch file dropped on Home is for", async () => {
     const fake = start();
     await screen.findByRole("heading", { name: "What do you want to do?" });
     fake.dropFiles({ kind: "drop", paths: ["/tmp/AP_1_P1_Bridge.apemerald"] });
-    expect(await screen.findByText("Your Pokemon Emerald ROM")).toBeTruthy();
-    expect(fake.calls.find((c) => c.method === "playOpen")?.args).toEqual(["/tmp/AP_1_P1_Bridge.apemerald"]);
+    expect(await button("Open the tracker")).toBeTruthy();
+    expect(fake.calls.find((c) => c.method === "gameJoinFile")?.args).toEqual(["/tmp/AP_1_P1_Bridge.apemerald"]);
   });
 
   it("opens Play for a patch file opened from the file manager", async () => {
@@ -507,5 +508,86 @@ describe("PC game recipes", () => {
     expect(await screen.findByRole("heading", { name: "Setup removed" })).toBeTruthy();
     expect(screen.getByText("Contents/MacOS/Mods/ — left over from setup")).toBeTruthy();
     expect(screen.getByText("STILL DIFFERENT FROM BEFORE SETUP")).toBeTruthy();
+  });
+});
+
+// invited:
+describe("I was invited", () => {
+  const paste = async (link: string) => {
+    await fireEvent.input(await screen.findByLabelText("Link from your friend"), { target: { value: link } });
+    await fireEvent.click(await button("Continue"));
+  };
+
+  it("opens from Home's goal, and a link asks which player you are, then joins as that player", async () => {
+    const fake = start();
+    await fireEvent.click(await button(/I was invited/));
+    await paste("https://archipelago.gg/room/aBcD123");
+    await fireEvent.click(await screen.findByRole("radio", { name: /Bridge/ }));
+    await fireEvent.click(await button("Join"));
+    expect(await button("Open the tracker")).toBeTruthy();
+    expect(fake.calls.find((c) => c.method === "gameJoin")?.args).toEqual(["https://archipelago.gg/room/aBcD123", "Bridge", "Stardew Valley"]);
+  });
+
+  it("asks for the name when an address lists no players", async () => {
+    const fake = start("", "invited");
+    await paste("localhost:38281");
+    await fireEvent.input(await screen.findByLabelText("Your name in the game"), { target: { value: "Bridge" } });
+    await fireEvent.click(await button("Join"));
+    await button("Open the tracker");
+    expect(fake.calls.find((c) => c.method === "gameJoin")?.args).toEqual(["localhost:38281", "Bridge", ""]);
+  });
+
+  it("says why a link is wrong, in plain words, and stays on the box", async () => {
+    start("", "invited");
+    await paste("https://archipelago.gg/room/missing");
+    expect((await screen.findByRole("alert")).textContent).toContain("This game is gone from archipelago.gg.");
+    expect(screen.getByLabelText("Link from your friend")).toBeTruthy();
+  });
+
+  it("asks for the friend's file for a ROM game, then goes on", async () => {
+    const fake = start("", "invited");
+    await paste("https://archipelago.gg/room/aBcD123");
+    await fireEvent.click(await screen.findByRole("radio", { name: /Mara/ }));
+    await fireEvent.click(await button("Join"));
+    await fireEvent.click(await button("Choose the file…"));
+    expect(await button("Open the tracker")).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open the tracker" }).hasAttribute("disabled")).toBe(false));
+    expect(fake.calls.find((c) => c.method === "gameAddFile")?.args[1]).toMatch(/\.apemerald$/);
+  });
+
+  it("asks for a password only when the game has one", async () => {
+    const fake = start("invitePassword", "invited");
+    await paste("localhost:38281");
+    await fireEvent.input(await screen.findByLabelText("Your name in the game"), { target: { value: "Bridge" } });
+    await fireEvent.click(await button("Join"));
+    await fireEvent.input(await screen.findByLabelText("Password from your friend"), { target: { value: "turnip" } });
+    await fireEvent.click(await button("Join"));
+    await fireEvent.click(await button("Allow and continue"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open the tracker" }).hasAttribute("disabled")).toBe(false));
+    expect(fake.calls.filter((c) => c.method === "gameSetPassword")).toHaveLength(1);
+  });
+
+  it("makes the file for the friend who is setting up, and shows where it is", async () => {
+    const fake = start("", "invited");
+    await fireEvent.click(await button("Pick my game"));
+    await fireEvent.click(await screen.findByRole("radio", { name: /Stardew Valley/ }));
+    await fireEvent.click(await button("Next"));
+    await fireEvent.input(await screen.findByLabelText("Your name in the game"), { target: { value: "Ash" } });
+    await fireEvent.click(await button("Make the file"));
+    expect(await screen.findByRole("heading", { name: "Send this file to your friend" })).toBeTruthy();
+    expect(screen.getByText("In /home/player/Documents")).toBeTruthy();
+    await fireEvent.click(await button("Show in folder"));
+    // Text pasted in a chat is no use to the friend's side, which adds players from files.
+    expect(screen.queryByRole("button", { name: /Copy/ })).toBeNull();
+    expect(fake.calls.find((c) => c.method === "savePlayerFile")?.args.slice(0, 2)).toEqual(["Stardew Valley", "Ash"]);
+    expect(fake.calls.some((c) => c.method === "gameNew")).toBe(false);
+  });
+
+  it("shows a joined game as With friends, and Continue says when it is gone", async () => {
+    start("inviteGone");
+    expect(await screen.findByText(/^With friends/)).toBeTruthy();
+    await fireEvent.click((await screen.findAllByRole("button", { name: "Continue Stardew Valley" }))[0]);
+    expect(await screen.findByText("This game is gone from archipelago.gg.")).toBeTruthy();
+    expect((await screen.findAllByRole("button", { name: "Forget this game" })).length).toBeGreaterThan(0);
   });
 });

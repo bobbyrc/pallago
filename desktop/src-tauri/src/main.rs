@@ -569,6 +569,41 @@ async fn game_save_settings(app: State<'_, App>, id: String, path: String) -> Re
     app.game_save_settings(id, path).await
 }
 
+// invited: "I was invited"'s commands.
+#[tauri::command]
+async fn invite_look_up(app: State<'_, App>, input: String) -> Result<RoomLookup, String> {
+    app.invite_look_up(input).await
+}
+
+#[tauri::command]
+async fn game_join(
+    app: State<'_, App>,
+    target: String,
+    name: String,
+    game: String,
+) -> Result<SavedGame, String> {
+    app.game_join(target, name, game).await
+}
+
+#[tauri::command]
+async fn game_join_file(app: State<'_, App>, path: String) -> Result<SavedGame, String> {
+    app.game_join_file(path).await
+}
+
+#[tauri::command]
+async fn game_set_password(
+    app: State<'_, App>,
+    id: String,
+    password: String,
+) -> Result<(), String> {
+    app.game_set_password(id, password).await
+}
+
+#[tauri::command]
+async fn game_add_file(app: State<'_, App>, id: String, path: String) -> Result<(), String> {
+    app.game_add_file(id, path).await
+}
+
 /// flows: issue #34: the save dialog starts in Documents, not in whatever folder was used last.
 #[tauri::command]
 fn default_save_path(app: AppHandle, name: String) -> String {
@@ -727,6 +762,12 @@ fn main() {
             game_start_view,
             game_save_settings,
             default_save_path,
+            // invited:
+            invite_look_up,
+            game_join,
+            game_join_file,
+            game_set_password,
+            game_add_file,
         ])
         .setup(|app| {
             let data_dir = pallago_core::platform::default_app_data_dir()

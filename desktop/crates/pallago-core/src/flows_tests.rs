@@ -2,7 +2,7 @@
 // processes, a fake game folder and the fake installer. Included into app.rs's tests.
 
 use crate::api::{
-    HostPhase, HostRoute, StartAsk, StartFix, StartStep, StartStepView, StartView, StepState,
+    GameStart, HostPhase, HostRoute, StartAsk, StartFix, StartStep, StartStepView, StartView, StepState,
 };
 use crate::games;
 use crate::recipe_setup::LaunchSpec;
@@ -100,6 +100,30 @@ impl Launcher for HostLauncher {
             .first()
             .is_some_and(|script| script.ends_with("host.py"));
         if !is_host {
+            // invited: a friend's file whose player name pallago would refuse.
+            let info = config.arguments.get(1).is_some_and(|a| a == "info");
+            if info && config.arguments.get(2).is_some_and(|p| p.contains("reserved")) {
+                let line = json!({
+                    "game": "Pokemon Emerald", "player_name": "Archipelago", "server": ADDRESS,
+                    "base_checksum": "", "result_file_ending": ".gba",
+                });
+                return Ok(answer_with(&[line.to_string()]));
+            }
+            // invited: a friend's file read slowly, so another start can begin meanwhile.
+            if info && config.arguments.get(2).is_some_and(|p| p.contains("slow")) {
+                let (channel, lines) = FakeChannel::new();
+                let later = channel.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    later.push(&json!({
+                        "game": "Pokemon Emerald", "player_name": "Bridge", "server": ADDRESS,
+                        "base_checksum": "", "result_file_ending": ".gba",
+                    }).to_string());
+                    later.finish();
+                });
+                let channel: Arc<dyn HelperChannel> = channel;
+                return Ok((channel, lines));
+            }
             return self.scripted.launch(config);
         }
         lock(&self.calls).push(config.arguments.clone());
@@ -171,14 +195,26 @@ struct Flow {
     sink: Arc<Recorder>,
     connector: Arc<FakeConnector>,
     launcher: Arc<HostLauncher>,
+    // invited:
+    fetch: Arc<FakeFetch>,
 }
 
 fn flow_app(dir: &Path, host: Host, present: Vec<PathBuf>) -> Flow {
+    flow_app_with(dir, host, present, vec![FakeTransport::new(&HANDSHAKE, false)])
+}
+
+/// As `flow_app`, with the tracker's connections answered by `transports` in turn.
+fn flow_app_with(
+    dir: &Path,
+    host: Host,
+    present: Vec<PathBuf>,
+    transports: Vec<Arc<FakeTransport>>,
+) -> Flow {
     let home = dir.join("home");
     let mut parts = Parts::new(&home);
     parts.present = present;
     parts.catalog = Some(flows_catalog());
-    parts.connector = FakeConnector::new(vec![FakeTransport::new(&HANDSHAKE, false)], &[]);
+    parts.connector = FakeConnector::new(transports, &[]);
     for (name, bytes) in [("tool", tool_zip()), ("mod", mod_zip())] {
         let url = format!("https://github.com/o/r/releases/download/1/{name}.zip");
         parts.fetch.answer(&url, 200, bytes);
@@ -199,6 +235,7 @@ fn flow_app(dir: &Path, host: Host, present: Vec<PathBuf>) -> Flow {
         host,
     });
     let connector = parts.connector.clone();
+    let fetch = parts.fetch.clone();
     let sink = Recorder::new();
     let mut deps = parts.deps();
     deps.launcher = launcher.clone();
@@ -215,6 +252,7 @@ fn flow_app(dir: &Path, host: Host, present: Vec<PathBuf>) -> Flow {
         sink,
         connector,
         launcher,
+        fetch,
     }
 }
 
@@ -246,7 +284,7 @@ async fn wait_for_start(app: &App, done: impl Fn(&StartView) -> bool) -> StartVi
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    panic!("the start never reached the expected state");
+    panic!("the start never reached the expected state: {:?}", app.game_start_view().await);
 }
 
 fn step_of(view: &StartView, which: StartStep) -> &StartStepView {
@@ -885,6 +923,8 @@ async fn forget_refuses_ids_pallago_never_makes() {
             zip: None,
             password: String::new(),
             port: None,
+            // invited: joined, so the friend's-file call reaches its folder check too.
+            joined: Some(ADDRESS.into()),
         })
         .collect();
     games::save(&data.join("games.json"), &records).unwrap();
@@ -900,6 +940,14 @@ async fn forget_refuses_ids_pallago_never_makes() {
                 .is_err(),
             "{id}"
         );
+        // invited:
+        let file = dir.join("AP_1_P1_Bridge.apemerald");
+        fs::write(&file, "patch").unwrap();
+        let added = flow
+            .app
+            .game_add_file(id.clone(), file.to_string_lossy().into_owned())
+            .await;
+        assert!(added.is_err(), "{id}");
     }
 
     for sentinel in &sentinels {
@@ -1082,7 +1130,402 @@ fn a_failed_step_names_its_cause_in_plain_words() {
         games::NO_PATCH,
         games::NOT_WRITTEN,
         super::flows::FILES_MISSING,
+        // invited:
+        "This game is gone from archipelago.gg.",
+        "This game has a password. Ask your friend for it.",
     ] {
         assert!(!banned(own), "{own}");
     }
+}
+
+// invited: games in a room someone else runs. The room page and its status come from the fake
+// web; nothing here reaches archipelago.gg.
+
+/// The fake room page answers with these players, on `port`.
+fn room_up(flow: &Flow, players: &str, port: u16) {
+    flow.fetch.answer(ROOM_PAGE, 200, "<html>");
+    let body = format!(r#"{{"players":{players},"last_port":{port}}}"#);
+    flow.fetch.answer(ROOM_STATUS, 200, body);
+}
+
+/// The fake tracker always joins as Bridge, so each test's player is Bridge.
+const EMERALD_ROOM: &str = r#"[["Bridge","Pokemon Emerald"],["Mara","Fake Game"]]"#;
+const FAKE_GAME_ROOM: &str = r#"[["Mara","Pokemon Emerald"],["Bridge","Fake Game"]]"#;
+const REFUSED_PASSWORD: &str = r#"[{"cmd":"ConnectionRefused","errors":["InvalidPassword"]}]"#;
+
+/// RetroArch and its core are present, so a ROM game only needs its ROM chosen.
+fn rom_ready(dir: &Path) -> Vec<PathBuf> {
+    let home = dir.join("home");
+    vec![
+        PathBuf::from(RETROARCH),
+        home.join(".config/retroarch/cores/mgba_libretro.so"),
+        home.join(".config/retroarch/cores/mgba_libretro.info"),
+    ]
+}
+
+/// A friend's patch file on the fake disk; "linked" makes play.py say it names the room.
+fn friends_file(dir: &Path, name: &str) -> String {
+    let path = dir.join(name);
+    fs::write(&path, "patch").unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_link_and_a_picked_pc_player_reach_the_tracker_without_hosting() {
+    let dir = temp_dir("invited-pc");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    find_recipe(&flow.app, &dir).await;
+    room_up(&flow, FAKE_GAME_ROOM, 38281);
+
+    let found = flow.app.invite_look_up("archipelago.gg/room/abc".into()).await.unwrap();
+    assert_eq!(found.players.as_ref().map(Vec::len), Some(2));
+    let saved = flow
+        .app
+        .game_join(found.target, "Bridge".into(), "Fake Game".into())
+        .await
+        .unwrap();
+    assert!(saved.joined);
+    assert_eq!(saved.start, GameStart::Recipe { id: "fake".into() });
+
+    wait_for_start(&flow.app, is_allow).await;
+    flow.app.game_answer(true).await;
+    let view = wait_for_start(&flow.app, |v| v.done).await;
+
+    let steps: Vec<StartStep> = view.steps.iter().map(|s| s.step).collect();
+    assert_eq!(steps, [StartStep::Room, StartStep::SetUp, StartStep::Launch]);
+    assert_eq!(view.steps[0].title, "Joining your friend's game");
+    assert!(flow.launcher.host_calls("generate").is_empty(), "nothing is shuffled");
+    assert!(flow.launcher.host_calls("serve").is_empty(), "nothing is hosted");
+    assert_eq!(flow.connector.urls(), ["wss://archipelago.gg:38281"], "the tracker joins once");
+    let in_game = view.in_game.unwrap();
+    assert_eq!((in_game.server.as_str(), in_game.name.as_str()), ("archipelago.gg:38281", "Bridge"));
+    let listed = flow.app.games().await;
+    assert!(listed[0].joined && listed[0].played_ms.is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_rom_player_from_a_link_asks_for_the_friends_file_then_reaches_the_tracker() {
+    let dir = temp_dir("invited-rom");
+    let flow = flow_app(&dir, Host::works(), rom_ready(&dir));
+    let app = &flow.app;
+    room_up(&flow, EMERALD_ROOM, 38281);
+    let good = dir.join("emerald.good.gba");
+    fs::write(&good, "rom").unwrap();
+
+    let saved = app
+        .game_join(ROOM_PAGE.into(), "Bridge".into(), "Pokemon Emerald".into())
+        .await
+        .unwrap();
+    assert_eq!(saved.start, GameStart::Rom);
+    let stopped = wait_for_start(app, |v| !v.running).await;
+    assert_eq!(step_of(&stopped, StartStep::SetUp).fix, Some(StartFix::ChooseFile));
+    assert_eq!(step_of(&stopped, StartStep::Room).state, StepState::Done);
+
+    app.game_add_file(saved.id.clone(), friends_file(&dir, "AP_1_P1_Bridge.apemerald"))
+        .await
+        .unwrap();
+    let checklist = wait_for_start(app, |v| !v.running).await;
+    assert_eq!(step_of(&checklist, StartStep::SetUp).fix, Some(StartFix::Checklist));
+    app.play_choose_retroarch(RETROARCH.into()).await;
+    app.play_choose_rom(good.to_string_lossy().into_owned()).await;
+    app.game_start(saved.id.clone()).await.unwrap();
+    wait_for_start(app, |v| v.done).await;
+
+    assert_eq!(flow.connector.urls().len(), 1, "the tracker joins once");
+    assert!(game_folder(&dir, &saved.id).join("AP_1_P1_Bridge.apemerald").exists());
+    assert!(flow.launcher.host_calls("generate").is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dropped_friends_file_goes_straight_to_its_game() {
+    let dir = temp_dir("invited-file");
+    let flow = flow_app(&dir, Host::works(), rom_ready(&dir));
+    let app = &flow.app;
+    let good = dir.join("emerald.good.gba");
+    fs::write(&good, "rom").unwrap();
+
+    let saved = app
+        .game_join_file(friends_file(&dir, "AP_1_P1_Bridge_linked.apemerald"))
+        .await
+        .unwrap();
+    assert_eq!((saved.game.as_str(), saved.name.as_str()), ("Pokemon Emerald", "Bridge"));
+    assert!(saved.joined);
+    let stopped = wait_for_start(app, |v| !v.running).await;
+    assert_eq!(step_of(&stopped, StartStep::SetUp).fix, Some(StartFix::Checklist));
+    app.play_choose_retroarch(RETROARCH.into()).await;
+    app.play_choose_rom(good.to_string_lossy().into_owned()).await;
+    app.game_start(saved.id.clone()).await.unwrap();
+    wait_for_start(app, |v| v.done).await;
+    assert_eq!(flow.connector.urls(), ["wss://archipelago.gg:38281"]);
+    assert!(flow.fetch.asked().is_empty(), "an address is joined as it is");
+
+    // A file that names no game to join, or isn't a friend's file at all, is refused up front.
+    let unlinked = app.game_join_file(friends_file(&dir, "AP_2_P1_Bridge.apemerald")).await;
+    assert!(unlinked.unwrap_err().contains("doesn't say where"));
+    assert!(app.game_join_file(friends_file(&dir, "notes.txt")).await.is_err());
+    assert_eq!(app.games().await.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn continue_on_a_joined_game_wakes_its_link_and_follows_a_new_port() {
+    let dir = temp_dir("invited-continue");
+    let flow = flow_app_with(
+        &dir,
+        Host::works(),
+        Vec::new(),
+        vec![
+            FakeTransport::new(&HANDSHAKE, false),
+            FakeTransport::new(&HANDSHAKE, false),
+        ],
+    );
+    let app = &flow.app;
+    find_recipe(app, &dir).await;
+    room_up(&flow, FAKE_GAME_ROOM, 38281);
+    let saved = app
+        .game_join(ROOM_PAGE.into(), "Bridge".into(), "Fake Game".into())
+        .await
+        .unwrap();
+    wait_for_start(app, is_allow).await;
+    app.game_answer(true).await;
+    wait_for_start(app, |v| v.done).await;
+    app.disconnect().await;
+
+    // The room slept and came back on another port.
+    room_up(&flow, FAKE_GAME_ROOM, 40123);
+    app.game_start(saved.id.clone()).await.unwrap();
+    // The game from the first start still runs, so this one stops at Launch; the join is what counts.
+    let view = wait_for_start(app, |v| !v.running).await;
+    assert_eq!(step_of(&view, StartStep::Room).state, StepState::Done);
+    assert_eq!(
+        flow.connector.urls(),
+        ["wss://archipelago.gg:38281", "wss://archipelago.gg:40123"]
+    );
+    assert_eq!(view.details.unwrap().address, "archipelago.gg:40123");
+    let pages = flow.fetch.asked().iter().filter(|u| *u == ROOM_PAGE).count();
+    assert_eq!(pages, 2, "each start opens the page, which wakes the room");
+}
+
+#[tokio::test(start_paused = true)]
+async fn continue_on_a_joined_game_that_is_gone_offers_to_forget_it() {
+    let dir = temp_dir("invited-gone");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    let app = &flow.app;
+    // No answers: the room page is 404, as for a room archipelago.gg deleted.
+    let saved = app
+        .game_join(ROOM_PAGE.into(), "Mara".into(), "Fake Game".into())
+        .await
+        .unwrap();
+    let view = wait_for_start(app, |v| !v.running).await;
+    let room = step_of(&view, StartStep::Room);
+    assert_eq!(
+        room.state,
+        StepState::Failed {
+            message: "This game is gone from archipelago.gg.".into()
+        }
+    );
+    assert_eq!(room.fix, Some(StartFix::Forget));
+    assert!(flow.connector.urls().is_empty());
+    assert!(matches!(app.host().await.phase, HostPhase::Collecting));
+    app.game_forget(saved.id).await.unwrap();
+    assert!(app.games().await.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_joined_game_that_needs_a_password_asks_for_it_then_joins() {
+    let dir = temp_dir("invited-password");
+    let flow = flow_app_with(
+        &dir,
+        Host::works(),
+        Vec::new(),
+        vec![
+            FakeTransport::new(&[ROOM_INFO, REFUSED_PASSWORD], false),
+            FakeTransport::new(&HANDSHAKE, false),
+        ],
+    );
+    let app = &flow.app;
+    find_recipe(app, &dir).await;
+    let saved = app
+        .game_join(ADDRESS.into(), "Bridge".into(), "Fake Game".into())
+        .await
+        .unwrap();
+    let view = wait_for_start(app, |v| !v.running).await;
+    let room = step_of(&view, StartStep::Room);
+    assert_eq!(room.fix, Some(StartFix::Password));
+    assert_eq!(
+        room.state,
+        StepState::Failed {
+            message: "This game has a password. Ask your friend for it.".into()
+        }
+    );
+
+    app.game_set_password(saved.id.clone(), "turnip".into()).await.unwrap();
+    wait_for_start(app, is_allow).await;
+    app.game_answer(true).await;
+    let done = wait_for_start(app, |v| v.done).await;
+    assert_eq!(done.in_game.unwrap().password, "turnip");
+    let kept = games::load(&dir.join("data").join("games.json"));
+    assert_eq!(kept[0].password, "turnip");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_bare_address_learns_the_title_from_the_tracker() {
+    let dir = temp_dir("invited-address");
+    let flow = flow_app(&dir, Host::works(), rom_ready(&dir));
+    let app = &flow.app;
+    let saved = app
+        .game_join(ADDRESS.into(), "Bridge".into(), String::new())
+        .await
+        .unwrap();
+    let view = wait_for_start(app, |v| !v.running).await;
+    assert_eq!(view.game, "Pokemon Emerald");
+    assert_eq!(step_of(&view, StartStep::SetUp).title, "Setting up Pokemon Emerald");
+    assert_eq!(step_of(&view, StartStep::SetUp).fix, Some(StartFix::ChooseFile));
+    let listed = app.games().await;
+    assert_eq!((listed[0].id.as_str(), listed[0].game.as_str()), (saved.id.as_str(), "Pokemon Emerald"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_invited_look_up_speaks_plain_words() {
+    let dir = temp_dir("invited-look-up");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    let app = &flow.app;
+    let bare = app.invite_look_up(ADDRESS.into()).await.unwrap();
+    assert_eq!((bare.target.as_str(), bare.players), (ADDRESS, None));
+    for input in ["   ", "https://archipelago.gg/game/abc", ROOM_PAGE] {
+        let message = app.invite_look_up(input.into()).await.unwrap_err();
+        assert!(!message.to_lowercase().contains("room"), "{message}");
+        assert!(!message.to_lowercase().contains("host"), "{message}");
+    }
+    assert!(app.game_join("  ".into(), "Bridge".into(), String::new()).await.is_err());
+    assert!(app.game_join(ADDRESS.into(), " ".into(), String::new()).await.is_err());
+    assert!(app.game_set_password("000000000000".into(), "x".into()).await.is_err());
+    assert!(app.games().await.is_empty());
+}
+
+/// A cancel while the start's own tracker join is in flight ends that join: pallago is left
+/// out of the game, and nothing connects later behind the player's back.
+async fn cancel_mid_join_leaves_the_tracker_idle(app: &App, connector: &FakeConnector) {
+    wait_for_start(app, |v| v.details.is_some() && v.running).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!connector.urls().is_empty(), "the join had begun");
+    app.game_cancel().await;
+    assert_eq!(app.session().await.status, ConnectionStatus::Idle);
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    assert_eq!(app.session().await.status, ConnectionStatus::Idle);
+    let view = app.game_start_view().await.unwrap();
+    assert!(!view.running && !view.done);
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancel_during_a_joined_games_join_ends_it() {
+    let dir = temp_dir("invited-cancel-join");
+    // No transports: the friend's game never answers, so the join stays in flight.
+    let flow = flow_app_with(&dir, Host::works(), Vec::new(), Vec::new());
+    find_recipe(&flow.app, &dir).await;
+    flow.app
+        .game_join(ADDRESS.into(), "Bridge".into(), "Fake Game".into())
+        .await
+        .unwrap();
+    cancel_mid_join_leaves_the_tracker_idle(&flow.app, &flow.connector).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancel_during_a_hosted_games_join_ends_it() {
+    let dir = temp_dir("invited-cancel-hosted-join");
+    let flow = flow_app_with(&dir, Host::works(), Vec::new(), Vec::new());
+    find_recipe(&flow.app, &dir).await;
+    flow.app
+        .game_new("Fake Game".into(), Some("fake".into()), "Bridge".into(), Map::new())
+        .await
+        .unwrap();
+    cancel_mid_join_leaves_the_tracker_idle(&flow.app, &flow.connector).await;
+}
+
+/// The Continue row's count is the session's as soon as the tracker joins, for both kinds.
+#[tokio::test(start_paused = true)]
+async fn a_start_saves_the_check_count_the_tracker_joins_with() {
+    for joined in [false, true] {
+        let dir = temp_dir(if joined { "invited-count-joined" } else { "invited-count-hosted" });
+        let flow = flow_app(&dir, Host::works(), Vec::new());
+        find_recipe(&flow.app, &dir).await;
+        if joined {
+            flow.app
+                .game_join(ADDRESS.into(), "Bridge".into(), "Fake Game".into())
+                .await
+                .unwrap();
+        } else {
+            flow.app
+                .game_new("Fake Game".into(), Some("fake".into()), "Bridge".into(), Map::new())
+                .await
+                .unwrap();
+        }
+        wait_for_start(&flow.app, is_allow).await;
+        let session = flow.app.session().await;
+        let listed = flow.app.games().await;
+        // HANDSHAKE: one location checked of three.
+        assert_eq!((listed[0].done, listed[0].total), (1, 3), "joined: {joined}");
+        assert_eq!(session.status, ConnectionStatus::Connected);
+    }
+}
+
+/// The game folders on disk, by id.
+fn game_folders(dir: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(dir.join("data").join("games")) else {
+        return Vec::new();
+    };
+    let mut ids: Vec<String> =
+        entries.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    ids.sort();
+    ids
+}
+
+/// A join that is refused or fails half way leaves no remembered game and no folder.
+#[tokio::test(start_paused = true)]
+async fn a_refused_or_failed_join_leaves_nothing_behind() {
+    let dir = temp_dir("invited-refused");
+    let flow = flow_app(&dir, Host::works(), rom_ready(&dir));
+    let app = &flow.app;
+    find_recipe(app, &dir).await;
+
+    // The friend's file cannot be copied: nothing is kept.
+    let unreadable = dir.join("AP_3_P1_Bridge_linked.apemerald");
+    fs::create_dir_all(&unreadable).unwrap();
+    let copied = app.game_join_file(unreadable.to_string_lossy().into_owned()).await;
+    assert!(copied.is_err());
+    assert!(app.games().await.is_empty());
+    assert!(game_folders(&dir).is_empty(), "{:?}", game_folders(&dir));
+
+    // Another join starts while the friend's file is still being read: the file's start is
+    // refused after its record and folder were made.
+    let file = friends_file(&dir, "AP_1_P1_Bridge_slow.apemerald");
+    let by_file = tokio::spawn({
+        let app = app.clone();
+        async move { app.game_join_file(file).await }
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let started = app
+        .game_join(ADDRESS.into(), "Bridge".into(), "Fake Game".into())
+        .await
+        .unwrap();
+    let refused = by_file.await.unwrap().unwrap_err();
+    assert_eq!(refused, "pallago is already starting a game.");
+    let listed = app.games().await;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, started.id);
+    assert!(game_folders(&dir).iter().all(|id| *id == started.id), "{:?}", game_folders(&dir));
+}
+
+/// A friend's file is held to the same player-name rule as a typed name.
+#[tokio::test(start_paused = true)]
+async fn a_friends_file_with_a_name_pallago_refuses_is_refused() {
+    let dir = temp_dir("invited-reserved-name");
+    let flow = flow_app(&dir, Host::works(), rom_ready(&dir));
+    let message = flow
+        .app
+        .game_join_file(friends_file(&dir, "AP_1_P1_reserved_linked.apemerald"))
+        .await
+        .unwrap_err();
+    assert!(message.contains("is reserved"), "{message}");
+    assert!(flow.app.games().await.is_empty());
+    assert!(game_folders(&dir).is_empty());
 }

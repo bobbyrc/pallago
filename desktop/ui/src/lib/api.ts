@@ -548,6 +548,18 @@ export interface Backend {
   gameStartView(): Promise<StartView | null>;
   /** Writes a copy of the game's settings file to `path`. */
   gameSaveSettings(id: string, path: string): Promise<void>;
+  // invited: a game in a room someone else runs. State also arrives as the "start" event.
+  /** "I was invited"'s look-up of a pasted link or address; its refusals are plain words. */
+  inviteLookUp(input: string): Promise<RoomLookup>;
+  /** Remembers a game someone else runs and starts it. `target` is `RoomLookup.target`; `game` the player's
+   *  title, "" when a bare address listed no players. */
+  gameJoin(target: string, name: string, game: string): Promise<SavedGame>;
+  /** Remembers and starts the game a friend's file is for; title, name and address come from the file. */
+  gameJoinFile(path: string): Promise<SavedGame>;
+  /** Keeps the password for a joined game, then starts it again (the "password" fix). */
+  gameSetPassword(id: string, password: string): Promise<void>;
+  /** Keeps a copy of the friend's file for a joined game, then starts it again (the "chooseFile" fix). */
+  gameAddFile(id: string, path: string): Promise<void>;
 
   /** Subscribe to snapshots; returns an unsubscribe function. */
   onEvent(handler: (event: PallagoEvent) => void): () => void;
@@ -765,12 +777,17 @@ export interface SavedGame {
   total: number;
   /** A start is running for this game now. */
   starting: boolean;
+  // invited:
+  /** Someone else runs it: pallago joins it rather than hosting it. */
+  joined: boolean;
 }
 
 export type StartStep = "shuffle" | "room" | "setUp" | "launch";
 
 /** The one action that fixes a failed step. */
-export type StartFix = "retry" | "chooseFolder" | "checklist" | "forget";
+export type StartFix = "retry" | "chooseFolder" | "checklist" | "forget"
+  // invited:
+  | "password" | "chooseFile";
 
 export interface StartStepView {
   step: StartStep;

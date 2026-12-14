@@ -27,6 +27,12 @@ export const soloStart = async (page: Page, game = "Stardew Valley") => {
   await page.getByRole("button", { name: "Start playing" }).click();
 };
 
+// invited: "I was invited" pastes a link and continues to "Which one are you?".
+export const invitePaste = async (page: Page, link = "https://archipelago.gg/room/aBcD123") => {
+  await page.getByLabel("Link from your friend").fill(link);
+  await page.getByRole("button", { name: "Continue" }).click();
+};
+
 const addFiles = async (page: Page) => {
   await page.getByRole("button", { name: "Choose files…" }).click();
   await expect(page.getByText("Mara", { exact: true })).toBeVisible();
@@ -312,6 +318,69 @@ export const states: State[] = [
       await p.getByRole("button", { name: "Continue Stardew Valley" }).click();
       await p.getByRole("button", { name: "Allow and continue" }).click();
       await expect(p.getByRole("button", { name: "Open the tracker" })).toBeEnabled();
+    } },
+
+  // invited:
+  { name: "invited-box", query: "screen=invited" },
+  { name: "invited-looking", query: "screen=invited&hold=lookUp",
+    reach: async (p) => { await invitePaste(p); await expect(p.getByText("Looking it up…")).toBeVisible(); } },
+  { name: "invited-bad-link", query: "screen=invited",
+    reach: async (p) => { await invitePaste(p, "my friend's game"); await expect(p.getByRole("alert")).toBeVisible(); } },
+  { name: "invited-gone-link", query: "screen=invited",
+    reach: async (p) => { await invitePaste(p, "https://archipelago.gg/room/missing"); await expect(p.getByRole("alert")).toBeVisible(); } },
+  { name: "invited-pick", query: "screen=invited",
+    reach: async (p) => { await invitePaste(p); await p.getByRole("radio", { name: /Bridge/ }).check(); } },
+  { name: "invited-name", query: "screen=invited",
+    reach: async (p) => { await invitePaste(p, "localhost:38281"); await p.getByLabel("Your name in the game").fill("Bridge"); } },
+  { name: "invited-joining", query: "screen=invited&hold=room",
+    reach: async (p) => {
+      await invitePaste(p);
+      await p.getByRole("radio", { name: /Bridge/ }).check();
+      await p.getByRole("button", { name: "Join" }).click();
+      await expect(p.getByRole("img", { name: "In progress" })).toBeVisible();
+    } },
+  { name: "invited-done", query: "screen=invited",
+    reach: async (p) => {
+      await invitePaste(p);
+      await p.getByRole("radio", { name: /Bridge/ }).check();
+      await p.getByRole("button", { name: "Join" }).click();
+      await p.getByRole("button", { name: "Allow and continue" }).click();
+      await expect(p.getByRole("button", { name: "Open the tracker" })).toBeEnabled();
+    } },
+  { name: "invited-needs-file", query: "screen=invited",
+    reach: async (p) => {
+      await invitePaste(p);
+      await p.getByRole("radio", { name: /Mara/ }).check();
+      await p.getByRole("button", { name: "Join" }).click();
+      await expect(p.getByRole("button", { name: "Choose the file…" })).toBeVisible();
+    } },
+  { name: "invited-password", query: "screen=invited&scenario=invitePassword",
+    reach: async (p) => {
+      await invitePaste(p, "localhost:38281");
+      await p.getByLabel("Your name in the game").fill("Bridge");
+      await p.getByRole("button", { name: "Join" }).click();
+      await expect(p.getByLabel("Password from your friend")).toBeVisible();
+    } },
+  { name: "invited-file-done", query: "screen=invited",
+    reach: async (p) => {
+      await p.getByRole("button", { name: "choose it…" }).click();
+      await expect(p.getByRole("button", { name: "Open the tracker" })).toBeEnabled();
+    } },
+  { name: "no-link-pick", query: "screen=noLink" },
+  { name: "no-link-sent", query: "screen=noLink",
+    reach: async (p) => {
+      await p.locator("label.game", { hasText: "Stardew Valley" }).click();
+      await p.getByRole("button", { name: "Next" }).click();
+      await p.getByLabel("Your name in the game").fill("Ash");
+      await p.getByRole("button", { name: "Make the file" }).click();
+      await expect(p.getByRole("heading", { name: "Send this file to your friend" })).toBeVisible();
+    } },
+  { name: "home-with-friends", query: "screen=home&scenario=gamesJoined",
+    reach: (p) => expect(p.getByText(/^With friends/)).toBeVisible() },
+  { name: "continue-gone", query: "screen=home&scenario=inviteGone",
+    reach: async (p) => {
+      await p.getByRole("button", { name: "Continue Stardew Valley" }).first().click();
+      await expect(p.getByText("This game is gone from archipelago.gg.")).toBeVisible();
     } },
 
   // recipes:

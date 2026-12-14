@@ -70,6 +70,9 @@ export class Fake {
   private startAnswer: ((yes: boolean) => void) | null = null;
   /** Scenario steps that happen only the first time, by name. */
   private spent = new Set<string>();
+  // invited: joined games whose friend's file pallago keeps, and the passwords given.
+  private friendFiles = new Set<string>();
+  private passwords = new Map<string, string>();
   private timers = new Set<ReturnType<typeof setTimeout>>();
   readonly scenario: string;
   private delayMs: number;
@@ -714,7 +717,7 @@ export class Fake {
         fake.gameCount += 1;
         const saved: SavedGame = {
           id: `g${fake.gameCount}`, game, start: recipe ? { kind: "recipe", id: recipe } : { kind: "rom" }, name,
-          createdMs: fake.now(), playedMs: null, done: 0, total: 0, starting: false,
+          createdMs: fake.now(), playedMs: null, done: 0, total: 0, starting: false, joined: false,
         };
         fake.savedGames = [...fake.savedGames, saved];
         fake.startGame(saved);
@@ -744,6 +747,42 @@ export class Fake {
       },
       async gameStartView() { return fake.startView ? structuredClone(fake.startView) : null; },
       async gameSaveSettings(id, path) { fake.record("gameSaveSettings", [id, path]); },
+      // invited: a link lists Bridge (Stardew Valley, a PC game) and Mara (Pokemon Emerald, which needs the friend's file).
+      async inviteLookUp(input) {
+        fake.record("inviteLookUp", [input]);
+        const text = input.trim();
+        await fake.wait(1, "lookUp");
+        const room = /^(?:https?:\/\/)?([^/\s]+)\/room\/([^/\s]+)\/?$/i.exec(text);
+        if (room) {
+          if (room[2].toLowerCase().includes("missing")) throw new Error(`This game is gone from ${room[1]}. Check the link with your friend.`);
+          const players = [{ name: "Bridge", game: "Stardew Valley" }, { name: "Mara", game: "Pokemon Emerald" }];
+          return { target: `https://${room[1]}/room/${room[2]}`, address: `${room[1]}:38281`, players } satisfies RoomLookup;
+        }
+        if (/^[^\s/:]+:\d+$/.test(text)) return { target: text, address: text, players: null };
+        throw new Error(INVITE_NOT_A_LINK);
+      },
+      async gameJoin(target, name, game) {
+        fake.record("gameJoin", [target, name, game]);
+        const problem = playerNameProblem(name);
+        if (problem) throw new Error(problem);
+        return fake.joinGame(game, name);
+      },
+      async gameJoinFile(path) {
+        fake.record("gameJoinFile", [path]);
+        if (!isPatchFile(path)) throw new Error("pallago can't use that file here. Drop the file your friend sent, or paste their link.");
+        const saved = fake.joinGame("Pokemon Emerald", "Bridge", true);
+        return saved;
+      },
+      async gameSetPassword(id, password) {
+        fake.record("gameSetPassword", [id, "(hidden)"]);
+        fake.passwords.set(id, password);
+        await this.gameStart(id);
+      },
+      async gameAddFile(id, path) {
+        fake.record("gameAddFile", [id, path]);
+        fake.friendFiles.add(id);
+        await this.gameStart(id);
+      },
 
       onEvent(handler) {
         fake.handlers.add(handler);
@@ -914,6 +953,47 @@ export class Fake {
     });
   }
 
+  // invited:
+  private joinGame(game: string, name: string, withFile = false): SavedGame {
+    if (this.startView?.running) throw new Error("pallago is already starting a game.");
+    this.gameCount += 1;
+    const saved: SavedGame = {
+      id: `g${this.gameCount}`, game, start: game === "Stardew Valley" ? { kind: "recipe", id: RECIPE_ID } : { kind: "rom" }, name,
+      createdMs: this.now(), playedMs: null, done: 0, total: 0, starting: false, joined: true,
+    };
+    if (withFile) this.friendFiles.add(saved.id);
+    this.savedGames = [...this.savedGames, saved];
+    this.startGame(saved);
+    return this.savedCopy(saved);
+  }
+
+  /** The joined start's first step: find the friend's game, then join it. Returns false when it stopped. */
+  private async joinStep(game: SavedGame, live: () => boolean): Promise<boolean> {
+    this.setStep("room", { state: { kind: "running" } });
+    await this.wait(2, "room");
+    if (!live()) return false;
+    if (this.scenario === "inviteGone") {
+      this.failStep("room", "This game is gone from archipelago.gg.", "forget");
+      return false;
+    }
+    if (this.scenario === "invitePassword" && !this.passwords.has(game.id)) {
+      this.failStep("room", "This game has a password. Ask your friend for it.", "password");
+      return false;
+    }
+    // A bare address names no title; the joined tracker does.
+    if (!game.game) {
+      const title = "Stardew Valley";
+      this.savedGames = this.savedGames.map((g) => (g.id === game.id ? { ...g, game: title, start: { kind: "recipe", id: RECIPE_ID } } : g));
+      const fresh = freshStart({ ...game, game: title, start: { kind: "recipe", id: RECIPE_ID } });
+      this.setStart({ game: title, steps: this.startView!.steps.map((s) => (s.step === "room" ? s : fresh.steps.find((f) => f.step === s.step)!)) });
+    }
+    const title = this.savedGames.find((g) => g.id === game.id)!.game;
+    this.setStep("room", { state: { kind: "done" } });
+    this.setStart({ details: { address: "archipelago.gg:38281", slot: game.name, password: this.passwords.get(game.id) ?? "", seed: "" } });
+    this.connect(title, game.name, "archipelago.gg:38281");
+    return true;
+  }
+
   private startGame(game: SavedGame) {
     const run = ++this.startRun;
     this.startView = freshStart(game);
@@ -924,12 +1004,14 @@ export class Fake {
   /** The scripted start: four steps, each waiting on `wait`, stopping when a newer start or a cancel bumps the run. */
   private async runStart(id: string, run: number) {
     const live = () => this.startRun === run;
+    // invited: someone else's game is joined, not shuffled or hosted here.
+    if (this.savedGames.find((g) => g.id === id)!.joined && !(await this.joinStep(this.savedGames.find((g) => g.id === id)!, live))) return;
     const game = this.savedGames.find((g) => g.id === id)!;
     const title = game.game;
     const player = game.name;
     const recipe = game.start.kind === "recipe";
 
-    if (this.firstTime("startReplace")) {
+    if (!game.joined && this.firstTime("startReplace")) {
       const yes = await this.ask({ kind: "replace", message: "Pokemon Emerald's game is running on this computer. Stop it and start this one?" });
       if (!live()) return;
       if (!yes) return this.stopStart();
@@ -940,7 +1022,8 @@ export class Fake {
     if (game.playedMs !== null && this.firstTime("startFilesMissing")) {
       return this.failStep("shuffle", "This game's files are missing from this computer.", "forget");
     }
-    if (game.playedMs !== null) this.setStep("shuffle", { state: { kind: "done" } });
+    if (game.joined) { /* invited: joinStep did the first step. */ }
+    else if (game.playedMs !== null) this.setStep("shuffle", { state: { kind: "done" } });
     else {
       this.setStep("shuffle", { state: { kind: "running" } });
       await this.wait(2, "shuffle");
@@ -951,12 +1034,14 @@ export class Fake {
       this.setStep("shuffle", { state: { kind: "done" } });
     }
 
-    this.setStep("room", { state: { kind: "running" } });
-    await this.wait(2, "room");
-    if (!live()) return;
-    this.setStep("room", { state: { kind: "done" } });
-    this.setStart({ details: { address: "127.0.0.1:38281", slot: player, password: "", seed: "48213207" } });
-    this.connect(title, player, "127.0.0.1:38281");
+    if (!game.joined) {
+      this.setStep("room", { state: { kind: "running" } });
+      await this.wait(2, "room");
+      if (!live()) return;
+      this.setStep("room", { state: { kind: "done" } });
+      this.setStart({ details: { address: "127.0.0.1:38281", slot: player, password: "", seed: "48213207" } });
+      this.connect(title, player, "127.0.0.1:38281");
+    }
 
     this.setStep("setUp", { state: { kind: "running" } });
     await this.wait(1, "setUp");
@@ -975,6 +1060,9 @@ export class Fake {
         await this.wait(1, "setUp");
         if (!live()) return;
       }
+    } else if (game.joined && !this.friendFiles.has(id)) {
+      // invited:
+      return this.failStep("setUp", `${title} needs the file your friend's game made for you. Ask them for it, then choose it.`, "chooseFile");
     } else if (this.firstTime("startChecklist")) {
       this.playView = initialPlay(this.scenario, "/home/player/Downloads/AP_12345_P1_Bridge.apemerald");
       this.emit({ kind: "play", value: this.playView });
@@ -986,7 +1074,8 @@ export class Fake {
     await this.wait(2, "launch");
     if (!live()) return;
     this.setStep("launch", { state: { kind: "done" } });
-    if (recipe) this.setStart({ inGame: { server: "127.0.0.1:38281", name: player, password: "", note: NOTE } });
+    const server = game.joined ? "archipelago.gg:38281" : "127.0.0.1:38281";
+    if (recipe) this.setStart({ inGame: { server, name: player, password: this.passwords.get(id) ?? "", note: NOTE } });
     this.setStart({ done: true, running: false });
     this.savedGames = this.savedGames.map((g) => (g.id === id ? { ...g, playedMs: this.now() } : g));
   }
@@ -1431,33 +1520,42 @@ function initialGames(scenario: string, nowMs: number): SavedGame[] {
   const day = 24 * 60 * 60 * 1000;
   const bridge: SavedGame = {
     id: "g1", game: "Stardew Valley", start: { kind: "recipe", id: RECIPE_ID }, name: "Bridge",
-    createdMs: nowMs - 3 * day, playedMs: nowMs - day, done: 62, total: 480, starting: false,
+    createdMs: nowMs - 3 * day, playedMs: nowMs - day, done: 62, total: 480, starting: false, joined: false,
   };
+  // invited: a game a friend runs, as Continue lists it.
+  const friends: SavedGame = {
+    id: "g5", game: "Stardew Valley", start: { kind: "recipe", id: RECIPE_ID }, name: "Bridge",
+    createdMs: nowMs - 2 * day, playedMs: nowMs - 2 * 60 * 60 * 1000, done: 30, total: 480, starting: false, joined: true,
+  };
+  if (scenario === "gamesJoined" || scenario === "inviteGone") return [friends, bridge];
   if (scenario === "games" || scenario === "startFilesMissing") return [bridge];
   if (scenario === "gamesMany") {
     return [
       bridge,
-      { id: "g2", game: "Pokemon Emerald", start: { kind: "rom" }, name: "Bridge", createdMs: nowMs - 7 * day, playedMs: nowMs - 2 * day, done: 140, total: 391, starting: false },
-      { id: "g3", game: "A Link to the Past", start: { kind: "rom" }, name: "Bridge", createdMs: nowMs - 5 * day, playedMs: null, done: 0, total: 0, starting: false },
-      { id: "g4", game: "Super Metroid", start: { kind: "rom" }, name: "Bridge", createdMs: nowMs - 10 * day, playedMs: nowMs - 9 * day, done: 12, total: 100, starting: false },
+      { id: "g2", game: "Pokemon Emerald", start: { kind: "rom" }, name: "Bridge", createdMs: nowMs - 7 * day, playedMs: nowMs - 2 * day, done: 140, total: 391, starting: false, joined: false },
+      { id: "g3", game: "A Link to the Past", start: { kind: "rom" }, name: "Bridge", createdMs: nowMs - 5 * day, playedMs: null, done: 0, total: 0, starting: false, joined: false },
+      { id: "g4", game: "Super Metroid", start: { kind: "rom" }, name: "Bridge", createdMs: nowMs - 10 * day, playedMs: nowMs - 9 * day, done: 12, total: 100, starting: false, joined: false },
     ];
   }
   return [];
 }
 
+const INVITE_NOT_A_LINK = "That doesn't look like a link. It looks like https://archipelago.gg/… or archipelago.gg:38281.";
+
 function freshStart(game: SavedGame): StartView {
   const recipe = game.start.kind === "recipe";
   const waiting: StepState = { kind: "waiting" };
   const step = (s: StartStep, title: string, detail: string): StartStepView => ({ step: s, title, detail, state: waiting, fix: null });
-  return {
-    gameId: game.id, game: game.game, running: true, done: false, ask: null, details: null, inGame: null,
-    steps: [
-      step("shuffle", "Shuffling your game", "Deciding where every item is hidden"),
-      step("room", "Getting your game online", "On this computer. Nothing to sign up for."),
-      step("setUp", `Setting up ${game.game}`, recipe
-        ? `Adding what ${game.game} needs to connect. Remove setup puts it all back.`
-        : "Checking RetroArch, its core and your ROM"),
-      step("launch", `Launching ${game.game}`, "pallago opens it for you."),
-    ],
-  };
+  const title = game.game || "your game";
+  const steps = [
+    step("shuffle", "Shuffling your game", "Deciding where every item is hidden"),
+    step("room", "Getting your game online", "On this computer. Nothing to sign up for."),
+    step("setUp", `Setting up ${title}`, recipe
+      ? `Adding what ${title} needs to connect. Remove setup puts it all back.`
+      : game.game ? "Checking RetroArch, its core and your ROM" : "pallago checks what it needs."),
+    step("launch", `Launching ${title}`, "pallago opens it for you."),
+  ];
+  // invited: a joined game has no shuffle, and its first step joins the friend's game.
+  if (game.joined) steps.splice(0, 2, step("room", "Joining your friend's game", `pallago connects you as ${game.name}.`));
+  return { gameId: game.id, game: game.game, running: true, done: false, ask: null, details: null, inGame: null, steps };
 }
