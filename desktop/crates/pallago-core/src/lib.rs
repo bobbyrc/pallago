@@ -28,6 +28,13 @@ pub mod overlay_server;
 // recipes:
 pub mod recipe;
 pub mod recipe_setup;
+// twitch:
+pub mod eventsub;
+pub mod predictions;
+pub mod twitch_api;
+pub mod twitch_auth;
+pub(crate) mod twitch_feed;
+pub mod twitch_net;
 
 #[cfg(test)]
 pub(crate) mod testing;

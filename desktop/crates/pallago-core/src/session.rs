@@ -104,6 +104,11 @@ pub struct SessionState {
     // polish:
     /// Moments not yet sent; `App` drains them after each change.
     pub moments: Vec<crate::api::Moment>,
+    // twitch:
+    /// The prediction engine's feed, drained by `twitch_feed::take`.
+    pub twitch_feed: Vec<crate::predictions::RoomEvent>,
+    /// The packet before was a Connected that ended a drop, so a ReceivedItems now is a replay.
+    pub(crate) twitch_replaying: bool,
 }
 
 impl Default for SessionState {
@@ -134,6 +139,9 @@ impl Default for SessionState {
             client_status: BTreeMap::new(),
             overlay: crate::overlay::OverlayStats::default(),
             moments: Vec::new(),
+            // twitch:
+            twitch_feed: Vec::new(),
+            twitch_replaying: false,
         }
     }
 }

@@ -1262,6 +1262,39 @@ impl Backend for App {
     async fn recipe_keep_leftovers(&self, id: String) -> Result<RecipeView, String> {
         self.recipe_keep(id).await
     }
+
+    // twitch:
+    async fn twitch(&self) -> api::TwitchView {
+        todo!("U6")
+    }
+    async fn twitch_connect(&self) -> api::TwitchView {
+        todo!("U6")
+    }
+    async fn twitch_cancel_connect(&self) -> api::TwitchView {
+        todo!("U6")
+    }
+    async fn twitch_disconnect(&self) -> api::TwitchView {
+        todo!("U6")
+    }
+    async fn twitch_start(&self, question: api::TwitchQuestion) -> api::TwitchView {
+        let _ = question;
+        todo!("U6")
+    }
+    async fn twitch_cancel(&self) -> api::TwitchView {
+        todo!("U6")
+    }
+    async fn twitch_set_auto(&self, question: api::TwitchQuestion, on: bool) -> api::TwitchView {
+        let _ = (question, on);
+        todo!("U6")
+    }
+    async fn twitch_set_settings(&self, settings: api::PredictionSettings) -> api::TwitchView {
+        let _ = settings;
+        todo!("U6")
+    }
+    async fn twitch_pause(&self, paused: bool) -> api::TwitchView {
+        let _ = paused;
+        todo!("U6")
+    }
 }
 
 // recipes:

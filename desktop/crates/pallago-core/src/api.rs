@@ -27,6 +27,8 @@ pub enum Event {
     Recipe(RecipeView),
     // polish:
     Moment(Moment),
+    // twitch:
+    Twitch(TwitchView),
 }
 
 pub trait EventSink: Send + Sync + 'static {
@@ -659,6 +661,24 @@ pub trait Backend {
     async fn recipe_delete_leftovers(&self, id: String) -> Result<RecipeRemoval, String>;
     /// Keeps what the last Remove left over, and forgets the record of it.
     async fn recipe_keep_leftovers(&self, id: String) -> Result<RecipeView, String>;
+
+    // twitch: State also arrives as `Event::Twitch`. Every method returns the view after the change.
+    async fn twitch(&self) -> TwitchView;
+    /// Starts the device code login; the view then shows the code to enter at Twitch.
+    async fn twitch_connect(&self) -> TwitchView;
+    /// Stops waiting for the streamer to approve the login.
+    async fn twitch_cancel_connect(&self) -> TwitchView;
+    /// Cancels pallago's open prediction, revokes the token at Twitch (best effort) and forgets it.
+    async fn twitch_disconnect(&self) -> TwitchView;
+    /// Opens a prediction for this question now, if it fits the room and nothing is running.
+    async fn twitch_start(&self, question: TwitchQuestion) -> TwitchView;
+    /// Cancels pallago's open prediction, which refunds every viewer.
+    async fn twitch_cancel(&self) -> TwitchView;
+    async fn twitch_set_auto(&self, question: TwitchQuestion, on: bool) -> TwitchView;
+    /// Saved; out-of-range values are clamped to the ranges on `PredictionSettings`.
+    async fn twitch_set_settings(&self, settings: PredictionSettings) -> TwitchView;
+    /// Pauses or resumes auto-start; never cancels the open prediction.
+    async fn twitch_pause(&self, paused: bool) -> TwitchView;
 }
 
 // overlay:
@@ -843,4 +863,129 @@ mod tests {
             json!({"kind": "moment", "value": {"kind": "goal", "game": "Pokemon Emerald", "slotName": "Bridge", "checks": 3, "total": 4, "itemsSent": 2}})
         );
     }
+}
+// twitch:
+// ---------- Twitch connection and predictions ----------
+
+/// The five ready-made questions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TwitchQuestion {
+    /// "Key item in my next 10 checks?"
+    KeyItemSoon,
+    /// "What's in my next check?"
+    NextCheck,
+    /// "Who sends my next key item?"
+    WhoSends,
+    /// "Checks in the next 15 minutes?"
+    Pace,
+    /// "How long until I'm unstuck?"
+    Unstuck,
+}
+
+/// The streamer's prediction settings, saved in settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PredictionSettings {
+    /// Betting window: 30 to 300 seconds, default 90.
+    pub window_seconds: u32,
+    /// Auto-start's wait after a prediction ends: 0 to 1800 seconds, default 120.
+    pub gap_seconds: u32,
+    /// Checks for "Key item in my next N checks?": 3 to 30, default 10.
+    pub check_count: u32,
+}
+
+impl Default for PredictionSettings {
+    fn default() -> Self {
+        PredictionSettings { window_seconds: 90, gap_seconds: 120, check_count: 10 }
+    }
+}
+
+/// The Twitch account as the screen shows it. Never carries a token or a device code.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum TwitchAccount {
+    /// This build has no Twitch client ID.
+    NotSetUp,
+    /// The OS keychain can't be used, so pallago can't keep a login.
+    KeychainUnavailable,
+    /// No account: Connect.
+    Disconnected,
+    /// Waiting for the streamer to enter `user_code` at `verification_uri`.
+    Waiting { user_code: String, verification_uri: String },
+    Connected {
+        login: String,
+        display_name: String,
+        /// The channel is an Affiliate or Partner, so Twitch offers it predictions.
+        can_predict: bool,
+        /// This version needs permissions the login didn't grant: Reconnect.
+        needs_reconnect: bool,
+    },
+    /// Twitch no longer accepts the login: reconnect.
+    SignedOut,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PredictionPhase {
+    /// pallago asked Twitch to open it.
+    Starting,
+    /// Viewers are betting; nothing in the room counts yet.
+    Betting,
+    /// Betting is locked; room events decide the outcome.
+    Counting,
+    /// pallago asked Twitch to settle or cancel it.
+    Ending,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TwitchQuestionView {
+    pub question: TwitchQuestion,
+    /// The question as viewers see it.
+    pub title: String,
+    /// One line on how it is settled.
+    pub description: String,
+    pub can_start: bool,
+    /// Why Start is disabled: one plain sentence.
+    pub why_not: Option<String>,
+    pub auto: bool,
+}
+
+/// pallago's open prediction.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenPredictionView {
+    pub question: TwitchQuestion,
+    pub title: String,
+    pub outcomes: Vec<String>,
+    pub phase: PredictionPhase,
+    /// What pallago is waiting for, e.g. "4 of 10 checks, no key item yet".
+    pub progress: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentPredictionView {
+    pub question: TwitchQuestion,
+    pub title: String,
+    /// How it ended: the winning outcome, or why it was cancelled.
+    pub result: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TwitchView {
+    pub account: TwitchAccount,
+    /// The last account problem (a failed connect, an expired code): one plain sentence.
+    pub account_error: Option<String>,
+    pub questions: Vec<TwitchQuestionView>,
+    pub settings: PredictionSettings,
+    /// Auto-start is paused.
+    pub paused: bool,
+    pub now: Option<OpenPredictionView>,
+    /// The last ten, newest first.
+    pub recent: Vec<RecentPredictionView>,
+    /// The last prediction problem, e.g. "Another prediction is already running.".
+    pub notice: Option<String>,
 }

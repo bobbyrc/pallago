@@ -133,3 +133,61 @@ pub trait OverlayAssets: Send + Sync {
     /// The file's bytes and MIME type; None when there is no such file.
     fn get(&self, path: &str) -> Option<(Vec<u8>, String)>;
 }
+
+// twitch:
+// ---------- HTTP with a method, headers and a body ----------
+
+/// One HTTP request. `Debug` names the headers but never prints their values or the body, which
+/// may hold a token.
+#[derive(Clone, PartialEq, Eq)]
+pub struct HttpRequest {
+    /// "GET", "POST" or "PATCH".
+    pub method: &'static str,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    /// Already encoded; the matching Content-Type is in `headers`.
+    pub body: Option<String>,
+}
+
+impl std::fmt::Debug for HttpRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let names: Vec<&str> = self.headers.iter().map(|(n, _)| n.as_str()).collect();
+        f.debug_struct("HttpRequest")
+            .field("method", &self.method)
+            .field("url", &self.url)
+            .field("headers", &names)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The status code and body of a response. Not `Debug`: a body may hold a token.
+#[derive(Clone, PartialEq, Eq)]
+pub struct HttpResponse {
+    pub status: u16,
+    pub body: Vec<u8>,
+}
+
+/// HTTP with any method. The real one is `twitch_net::ReqwestHttp`.
+pub trait Http: Send + Sync {
+    fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, FetchError>>;
+}
+
+// ---------- The OS keychain ----------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeychainError {
+    /// There is no keychain to use, e.g. a Linux desktop with no Secret Service.
+    Unavailable,
+    /// The keychain refused or failed this one operation.
+    Failed,
+}
+
+/// Secrets kept in the OS keychain, by key. The real one is `twitch_net::OsKeychain`. Calls may
+/// block (a keychain prompt), so async callers run them in `spawn_blocking`.
+pub trait Keychain: Send + Sync {
+    /// None when nothing is stored under `key`.
+    fn get(&self, key: &str) -> Result<Option<String>, KeychainError>;
+    fn set(&self, key: &str, secret: &str) -> Result<(), KeychainError>;
+    /// Deleting a missing key succeeds.
+    fn delete(&self, key: &str) -> Result<(), KeychainError>;
+}
