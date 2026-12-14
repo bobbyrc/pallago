@@ -250,4 +250,48 @@ export const states: State[] = [
     } },
   { name: "overlay-port-in-use", query: "screen=overlay&scenario=overlayPortInUse",
     reach: (p) => expect(p.getByRole("alert")).toContainText("Port 38291 is already in use") },
+
+  // recipes:
+  { name: "library-pc-games", query: "screen=library&scenario=recipeReady",
+    reach: async (p) => { await p.getByRole("button", { name: "Play Stardew Valley" }).scrollIntoViewIfNeeded(); await expect(p.getByRole("button", { name: "Play Stardew Valley" })).toBeVisible(); } },
+  { name: "recipe-not-found", query: "screen=recipe&scenario=recipeNotFound",
+    reach: (p) => expect(p.getByRole("button", { name: "Choose folder…" })).toBeVisible() },
+  { name: "recipe-found", query: "screen=recipe",
+    reach: (p) => expect(p.getByRole("button", { name: "Set up…" })).toBeVisible() },
+  { name: "recipe-confirm", query: "screen=recipe",
+    reach: async (p) => {
+      await p.getByRole("button", { name: "Set up…" }).click();
+      await expect(p.getByRole("heading", { name: "Set up Stardew Valley?" })).toBeVisible();
+    } },
+  { name: "recipe-setting-up", query: "screen=recipe&hold=install",
+    reach: async (p) => {
+      await p.getByRole("button", { name: "Set up…" }).click();
+      await p.getByRole("button", { name: "Set up", exact: true }).click();
+      await expect(p.getByText("Setting up…")).toBeVisible();
+    } },
+  { name: "recipe-loader-too-old", query: "screen=recipe&scenario=recipeLoaderTooOld",
+    reach: (p) => expect(p.getByText(/too old for the Archipelago mod/)).toBeVisible() },
+  { name: "recipe-mismatch", query: "screen=recipe&scenario=recipeMismatch",
+    reach: (p) => expect(p.getByRole("alert")).toBeVisible() },
+  { name: "recipe-ready", query: "screen=recipe&scenario=recipeReady",
+    reach: async (p) => {
+      await expect(p.getByRole("button", { name: "Play", exact: true })).toBeEnabled();
+      await expect(p.getByLabel("Address", { exact: true })).toHaveValue("archipelago.gg:38281");
+    } },
+  { name: "recipe-running", query: "screen=recipe&scenario=recipeReady",
+    reach: async (p) => {
+      await p.getByRole("button", { name: "Play", exact: true }).click();
+      await expect(p.getByText(/is running/)).toBeVisible();
+    } },
+  { name: "recipe-remove-confirm", query: "screen=recipe&scenario=recipeReady",
+    reach: async (p) => {
+      await p.getByRole("button", { name: "Remove setup…" }).click();
+      await expect(p.getByRole("heading", { name: "Remove setup?" })).toBeVisible();
+    } },
+  { name: "recipe-removed", query: "screen=recipe&scenario=recipeReady",
+    reach: async (p) => {
+      await p.getByRole("button", { name: "Remove setup…" }).click();
+      await p.getByRole("button", { name: "Remove setup", exact: true }).click();
+      await expect(p.getByRole("heading", { name: "Setup removed" })).toBeVisible();
+    } },
 ];

@@ -4,8 +4,10 @@ Run from the Archipelago directory (or with it on PYTHONPATH). Each command prin
 
   catalog.py games
       -> {"version": "0.6.9", "games": ["A Link to the Past", ...],
-          "installed": [{"file": "x.apworld", "game": "...", "error": "..." or null}, ...]}: "installed" is every
-          .apworld in Archipelago's user worlds folder, with why it didn't load ("game" is "" when unknown).
+          "installed": [{"file": "x.apworld", "game": "...", "error": "..." or null}, ...],
+          "world_versions": {"Stardew Valley": "7.4.25", ...}}: "installed" is every .apworld in Archipelago's
+          user worlds folder, with why it didn't load ("game" is "" when unknown); "world_versions" is each listed
+          game's world version ("0.0.0" when the world names none).
   catalog.py roms
       -> {"version": "0.6.9", "games": [{"game", "hashes": [md5, ...], "patch_file_endings": [".aplttp"],
           "rom_file_ending": ".sfc"}, ...]}: every game Archipelago patches a ROM for, and the base ROM's MD5s
@@ -45,8 +47,11 @@ def load_worlds():
 
 def list_games() -> dict:
     from Utils import __version__
-    names = sorted((n for n, w in load_worlds().items() if not w.hidden), key=str.casefold)
-    return {"version": __version__, "games": names, "installed": installed_worlds()}
+    worlds = load_worlds()
+    names = sorted((n for n, w in worlds.items() if not w.hidden), key=str.casefold)
+    # recipes: each game's world_version ("7.4.25"), which PC game recipes match against.
+    versions = {n: worlds[n].world_version.as_simple_string() for n in names}
+    return {"version": __version__, "games": names, "installed": installed_worlds(), "world_versions": versions}
 
 
 def manifest_game(path: str) -> str:

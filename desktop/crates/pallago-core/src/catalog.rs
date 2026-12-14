@@ -23,6 +23,10 @@ pub struct CatalogGames {
     /// Each `.apworld` in Archipelago's user worlds folder, and why it didn't load.
     #[serde(default)]
     pub installed: Vec<InstalledLoad>,
+    // recipes:
+    /// Each listed game's world version, like "7.4.25", for PC game recipes.
+    #[serde(default)]
+    pub world_versions: std::collections::BTreeMap<String, String>,
 }
 
 // community:
@@ -465,7 +469,8 @@ mod tests {
         let dir = temp_dir("catalog-cache");
         let file = dir.join("0.6.9/games.json");
         let calls = Calls::default();
-        let reply = r#"{"version": "0.6.9", "games": ["A Link to the Past", "Pokemon Emerald"]}"#;
+        let reply = r#"{"version": "0.6.9", "games": ["A Link to the Past", "Pokemon Emerald"],
+            "world_versions": {"A Link to the Past": "0.0.0", "Pokemon Emerald": "2.4.1"}}"#;
         let expected = vec![
             "A Link to the Past".to_string(),
             "Pokemon Emerald".to_string(),
@@ -486,6 +491,22 @@ mod tests {
                 .games,
             expected
         );
+        assert_eq!(calls.lock().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // recipes:
+    #[tokio::test]
+    async fn game_list_carries_world_versions() {
+        let dir = temp_dir("catalog-world-versions");
+        let file = dir.join("games.json");
+        let calls = Calls::default();
+        let reply = r#"{"version": "0.6.9", "games": ["Stardew Valley"], "world_versions": {"Stardew Valley": "7.4.25"}}"#;
+        let games = fake_catalog(reply, calls.clone())
+            .games(Some(&file))
+            .await
+            .unwrap();
+        assert_eq!(games.world_versions["Stardew Valley"], "7.4.25");
         assert_eq!(calls.lock().unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }

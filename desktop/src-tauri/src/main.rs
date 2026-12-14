@@ -13,6 +13,8 @@ use pallago_core::seams::{HelperConfig, Os};
 // overlay:
 use pallago_core::api::{OverlayView, OverlayWidget};
 use pallago_core::seams::OverlayAssets;
+// recipes:
+use pallago_core::api::{RecipeGame, RecipePlan, RecipeRemoval, RecipeView};
 use pallago_core::{App, AppOptions};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -405,6 +407,52 @@ async fn overlay_reset_session(app: State<'_, App>) -> Result<(), String> {
     Ok(())
 }
 
+// recipes:
+#[tauri::command]
+async fn recipes(app: State<'_, App>) -> Result<Vec<RecipeGame>, String> {
+    Ok(app.recipes().await)
+}
+
+#[tauri::command]
+async fn recipe_open(app: State<'_, App>, id: String) -> Result<RecipeView, String> {
+    app.recipe_open(id).await
+}
+
+#[tauri::command]
+async fn recipe_choose_folder(
+    app: State<'_, App>,
+    id: String,
+    path: String,
+) -> Result<RecipeView, String> {
+    app.recipe_choose_folder(id, path).await
+}
+
+#[tauri::command]
+async fn recipe_prepare(app: State<'_, App>, id: String) -> Result<RecipePlan, String> {
+    app.recipe_prepare(id).await
+}
+
+#[tauri::command]
+async fn recipe_install(app: State<'_, App>, id: String) -> Result<RecipeView, String> {
+    app.recipe_install(id).await
+}
+
+#[tauri::command]
+async fn recipe_remove(app: State<'_, App>, id: String) -> Result<RecipeRemoval, String> {
+    app.recipe_remove(id).await
+}
+
+#[tauri::command]
+async fn recipe_play(
+    app: State<'_, App>,
+    id: String,
+    address: String,
+    slot: String,
+    password: String,
+) -> Result<RecipeView, String> {
+    app.recipe_play(id, address, slot, password).await
+}
+
 /// The overlay pages from the files the app bundles (in dev, Tauri reads `ui/dist` instead, so
 /// run `npm run build` there first).
 struct BundledPages(AppHandle);
@@ -524,6 +572,14 @@ fn main() {
             overlay_preview,
             overlay_show_recap,
             overlay_reset_session,
+            // recipes:
+            recipes,
+            recipe_open,
+            recipe_choose_folder,
+            recipe_prepare,
+            recipe_install,
+            recipe_remove,
+            recipe_play,
         ])
         .setup(|app| {
             let data_dir = pallago_core::platform::default_app_data_dir()

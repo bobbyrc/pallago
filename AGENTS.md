@@ -42,6 +42,9 @@ re-litigate one.
   serves the widget pages and the feed on 127.0.0.1. The pages are `desktop/ui/overlay.html` and
   `desktop/ui/src/overlay/` (themes and their contract: its `README.md`); the feed is
   `docs/overlay-feed.md`.
+- recipes: `recipes/*.json` are the PC game recipes, bundled into the app. `recipe.rs` reads and
+  validates them and finds the game; `recipe_setup.rs` downloads, sets up, journals, removes and
+  launches; `app_recipes.rs` is the app's side of it.
 
 ## Behaviour that is easy to break
 
@@ -86,6 +89,9 @@ re-litigate one.
   Keep all three; they are what keeps websites out. Nothing listens until the streamer turns it on.
 - **In development the overlay pages come from `desktop/ui/dist`** (Tauri's asset resolver reads it
   when `devUrl` is set), so run `npm run build` before trying the overlay in `mise run app`.
+- recipes: **A recipe reproduces the game's official Archipelago setup guide file for file.** Do not
+  invent a different layout (another mods folder, a hand-copied loader). Tests use a fake
+  installer through the `Runner` seam; never run a real installer or touch a real game folder.
 
 ## Conventions
 

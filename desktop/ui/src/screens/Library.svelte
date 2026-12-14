@@ -5,24 +5,33 @@
   import Pill from "../lib/Pill.svelte";
   import Spinner from "../lib/Spinner.svelte";
   import Tile from "../lib/Tile.svelte";
+  // recipes:
+  import type { RecipeGame } from "../lib/api";
 
   // Every game Archipelago patches a ROM for, and which ROMs Pallago found in the player's folders.
-  let { backend, shell, onPlay, onDone, onCommunity }: {
+  let { backend, shell, onPlay, onDone, onCommunity, onRecipe }: {
     backend: Backend; shell: Shell;
     onPlay: (patch: string) => void;   // opens Play with this patch file
     onDone: () => void;
     // community:
     onCommunity: () => void;   // opens Community games
+    // recipes:
+    onRecipe: (id: string) => void;   // opens the set-up checklist for this PC game
   } = $props();
 
   let view = $state<LibraryView>({ folders: [], scanning: false, games: [], error: null, unrecognised: [], unrecognisedCount: 0 });
   let seen = false;   // a snapshot event arrived, so the first library() reply is older
+  // recipes: every PC game with a recipe, and how far each is set up.
+  let recipes = $state<RecipeGame[]>([]);
+  const loadRecipes = () => backend.recipes().then((list) => (recipes = list));
 
   onMount(() => {
     const stop = backend.onEvent((e) => { if (e.kind === "library") { seen = true; view = e.value; } });
     backend.library().then((v) => { if (!seen) view = v; });
     void backend.libraryRescan();
-    return stop;
+    const stopRecipes = backend.onEvent((e) => { if (e.kind === "recipe") void loadRecipes(); });
+    void loadRecipes();
+    return () => { stop(); stopRecipes(); };
   });
 
   async function addFolder() {
@@ -130,6 +139,43 @@
       {/if}
     </div>
 
+    <!-- recipes: -->
+    {#if recipes.length > 0}
+      <div class="stack">
+        <h2 class="label caps">PC GAMES</h2>
+        <ul class="list">
+          {#each recipes as game (game.id)}
+            {@const status = game.status}
+            <li class="pc-game">
+              <div class="who">
+                <div class="name">{game.game}</div>
+                {#if status.kind === "notFound"}<div class="detail">Pallago couldn't find it.</div>
+                {:else if status.kind === "setUpAgain"}<div class="detail">Something Pallago set up is missing, perhaps after a game update.</div>
+                {:else if status.kind === "mismatch"}<div class="detail">{status.message}</div>
+                {:else if status.kind === "unsupported"}<div class="detail">Pallago can't set this game up on this computer yet.</div>{/if}
+              </div>
+              <div class="pills">
+                {#if status.kind === "notFound"}<Pill text="Not found" style="muted" />
+                {:else if status.kind === "found"}<Pill text="Found" style="accent" />
+                {:else if status.kind === "setUpAgain"}<Pill text="Set up again" style="muted" />
+                {:else if status.kind === "ready"}<Pill text="Play ready" />
+                {:else if status.kind === "mismatch"}<Pill text="Recipe doesn't match" style="muted" />
+                {:else}<Pill text="Not supported" style="muted" />{/if}
+              </div>
+              {#if status.kind === "notFound" || status.kind === "found" || status.kind === "setUpAgain"}
+                <button class={status.kind === "notFound" ? "plain" : "accent-button"} onclick={() => onRecipe(game.id)}
+                  aria-label="Set up {game.game}">Set up…</button>
+              {:else if status.kind === "ready"}
+                <button class="accent-button" onclick={() => onRecipe(game.id)} aria-label="Play {game.game}">Play</button>
+              {:else if status.kind === "mismatch"}
+                <button class="plain" onclick={() => onRecipe(game.id)} aria-label="Details for {game.game}">Details…</button>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      </div>
+    {/if}
+
     {#if view.unrecognisedCount > 0}
       <div class="stack">
         <h2 class="label caps">UNRECOGNISED FILES</h2>
@@ -166,7 +212,7 @@
   .list > li { padding: 8px 12px; }
   .list > li + li { border-top: 1px solid var(--separator); }
   .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .game { display: flex; align-items: center; gap: 10px; }
+  .game, .pc-game { display: flex; align-items: center; gap: 10px; }
   .who { flex: 1; min-width: 0; }
   .name { font-size: 13px; font-weight: 600; }
   .detail { font-size: 11px; color: var(--muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

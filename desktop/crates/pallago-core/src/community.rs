@@ -198,43 +198,100 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 
 /// The release's file, checked against the index's size and SHA-256.
 pub async fn download(fetch: &dyn Fetch, release: &Release) -> Result<Vec<u8>, String> {
-    let game = &release.game;
-    if release_repo(&release.url).is_none() {
-        return Err(format!(
-            "Pallago only downloads games from GitHub releases, and {game} isn't one."
+    download_checked(
+        fetch,
+        &release.url,
+        release.size,
+        &release.sha256,
+        MAX_WORLD_SIZE,
+        &release.game,
+    )
+    .await
+    .map_err(|e| match e {
+        Mismatch => format!(
+            "The download of {} doesn't match the community list, so Pallago didn't install it.",
+            release.game
+        ),
+        other => other.message(),
+    })
+}
+
+/// Why a checked download failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DownloadError {
+    /// One plain sentence.
+    Refused(String),
+    /// The bytes don't match the size and SHA-256 they were checked against.
+    Mismatch,
+}
+use DownloadError::Mismatch;
+
+impl DownloadError {
+    pub fn message(self) -> String {
+        match self {
+            DownloadError::Refused(message) => message,
+            Mismatch => "The download didn't match what Pallago expected.".to_string(),
+        }
+    }
+}
+
+/// A GitHub release file, refused above `limit` bytes and checked against `size` and `sha256`
+/// (lowercase hex). Community games and PC game recipes share it. `what` names it for the player.
+pub async fn download_checked(
+    fetch: &dyn Fetch,
+    url: &str,
+    size: u64,
+    sha256: &str,
+    limit: u64,
+    what: &str,
+) -> Result<Vec<u8>, DownloadError> {
+    let refused = |m: String| Err(DownloadError::Refused(m));
+    if release_repo(url).is_none() {
+        return refused(format!(
+            "Pallago only downloads games from GitHub releases, and {what} isn't one."
         ));
     }
-    if release.size > MAX_WORLD_SIZE {
-        return Err(format!(
-            "{game} is too big to install ({} MB; Pallago's limit is {} MB).",
-            release.size >> 20,
-            MAX_WORLD_SIZE >> 20
+    if size > limit {
+        return refused(format!(
+            "{what} is too big to install ({} MB; Pallago's limit is {} MB).",
+            size >> 20,
+            limit >> 20
         ));
     }
-    let failed = || format!("The download of {game} failed. Try again later.");
-    let body = match fetch.get(release.url.clone()).await {
+    let body = match fetch.get(url.to_string()).await {
         Ok((200, body)) => body,
-        Ok(_) | Err(FetchError::BadResponse) => return Err(failed()),
+        Ok(_) | Err(FetchError::BadResponse) => {
+            return refused(format!("The download of {what} failed. Try again later."));
+        }
         Err(FetchError::Offline) => {
-            return Err("Couldn't reach GitHub. Check your connection and try again.".to_string());
+            return refused(
+                "Couldn't reach GitHub. Check your connection and try again.".to_string(),
+            );
         }
     };
-    if body.len() as u64 != release.size || sha256_hex(&body) != release.sha256 {
-        return Err(format!(
-            "The download of {game} doesn't match the community list, so Pallago didn't install it."
-        ));
+    if body.len() as u64 != size || sha256_hex(&body) != sha256 {
+        return Err(Mismatch);
     }
     Ok(body)
 }
 
 /// The real fetcher for the index and for downloads: follows redirects only to GitHub's release
-/// hosts and stops reading past `MAX_WORLD_SIZE`.
+/// hosts and stops reading past its limit (`MAX_WORLD_SIZE` unless given another).
 pub struct CommunityFetch {
     client: reqwest::Client,
+    // recipes:
+    /// Bodies past this many bytes are refused.
+    limit: u64,
 }
 
 impl CommunityFetch {
     pub fn new() -> CommunityFetch {
+        CommunityFetch::with_limit(MAX_WORLD_SIZE)
+    }
+
+    // recipes:
+    /// The same fetcher with another body limit, for PC game recipes' bigger downloads.
+    pub fn with_limit(limit: u64) -> CommunityFetch {
         let policy = reqwest::redirect::Policy::custom(|attempt| {
             if attempt.previous().len() < 10 && redirect_allowed(attempt.url()) {
                 attempt.follow()
@@ -249,7 +306,7 @@ impl CommunityFetch {
             .read_timeout(Duration::from_secs(60))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
-        CommunityFetch { client }
+        CommunityFetch { client, limit }
     }
 }
 
@@ -271,15 +328,12 @@ impl Fetch for CommunityFetch {
             };
             let mut response = self.client.get(url).send().await.map_err(failed)?;
             let status = response.status().as_u16();
-            if response
-                .content_length()
-                .is_some_and(|n| n > MAX_WORLD_SIZE)
-            {
+            if response.content_length().is_some_and(|n| n > self.limit) {
                 return Err(FetchError::BadResponse);
             }
             let mut body = Vec::new();
             while let Some(chunk) = response.chunk().await.map_err(failed)? {
-                if (body.len() + chunk.len()) as u64 > MAX_WORLD_SIZE {
+                if (body.len() + chunk.len()) as u64 > self.limit {
                     return Err(FetchError::BadResponse);
                 }
                 body.extend_from_slice(&chunk);

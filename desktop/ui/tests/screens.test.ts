@@ -424,3 +424,46 @@ describe("Community games", () => {
     expect(fake.calls.find((c) => c.method === "communityInstallFile")?.args[1]).toBe("e3a972d2");
   });
 });
+
+// recipes:
+describe("PC game recipes", () => {
+  const recipeInstalls = (fake: Fake) => fake.calls.filter((c) => c.method === "recipeInstall").map((c) => c.args[0]);
+
+  it("lists a ready PC game in the Library and opens its checklist", async () => {
+    start("recipeReady", "library");
+    expect(await screen.findByText("PC GAMES")).toBeTruthy();
+    await fireEvent.click(await button("Play Stardew Valley"));
+    expect(await screen.findByRole("heading", { name: "Stardew Valley" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "ROOM" })).toBeTruthy();
+  });
+
+  it("shows the set-up program, its release and arguments, and sets up on Set up", async () => {
+    const fake = start("", "recipe");
+    await fireEvent.click(await button("Set up…"));
+    expect(await screen.findByRole("heading", { name: "Set up Stardew Valley?" })).toBeTruthy();
+    expect(screen.getByText("SMAPI.Installer")).toBeTruthy();
+    expect(screen.getByText(/from SMAPI 4\.5\.2 \(SMAPI-4\.5\.2-installer\.zip\)/)).toBeTruthy();
+    expect(screen.getByText(/^--install --game-path .* --no-prompt$/)).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Set up" }));   // a string name matches exactly, so not "Set up…"
+    await waitFor(() => expect(recipeInstalls(fake)).toEqual(["stardew-valley"]));
+  });
+
+  it("disables Play until both the address and the slot are filled", async () => {
+    start("recipeReady", "recipe");
+    expect((await button("Play")).hasAttribute("disabled")).toBe(false);
+    await fireEvent.input(screen.getByLabelText("Address"), { target: { value: "" } });
+    expect((await button("Play")).hasAttribute("disabled")).toBe(true);
+    await fireEvent.input(screen.getByLabelText("Address"), { target: { value: "archipelago.gg:38281" } });
+    await fireEvent.input(screen.getByLabelText("Slot name"), { target: { value: " " } });
+    expect((await button("Play")).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("lists each left-over path with its reason after Remove setup", async () => {
+    start("recipeReady", "recipe");
+    await fireEvent.click(await button("Remove setup…"));
+    await fireEvent.click(await button("Remove setup"));
+    expect(await screen.findByRole("heading", { name: "Setup removed" })).toBeTruthy();
+    expect(screen.getByText("Contents/MacOS/Mods/ — left over from setup")).toBeTruthy();
+    expect(screen.getByText("STILL DIFFERENT FROM BEFORE SETUP")).toBeTruthy();
+  });
+});

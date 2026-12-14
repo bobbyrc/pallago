@@ -8,6 +8,8 @@ import type {
   CommunityView, InstalledWorld, ListedWorld,
   // overlay:
   OverlayView,
+  // recipes:
+  RecipeRemoval, RecipeRow, RecipeView,
 } from "../api";
 import { FAKE_OVERLAY_CHANNEL } from "../../overlay/fakeFeed";
 import { emeraldActivity, emeraldChat, emeraldHints, emeraldItems, emeraldRegions, filterRegions } from "./sample";
@@ -48,6 +50,8 @@ export class Fake {
   private communityView: CommunityView;
   // overlay:
   private overlayView: OverlayView;
+  // recipes:
+  private recipeView: RecipeView;
   private timers = new Set<ReturnType<typeof setTimeout>>();
   readonly scenario: string;
   private delayMs: number;
@@ -65,6 +69,7 @@ export class Fake {
     this.libraryView = initialLibrary(this.scenario);
     this.communityView = initialCommunity(this.scenario);
     this.overlayView = initialOverlay(this.scenario);
+    this.recipeView = initialRecipe(this.scenario);
     this.backend = this.makeBackend();
     this.shell = this.makeShell();
   }
@@ -491,6 +496,69 @@ export class Fake {
       async overlayResetSession() {
         fake.record("overlayResetSession", []);
       },
+      // recipes: every call is for the one recipe, Stardew Valley.
+      async recipes() {
+        fake.record("recipes", []);
+        const { id, game, status } = fake.recipeView;
+        return [{ id, game, status }];
+      },
+      async recipeOpen(id) {
+        fake.record("recipeOpen", [id]);
+        known(id);
+        return structuredClone(fake.recipeView);
+      },
+      async recipeChooseFolder(id, path) {
+        fake.record("recipeChooseFolder", [id, path]);
+        known(id);
+        if (!path.includes("Stardew")) {
+          throw new Error("That folder doesn't hold Stardew Valley. Choose the folder it's installed in, the one with Stardew Valley.dll.");
+        }
+        fake.setRecipe(foundView(path));
+        return structuredClone(fake.recipeView);
+      },
+      async recipePrepare(id) {
+        fake.record("recipePrepare", [id]);
+        known(id);
+        fake.setRecipe({ busy: "Downloading…" });
+        await fake.wait(1, "prepare");
+        fake.setRecipe({ busy: null });
+        const loaderTooOld = fake.scenario === "recipeLoaderTooOld";
+        return {
+          folder: fake.recipeView.folder ?? "",
+          add: loaderTooOld ? [] : MOD_FILES,
+          replace: [],
+          runs: loaderTooOld ? [] : [SMAPI_RUN],
+          notes: loaderTooOld ? ["Your own mod loader (version 3.18.6) is too old for the Archipelago mod. Pallago won't change it: update it yourself."] : [],
+        };
+      },
+      async recipeInstall(id) {
+        fake.record("recipeInstall", [id]);
+        known(id);
+        fake.setRecipe({ busy: "Setting up…" });
+        await fake.wait(1, "install");
+        fake.setRecipe({ ...readyView(), folder: fake.recipeView.folder });
+        return structuredClone(fake.recipeView);
+      },
+      async recipeRemove(id) {
+        fake.record("recipeRemove", [id]);
+        known(id);
+        fake.setRecipe({ busy: "Removing…" });
+        await fake.wait(1, "remove");
+        fake.setRecipe(foundView(fake.recipeView.folder ?? FOLDER));
+        const removal: RecipeRemoval = {
+          removed: [...MOD_FILES], restored: [],
+          left: [{ path: "Contents/MacOS/Mods/", why: "left over from setup" }], problem: null,
+        };
+        return removal;
+      },
+      async recipePlay(id, address, slot, password) {
+        fake.record("recipePlay", [id, address, slot, password]);
+        known(id);
+        if (address.trim() === "" || slot.trim() === "") throw new Error("Enter the room's address and your slot name first.");
+        if (fake.recipeView.running) throw new Error("The game is already running.");
+        fake.setRecipe({ running: true });
+        return structuredClone(fake.recipeView);
+      },
 
       onEvent(handler) {
         fake.handlers.add(handler);
@@ -597,6 +665,12 @@ export class Fake {
   /** Acts as if the window became the active one again. */
   focusWindow() {
     for (const h of this.focusHandlers) h();
+  }
+
+  // recipes:
+  private setRecipe(change: Partial<RecipeView>) {
+    this.recipeView = { ...this.recipeView, ...change };
+    this.emit({ kind: "recipe", value: this.recipeView });
   }
 }
 
@@ -818,4 +892,73 @@ function initialOverlay(scenario: string): OverlayView {
 
 function fakeOverlayChannel() {
   return typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(FAKE_OVERLAY_CHANNEL);
+}
+
+// recipes: the Stardew Valley recipe. The default is a found game that is not set up yet.
+const FOLDER = "/Users/player/Library/Application Support/Steam/steamapps/common/Stardew Valley/Stardew Valley.app";
+const NOTE = "Create a new farm, then enter these on the character screen.";
+const MOD_FILES = [
+  "Contents/MacOS/Mods/StardewArchipelago/manifest.json",
+  "Contents/MacOS/Mods/StardewArchipelago/StardewArchipelago.dll",
+  "Contents/MacOS/Mods/StardewArchipelago/StardewArchipelagoInterfaces.dll",
+  "Contents/MacOS/Mods/StardewArchipelago/Archipelago.MultiClient.Net.dll",
+  "Contents/MacOS/Mods/StardewArchipelago/i18n/default.json",
+  "Contents/MacOS/Mods/StardewArchipelago/IdTables/stardew_valley_location_table.json",
+];
+const SMAPI_RUN = {
+  program: "SMAPI.Installer", release: "SMAPI 4.5.2 (SMAPI-4.5.2-installer.zip)",
+  args: ["--install", "--game-path", FOLDER + "/Contents/MacOS", "--no-prompt"],
+};
+
+const RECIPE_ID = "stardew-valley";
+const known = (id: string) => {
+  if (id !== RECIPE_ID) throw new Error("Pallago has no recipe for that game.");
+};
+
+const baseRecipe = (): RecipeView => ({
+  id: RECIPE_ID, game: "Stardew Valley", status: { kind: "found" }, folder: FOLDER, rows: [],
+  address: "", slot: "", note: NOTE, manual: true, busy: null, error: null, running: false, setUp: false,
+});
+
+/** Found, not set up: the default. `folder` is the game folder the player chose, if any. */
+function foundView(folder = FOLDER, loaderDetail = "Pallago installs it when you set up."): RecipeView {
+  const rows: RecipeRow[] = [
+    { kind: "folder", done: true, title: "Game folder", detail: folder },
+    { kind: "loader", done: false, title: "Mod loader", detail: loaderDetail },
+    { kind: "mod", done: false, title: "Archipelago mod", detail: "Pallago downloads it and checks it when you set up." },
+  ];
+  return { ...baseRecipe(), folder, rows };
+}
+
+/** Set up and ready to play. */
+function readyView(): RecipeView {
+  return {
+    ...baseRecipe(), status: { kind: "ready" }, setUp: true, address: "archipelago.gg:38281", slot: "Farmer",
+    rows: [
+      { kind: "folder", done: true, title: "Game folder", detail: FOLDER },
+      { kind: "loader", done: true, title: "Mod loader", detail: "Installed by Pallago" },
+      { kind: "mod", done: true, title: "Archipelago mod", detail: "Downloaded, checked and installed" },
+    ],
+  };
+}
+
+/** Scenarios: `recipeNotFound`, `recipeReady`, `recipeMismatch` and `recipeLoaderTooOld`; otherwise found. */
+function initialRecipe(scenario: string): RecipeView {
+  if (scenario === "recipeNotFound") {
+    return {
+      ...baseRecipe(), status: { kind: "notFound" }, folder: null,
+      rows: [{ kind: "folder", done: false, title: "Game folder", detail: "Pallago couldn't find Stardew Valley. Choose the folder it's installed in." }],
+    };
+  }
+  if (scenario === "recipeReady") return readyView();
+  if (scenario === "recipeMismatch") {
+    return {
+      ...baseRecipe(), folder: null, rows: [],
+      status: { kind: "mismatch", message: "The recipe is for version 7.* of Archipelago's Stardew Valley world; this Pallago has 8.0.1." },
+    };
+  }
+  if (scenario === "recipeLoaderTooOld") {
+    return foundView(FOLDER, "Yours is version 3.18.6, too old for the Archipelago mod. Update it yourself, then open this again.");
+  }
+  return foundView();
 }
