@@ -9,7 +9,8 @@
   import { DEFAULT_THEME, resolveTheme, themes } from "../overlay/themes";
   import type { Widget } from "../overlay/types";
 
-  let { backend, shell, onDone }: { backend: Backend; shell: Shell; onDone: () => void } = $props();
+  // twitch-screen: backLabel is "Back" when the screen was opened over the tracker.
+  let { backend, shell, onDone, backLabel = "Home" }: { backend: Backend; shell: Shell; onDone: () => void; backLabel?: string } = $props();
 
   let view = $state<OverlayView | null>(null);
   let copied = $state<Widget | null>(null);
@@ -56,7 +57,7 @@
 
 <div class="scroll">
   <section class="overlay card">
-    <button class="plain back" onclick={onDone}><Icon name="chevronLeft" size={12} /> Home</button>
+    <button class="plain back" onclick={onDone}><Icon name="chevronLeft" size={12} /> {backLabel}</button>
     <div class="header">
       <Tile size={40} />
       <div>

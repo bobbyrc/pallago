@@ -6,7 +6,8 @@
   import Pill from "../lib/Pill.svelte";
   import Tile from "../lib/Tile.svelte";
 
-  let { backend, shell, onDone }: { backend: Backend; shell: Shell; onDone: () => void } = $props();
+  // twitch-screen: backLabel is "Back" when the screen was opened over the tracker.
+  let { backend, shell, onDone, backLabel = "Home" }: { backend: Backend; shell: Shell; onDone: () => void; backLabel?: string } = $props();
 
   let view = $state<TwitchView | null>(null);
   let copied = $state(false);
@@ -44,7 +45,7 @@
 
 <div class="scroll">
   <section class="twitch card pair-twitch">
-    <button class="plain back" onclick={onDone}><Icon name="chevronLeft" size={12} /> Home</button>
+    <button class="plain back" onclick={onDone}><Icon name="chevronLeft" size={12} /> {backLabel}</button>
     <div class="header">
       <Tile size={40}><Icon name="broadcast" size={20} /></Tile>
       <div>

@@ -47,3 +47,17 @@ for (const reducedMotion of ["reduce", "no-preference"] as const) {
     }
   });
 }
+
+// twitch-screen: the moments' layer sits above every screen, so it still shows with Twitch open over the tracker.
+test("moments show while the Twitch screen is open over the tracker", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/?screen=tracker&delay=20&scenario=twitchCounting");
+  await page.getByRole("button", { name: "Twitch" }).click();
+  await expect(page.getByText("4 of 10 checks, no key item yet")).toBeVisible();
+  await play(page, "keyItem");
+  await expect(page.getByRole("status").filter({ hasText: "Surf" })).toContainText("Key item from Mara");
+  await play(page, "goal");
+  await expect(page.getByRole("dialog", { name: "Goal complete!" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("4 of 10 checks, no key item yet")).toBeVisible();
+});

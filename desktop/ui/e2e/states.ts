@@ -392,6 +392,10 @@ export const states: State[] = [
     } },
   // twitch-screen: one state per Twitch fake scenario.
   ...twitchStates(),
+  { name: "twitch-over-tracker", query: "screen=tracker&scenario=twitchBetting",
+    reach: async (p) => { await p.getByRole("button", { name: "Twitch", exact: true }).click(); await expect(p.getByRole("button", { name: "Back" })).toBeVisible(); } },
+  { name: "overlay-over-tracker", query: "screen=tracker",
+    reach: async (p) => { await p.getByRole("button", { name: "Stream overlay" }).click(); await expect(p.getByRole("button", { name: "Back" })).toBeVisible(); } },
 ];
 
 // twitch-screen: what each Twitch scenario must show before its screenshot.
