@@ -68,9 +68,13 @@ describe("ribbons map", () => {
     expect(screen.getByText("41%")).toBeTruthy();
     expect(screen.getByText("Mara")).toBeTruthy();
     expect(screen.getByText("↗9")).toBeTruthy();
-    expect(screen.getByText("Hollow Knight · done")).toBeTruthy();
+    expect(screen.getByText("Hollow Knight")).toBeTruthy();
+    expect(screen.getByText(/· done/)).toBeTruthy();
     expect(screen.getByText("✓")).toBeTruthy();
-    expect([...container.querySelectorAll("text")].filter((t) => /%/.test(t.textContent ?? ""))).toHaveLength(1);
+    // What is drawn, leaving out the hover titles.
+    const shown = container.cloneNode(true) as HTMLElement;
+    shown.querySelectorAll("title").forEach((t) => t.remove());
+    expect(shown.textContent?.match(/\d+%/g)).toEqual(["41%"]);
     expect(container.querySelector(".comet, .trail")).toBeNull();
     expect(screen.queryByText(/more/)).toBeNull();
   });
@@ -88,9 +92,54 @@ describe("ribbons map", () => {
     const nodes = [you(), ...Array.from({ length: 11 }, (_, i) => node(i + 2, { name: `Player with a very long name ${i}`, game: "An Extraordinarily Long Game Title" }))];
     const { container } = render(Map, { motion: false, more: 7, voyages: [], latest: null, nodes });
     expect(container.querySelectorAll("g.planet")).toHaveLength(11);
-    expect(screen.getAllByText("Player with a…")).toHaveLength(11);
-    expect(screen.getAllByText("An Extraordinarily…")).toHaveLength(11);
+    expect(screen.getAllByText(/^Player with a very long name \d+$/)).toHaveLength(11);
+    expect(screen.getAllByText("An Extraordinarily Long Game Title")).toHaveLength(11);
     expect(screen.getByText("+7 more")).toBeTruthy();
+  });
+
+  // Boxes in canvas pixels from what the map drew: each planet with its sent badge, the streamer's ring, each
+  // label at its fixed width (a longer name is cut by an ellipsis, never wider), the banner and "+N more".
+  type Box = { x0: number; y0: number; x1: number; y1: number; what: string };
+  const hit = (a: Box, b: Box) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+  function boxes(container: HTMLElement, sentDigits: number) {
+    const planets: Box[] = [...container.querySelectorAll<SVGGElement>("g.planet")].flatMap((g, i) => {
+      const [x, y, r] = ["x", "y", "r"].map((k) => Number(g.dataset[k]));
+      const side = Number(g.querySelector<SVGGElement>("g.badge")!.dataset.side);
+      const bx = x + side * r * 0.78, by = y - r * 0.78, bw = sentDigits * 7.5 + 22;
+      return [
+        { x0: x - r - 2, x1: x + r + 2, y0: y - r - 2, y1: y + r + 2, what: `planet ${i}` },
+        { x0: side > 0 ? bx - 6 : bx + 6 - bw, x1: side > 0 ? bx - 6 + bw : bx + 6, y0: by - 9, y1: by + 9, what: `badge ${i}` },
+      ];
+    });
+    const hub: Box = { x0: 320 - 51, x1: 320 + 51, y0: 208 - 51, y1: 208 + 51, what: "hub" };
+    const labels: Box[] = [...container.querySelectorAll<HTMLElement>(".label")].map((l, i) => {
+      const x = parseFloat(l.style.left), y = parseFloat(l.style.top), w = parseFloat(l.style.width);
+      const h = l.classList.contains("hub-label") ? 14 : l.querySelector(".game") ? 28 : 13;
+      return { x0: x - w / 2, x1: x + w / 2, y0: y, y1: y + h, what: `label ${i}` };
+    });
+    const chrome: Box[] = [{ x0: 100, x1: 536, y0: 12, y1: 34, what: "banner" }, { x0: 544, x1: 628, y0: 9, y1: 35, what: "+N more" }];
+    return { shapes: [...planets, hub], labels, chrome };
+  }
+
+  it("keeps every label clear of other labels, planets, the banner and +N more, from 2 to 12 players", () => {
+    const LONG = "Wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww";
+    for (let count = 2; count <= 12; count++) {
+      const nodes = [you({ name: LONG, game: LONG, sent: 99 }), ...Array.from({ length: count - 1 }, (_, i) =>
+        node(i + 2, { name: LONG, game: LONG, finished: i % 3 === 2, sent: 99 }))];
+      const { container } = render(Map, { motion: false, nodes, more: 88, voyages: [], latest: { item: LONG, sender: LONG, receiver: LONG } });
+      const { shapes, labels, chrome } = boxes(container, 2);
+      expect(labels).toHaveLength(count);
+      const clashes: string[] = [];
+      labels.forEach((l, i) => {
+        if (l.x0 < 0 || l.x1 > 640 || l.y1 > 400) clashes.push(`${l.what} off the canvas`);
+        for (const other of [...shapes, ...labels.filter((_, j) => j !== i), ...chrome]) {
+          if (hit(l, other)) clashes.push(`${l.what} on ${other.what}`);
+        }
+      });
+      shapes.forEach((a) => chrome.forEach((b) => hit(a, b) && clashes.push(`${a.what} on ${b.what}`)));
+      expect(clashes, `${count} players`).toEqual([]);
+      cleanup();
+    }
   });
 
   it("names the latest progression item and draws voyages, still when motion is off and as comets when on", () => {

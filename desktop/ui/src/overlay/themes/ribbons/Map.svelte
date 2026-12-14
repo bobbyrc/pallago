@@ -19,6 +19,8 @@
   // Smaller planets and shorter labels as the orbit fills up.
   const r = $derived(orbit.length <= 4 ? 28 : orbit.length <= 8 ? 24 : orbit.length <= 12 ? 20 : Math.max(10, 20 - (orbit.length - 12) * 0.5));
   const crowded = $derived(orbit.length > 12);
+  /** Each orbit label's width: narrower as the orbit fills, so neighbours never touch (the test checks 2 to 12 players). */
+  const labelW = $derived(orbit.length <= 4 ? 150 : orbit.length <= 8 ? 120 : orbit.length <= 12 ? 100 : 56);
   const spots = $derived.by(() => {
     const at = new Map<number, Pt>();
     if (hub) at.set(hub.slot, { x: CX, y: CY });
@@ -93,7 +95,7 @@
       {#each orbit as n, i (n.slot)}
         {@const p = spots.get(n.slot)!}
         {@const accent = n.finished ? GREEN : ACCENTS[i % ACCENTS.length]}
-        <g class="planet" class:pulse={n.pulse}>
+        <g class="planet" class:pulse={n.pulse} data-x={p.x} data-y={p.y} data-r={r}>
           <title>{n.name} · {n.game}{n.finished ? " · finished" : ""} · sent {n.sent}</title>
           {#if n.pulse && motion}<circle class="burst" cx={p.x} cy={p.y} r={r} fill="none" stroke={GOLD} stroke-width="3" />{/if}
           <circle cx={p.x} cy={p.y} r={r} fill="#101826" stroke={n.pulse ? GOLD : accent} stroke-width={n.finished ? 4 : 3} stroke-opacity={n.finished || n.pulse ? 1 : 0.85} />
@@ -101,19 +103,13 @@
             {n.finished ? "✓" : (Array.from(n.name)[0] ?? "?").toUpperCase()}
           </text>
           {#if n.sent > 0 && !crowded}
-            <g class="badge" transform="translate({p.x + r * 0.78},{p.y - r * 0.78})">
-              <rect x="-6" y="-9" width={`${n.sent}`.length * 7.5 + 22} height="18" rx="9" fill="#101826" stroke={accent} stroke-width="1.5" />
-              <text x="4" y="4" class="sent" fill="#fff">↗{n.sent}</text>
+            <!-- On the planet's shoulder towards the middle, clear of the label of the planet beyond it. -->
+            {@const bw = `${n.sent}`.length * 7.5 + 22}
+            {@const side = p.x > CX + 1 ? -1 : 1}
+            <g class="badge" data-side={side} transform="translate({p.x + side * r * 0.78},{p.y - r * 0.78})">
+              <rect x={side > 0 ? -6 : 6 - bw} y="-9" width={bw} height="18" rx="9" fill="#101826" stroke={accent} stroke-width="1.5" />
+              <text x={side > 0 ? 4 : 16 - bw} y="4" class="sent" fill="#fff">↗{n.sent}</text>
             </g>
-          {/if}
-          <!-- Past 20 in orbit no name fits; each planet still carries it as its title. -->
-          {#if orbit.length <= 20}
-            <text x={p.x} y={p.y + r + 15} text-anchor="middle" class="name" class:small={crowded}>{clip(n.name, crowded ? 8 : 14)}</text>
-          {/if}
-          {#if !crowded}
-            <text x={p.x} y={p.y + r + 28} text-anchor="middle" class="game" class:done={n.finished}>
-              {n.finished ? `${clip(n.game, 14)} · done` : clip(n.game, 20)}
-            </text>
           {/if}
         </g>
       {/each}
@@ -136,9 +132,6 @@
           {#if hub.percent !== null}
             <text x={CX} y={CY + 17} text-anchor="middle" class="hub-pct">{hub.finished ? "✓ " : ""}{hub.percent}%</text>
           {/if}
-          <text x={CX} y={CY + HUB + 22} text-anchor="middle" class="game">
-            {clip(hub.game, 24)}{hub.sent ? ` · ↗${hub.sent}` : ""}
-          </text>
         </g>
       {/if}
 
@@ -164,18 +157,35 @@
         {/if}
       {/each}
 
-      {#if latest}
-        <text x={CX} y="30" text-anchor="middle" class="latest">
-          {clip(latest.sender, 12)} → {clip(latest.receiver, 12)} · {clip(latest.item, 26)} ✦
-        </text>
-      {/if}
       {#if more > 0}
-        <g transform="translate({W - 20},{H - 22})">
-          <rect x="-86" y="-14" width="86" height="26" rx="13" fill="#101826" stroke="url(#rb-ribbon)" stroke-width="1.5" />
-          <text x="-43" y="4" text-anchor="middle" class="more">+{more} more</text>
+        <g transform="translate({W - 12},22)">
+          <rect x="-84" y="-13" width="84" height="26" rx="13" fill="#101826" stroke="url(#rb-ribbon)" stroke-width="1.5" />
+          <text x="-42" y="4" text-anchor="middle" class="more">+{more} more</text>
         </g>
       {/if}
     </svg>
+
+    <!-- Words in HTML over the drawing: a fixed width each, cut with an ellipsis, so no name can reach a neighbour. -->
+    {#if latest}
+      <div class="latest">{clip(latest.sender, 14)} → {clip(latest.receiver, 14)} · {latest.item} ✦</div>
+    {/if}
+    {#if hub}
+      <div class="label hub-label" style:left="{CX}px" style:top="{CY + HUB + 10}px" style:width="180px">
+        <div class="game"><span class="g">{hub.game}</span>{#if hub.sent}<span>&nbsp;· ↗{hub.sent}</span>{/if}</div>
+      </div>
+    {/if}
+    <!-- Past 20 in orbit no name fits; each planet still carries it as its title. -->
+    {#if orbit.length <= 20}
+      {#each orbit as n (n.slot)}
+        {@const p = spots.get(n.slot)!}
+        <div class="label" class:small={crowded} style:left="{Math.min(W - labelW / 2 - 6, Math.max(labelW / 2 + 6, p.x))}px" style:top="{p.y + r + 3}px" style:width="{labelW}px">
+          <div class="name">{n.name}</div>
+          {#if !crowded}
+            <div class="game" class:done={n.finished}><span class="g">{n.game}</span>{#if n.finished}<span>&nbsp;· done</span>{/if}</div>
+          {/if}
+        </div>
+      {/each}
+    {/if}
   </div>
 
   <!-- Item kinds named for screen readers; the comets carry colour only. -->
@@ -190,14 +200,21 @@
   .orbit { animation: orbit 30s linear infinite; }
   .initial { font-weight: 900; }
   .sent { font-size: 11px; font-weight: 800; }
-  .name { fill: #fff; font-size: 13px; font-weight: 800; paint-order: stroke; stroke: #0a0e16; stroke-width: 3px; }
-  .name.small { font-size: 10.5px; }
-  .game { fill: #b9c2cf; font-size: 10.5px; font-weight: 600; paint-order: stroke; stroke: #0a0e16; stroke-width: 3px; }
-  .game.done { fill: #7ce8a8; }
+  .label { position: absolute; transform: translateX(-50%); text-align: center; white-space: nowrap; pointer-events: none; text-shadow: 0 1px 3px #0a0e16; }
+  .name { font-size: 13px; line-height: 15px; font-weight: 800; color: #fff; overflow: hidden; text-overflow: ellipsis; }
+  .small .name { font-size: 10.5px; line-height: 13px; }
+  .game { display: flex; justify-content: center; font-size: 10.5px; line-height: 13px; font-weight: 600; color: #b9c2cf; }
+  .game .g { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .game span:not(.g) { flex: none; }
+  .game.done { color: #7ce8a8; }
+  .hub-label .game { font-size: 12px; line-height: 14px; }
   .hub-name { fill: #fff; font-size: 17px; font-weight: 900; }
   .hub-pct { fill: #4fc3ff; font-size: 15px; font-weight: 800; }
-  .hub .game { font-size: 12px; }
-  .latest { fill: #ffc65c; font-size: 13px; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase; paint-order: stroke; stroke: #0a0e16; stroke-width: 4px; }
+  .latest {
+    position: absolute; left: 100px; top: 12px; width: 436px; height: 22px; line-height: 22px; text-align: center;
+    color: #ffc65c; font-size: 13px; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
   .more { fill: #fff; font-size: 12px; font-weight: 800; }
 
   .trail.draw { stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw 0.9s ease-out forwards; }
