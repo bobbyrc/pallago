@@ -21,6 +21,9 @@ pub mod room_link;
 pub mod seams;
 pub mod session;
 mod settings;
+// overlay:
+pub mod overlay;
+pub mod overlay_server;
 
 #[cfg(test)]
 pub(crate) mod testing;

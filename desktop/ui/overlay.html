@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Matches the app's, so a preview frame stays transparent in dark mode too. -->
+    <meta name="color-scheme" content="light dark" />
+    <title>Pallago overlay</title>
+    <style>
+      /* OBS composes the page over the stream: nothing but the widget may paint. */
+      html, body { margin: 0; background: transparent; overflow: hidden; }
+    </style>
+  </head>
+  <body>
+    <main id="overlay"></main>
+    <script type="module" src="/src/overlay/main.ts"></script>
+  </body>
+</html>

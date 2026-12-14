@@ -254,7 +254,15 @@ impl ApClient {
                         attempts.ever_connected = true;
                         attempts.failures = 0;
                         // chat: ask for this slot's hints, and to hear when they change.
-                        let keys = vec![self.state().hints_key()];
+                        // overlay: and every player's client status, for who has finished.
+                        let keys: Vec<String> = {
+                            let state = self.state();
+                            let statuses = state
+                                .players
+                                .keys()
+                                .map(|slot| crate::overlay::client_status_key(state.team, *slot));
+                            std::iter::once(state.hints_key()).chain(statuses).collect()
+                        };
                         let frame = encode_packets(&[
                             ClientPacket::Get { keys: keys.clone() },
                             ClientPacket::SetNotify { keys },
@@ -556,10 +564,11 @@ mod tests {
             fake.sent_commands(),
             vec!["GetDataPackage", "Connect", "Get"]
         );
-        let key = state.hints_key();
+        // overlay: the hints, then each player's client status.
+        let keys = [state.hints_key(), "_read_client_status_0_1".to_string()];
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&fake.sent()[2]).unwrap(),
-            serde_json::json!([{"cmd": "Get", "keys": [key]}, {"cmd": "SetNotify", "keys": [key]}])
+            serde_json::json!([{"cmd": "Get", "keys": keys}, {"cmd": "SetNotify", "keys": keys}])
         );
         assert_eq!(state.total_count(), 3);
         assert_eq!(state.status, ConnectionStatus::Idle);

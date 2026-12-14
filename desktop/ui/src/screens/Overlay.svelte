@@ -1,0 +1,176 @@
+<script lang="ts">
+  // The Overlay screen: turns the overlay on for OBS, and for each widget its theme, options, URL and a live preview.
+  import { onMount } from "svelte";
+  import type { Backend, OverlayView, Shell } from "../lib/api";
+  import { inTauri } from "../lib/backend";
+  import Icon from "../lib/Icon.svelte";
+  import Tile from "../lib/Tile.svelte";
+  import { OPTIONS, optionValues, parseOptions, SIZES, WIDGET_NAMES, WIDGETS, widgetPath, type OptionValues } from "../overlay/options";
+  import { DEFAULT_THEME, resolveTheme, themes } from "../overlay/themes";
+  import type { Widget } from "../overlay/types";
+
+  let { backend, shell, onDone }: { backend: Backend; shell: Shell; onDone: () => void } = $props();
+
+  let view = $state<OverlayView | null>(null);
+  let copied = $state<Widget | null>(null);
+  let problem = $state("");
+
+  onMount(() => {
+    backend.overlay().then((v) => (view ??= v));
+    return backend.onEvent((e) => { if (e.kind === "overlay") view = e.value; });
+  });
+
+  const themeOf = (w: Widget) => resolveTheme(view?.widgets[w]?.theme ?? DEFAULT_THEME);
+  const optionsOf = (w: Widget) => parseOptions(w, view?.widgets[w]?.options ?? {});
+  const pathOf = (w: Widget) => widgetPath(w, themeOf(w), view?.widgets[w]?.options ?? {});
+  const urlOf = (w: Widget) => `http://127.0.0.1:${view?.port}${pathOf(w)}`;
+  // Outside the app there is no server: the frames show the same page against a stand-in feed.
+  function frameOf(w: Widget) {
+    if (inTauri()) return urlOf(w);
+    return `./overlay.html?widget=${w}&feed=fake&${pathOf(w).split("?")[1]}`;
+  }
+
+  async function setWidget(w: Widget, theme: string, options: OptionValues) {
+    view = await backend.overlaySetWidget(w, { theme, options: optionValues(w, options) });
+  }
+
+  async function setPort(text: string) {
+    const port = Number(text);
+    if (!view || !Number.isInteger(port) || port < 1024 || port > 65535) {
+      problem = "Pick a port from 1024 to 65535.";
+      return;
+    }
+    problem = "";
+    view = await backend.overlaySet(view.on, port);
+  }
+
+  async function copy(w: Widget) {
+    await shell.copyText(urlOf(w));
+    copied = w;
+  }
+
+  async function preview() {
+    try { await backend.overlayPreview(); problem = ""; } catch (e) { problem = (e as Error).message; }
+  }
+</script>
+
+<div class="scroll">
+  <section class="overlay card">
+    <button class="plain back" onclick={onDone}><Icon name="chevronLeft" size={12} /> Home</button>
+    <div class="header">
+      <Tile size={40} />
+      <div>
+        <h1 class="rounded">Stream overlay</h1>
+        <p class="subtitle">Put your room on stream: OBS shows each widget as a web page from Pallago.</p>
+      </div>
+    </div>
+
+    {#if view}
+      <label class="row toggle">
+        <input type="checkbox" role="switch" class="switch" checked={view.on}
+          onchange={async (e) => { problem = ""; view = await backend.overlaySet(e.currentTarget.checked, view!.port); }} />
+        Show the overlay to OBS
+      </label>
+
+      {#if !view.on}
+        <p class="note muted">While this is off, nothing listens on the network. When it's on, only this computer can open the overlay.</p>
+      {:else}
+        <div class="row">
+          <label for="port" class="muted">Port</label>
+          <input id="port" class="field number" type="number" min="1024" max="65535" value={view.port}
+            onchange={(e) => setPort(e.currentTarget.value)} />
+          <span class="muted note">Only this computer can open the overlay.</span>
+        </div>
+        {#if view.error || problem}
+          <p class="note hint" role="alert">{view.error ?? problem}</p>
+        {/if}
+      {/if}
+
+      {#if view.running}
+        <div class="row actions">
+          <button class="accent-button" onclick={preview} disabled={view.previewing}>{view.previewing ? "Previewing…" : "Preview"}</button>
+          <button class="plain link" onclick={async () => (view = await backend.overlayShowRecap(!view!.recap))}>
+            {view.recap ? "Hide recap" : "Show recap"}
+          </button>
+          <button class="plain link" onclick={() => backend.overlayResetSession()}>Reset session</button>
+        </div>
+        <p class="note muted">
+          To add a widget to OBS: add a <b>Browser Source</b>, paste the widget's URL, and set its width and height to the suggested size.
+          Preview plays made-up items through every widget, so you can place them without being in a room.
+        </p>
+
+        {#each WIDGETS as w (w)}
+          {@const options = optionsOf(w)}
+          {@const size = SIZES[w]}
+          <section class="widget" aria-labelledby="title-{w}">
+            <div class="settings">
+              <div class="row">
+                <h2 id="title-{w}" class="widget-title">{WIDGET_NAMES[w]}</h2>
+                <select class="field compact" aria-label="{WIDGET_NAMES[w]} theme" value={themeOf(w)}
+                  onchange={(e) => setWidget(w, e.currentTarget.value, options)}>
+                  {#each Object.entries(themes) as [id, theme] (id)}
+                    <option value={id}>{theme.name}</option>
+                  {/each}
+                </select>
+              </div>
+              {#each OPTIONS[w] as def (def.key)}
+                {#if def.kind === "boolean"}
+                  <label class="row option">
+                    <input type="checkbox" checked={options[def.key] as boolean}
+                      onchange={(e) => setWidget(w, themeOf(w), { ...options, [def.key]: e.currentTarget.checked })} />
+                    {def.label}
+                  </label>
+                {:else}
+                  <label class="row option">
+                    <input class="field number" type="number" min={def.min} max={def.max} value={options[def.key]}
+                      onchange={(e) => setWidget(w, themeOf(w), { ...options, [def.key]: Number(e.currentTarget.value) })} />
+                    {def.label}
+                  </label>
+                {/if}
+              {/each}
+              <div class="row url-row">
+                <code class="url" title={urlOf(w)}>{urlOf(w)}</code>
+                <button class="plain link" onclick={() => copy(w)} aria-label="Copy the {WIDGET_NAMES[w]} URL">
+                  {copied === w ? "Copied" : "Copy"}
+                </button>
+              </div>
+              <p class="label">Suggested size: {size.width} × {size.height}</p>
+            </div>
+            <iframe class="frame" title="{WIDGET_NAMES[w]} preview" src={frameOf(w)}
+              width="240" height={Math.round((240 * size.height) / size.width)}></iframe>
+          </section>
+        {/each}
+      {/if}
+    {/if}
+  </section>
+</div>
+
+<style>
+  .scroll { flex: 1; padding: 24px 0; display: flex; justify-content: center; align-items: flex-start; }
+  .overlay { width: 680px; padding: 24px; display: flex; flex-direction: column; gap: 14px; }
+  .overlay > .back { align-self: flex-start; }
+  .header { display: flex; align-items: center; gap: 12px; }
+  h1 { font-size: 17px; }
+  .subtitle { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .row { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+  .toggle { font-weight: 600; cursor: pointer; }
+  .note { font-size: 12px; }
+  .actions { gap: 16px; }
+  .link { color: var(--accent-text); font-size: 13px; }
+  .number { width: 80px; padding: 4px 8px; text-align: right; background: var(--panel); }
+  .compact { width: auto; padding: 4px 8px; background: var(--panel); margin-left: auto; }
+  .widget { display: flex; gap: 16px; padding: 14px; border: 1px solid var(--separator); border-radius: 10px; background: var(--window); }
+  .settings { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+  .widget-title { font-size: 14px; font-weight: 600; }
+  .option { font-size: 12px; }
+  .url-row { min-width: 0; }
+  .url { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 11px; color: var(--muted); }
+  .frame { flex: none; align-self: flex-start; border: 1px solid var(--separator); border-radius: 8px; background: #2b2f36; }
+  .switch {
+    appearance: none; width: 32px; height: 18px; border-radius: 9px; background: var(--track); position: relative;
+    cursor: pointer; flex: none; margin: 0; border: 1px solid var(--separator);
+  }
+  .switch::after { content: ""; position: absolute; top: 1px; left: 1px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 1px var(--shadow); transition: left 0.15s; }
+  .switch:checked { background: var(--accent); border-color: var(--accent); }
+  .switch:checked::after { left: 15px; }
+</style>

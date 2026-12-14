@@ -54,6 +54,10 @@ pub struct Hint {
     pub found: bool,
     #[serde(default)]
     pub entrance: String,
+    // overlay:
+    /// The item's flags (1 progression, 2 useful, 4 trap); None from servers that don't send them.
+    #[serde(default)]
+    pub item_flags: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -90,6 +94,11 @@ pub struct SessionState {
     pub(crate) next_chat_id: i64,
     /// This slot's hints, replaced whole by each `Retrieved` or `SetReply` of the hints key.
     pub hints: Vec<Hint>,
+    // overlay:
+    /// slot -> Archipelago's client status (30 is goal), from `_read_client_status_<team>_<slot>`.
+    pub client_status: BTreeMap<i64, i64>,
+    /// The stream overlay's statistics and item events for this session.
+    pub overlay: crate::overlay::OverlayStats,
 }
 
 impl Default for SessionState {
@@ -117,6 +126,8 @@ impl Default for SessionState {
             chat: Vec::new(),
             next_chat_id: 0,
             hints: Vec::new(),
+            client_status: BTreeMap::new(),
+            overlay: crate::overlay::OverlayStats::default(),
         }
     }
 }
@@ -177,7 +188,7 @@ impl SessionState {
     }
 
     /// Slot 0 is the server itself, as received items call it.
-    fn player_name(&self, slot: i64) -> String {
+    pub(crate) fn player_name(&self, slot: i64) -> String {
         match self.players.get(&slot) {
             Some(name) => name.clone(),
             None if slot == 0 => "Server".to_string(),
@@ -230,6 +241,7 @@ pub fn apply(packet: &ServerPacket, state: &mut SessionState, now_ms: i64) {
             state.all_locations = missing.iter().chain(checked.iter()).copied().collect();
             state.status = ConnectionStatus::Connected;
             state.just_connected = true;
+            crate::overlay::on_connected(state);
         }
 
         ServerPacket::RoomUpdate { checked } => {
@@ -284,12 +296,14 @@ pub fn apply(packet: &ServerPacket, state: &mut SessionState, now_ms: i64) {
             if let Some(value) = keys.get(&state.hints_key()) {
                 set_hints(state, value);
             }
+            crate::overlay::on_retrieved(state, keys);
         }
 
         ServerPacket::SetReply { key, value } => {
             if *key == state.hints_key() {
                 set_hints(state, value);
             }
+            crate::overlay::on_set_reply(state, key, value);
         }
 
         ServerPacket::PrintJson {
@@ -317,6 +331,7 @@ pub fn apply(packet: &ServerPacket, state: &mut SessionState, now_ms: i64) {
             let (Some(receiving), Some(item)) = (*receiving, *item) else {
                 return;
             };
+            crate::overlay::on_item_send(state, receiving, &item);
             let name = item_name(
                 item.item,
                 state.slot_games.get(&receiving).map(String::as_str),
@@ -439,7 +454,11 @@ fn add_chat(
     }
 }
 
-fn location_name(id: i64, game: Option<&str>, data: &BTreeMap<String, GameData>) -> String {
+pub(crate) fn location_name(
+    id: i64,
+    game: Option<&str>,
+    data: &BTreeMap<String, GameData>,
+) -> String {
     game.and_then(|g| data.get(g))
         .and_then(|gd| {
             gd.location_name_to_id
@@ -450,7 +469,7 @@ fn location_name(id: i64, game: Option<&str>, data: &BTreeMap<String, GameData>)
         .unwrap_or_else(|| format!("Location {id}"))
 }
 
-fn item_kind(flags: i64) -> ItemKind {
+pub(crate) fn item_kind(flags: i64) -> ItemKind {
     if flags & 1 != 0 {
         ItemKind::Progression
     } else if flags & 2 != 0 {
@@ -513,7 +532,7 @@ fn item_groups(state: &SessionState) -> Vec<ItemGroupView> {
     groups
 }
 
-fn item_name(id: i64, game: Option<&str>, data: &BTreeMap<String, GameData>) -> String {
+pub(crate) fn item_name(id: i64, game: Option<&str>, data: &BTreeMap<String, GameData>) -> String {
     game.and_then(|g| data.get(g))
         .and_then(|gd| gd.item_name_to_id.iter().find(|(_, value)| **value == id))
         .map(|(name, _)| name.clone())

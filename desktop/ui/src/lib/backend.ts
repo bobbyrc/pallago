@@ -94,6 +94,13 @@ function tauriBackend(): Backend {
     communityRemove: (path) => c("communityRemove", { path }),
     communityShowAfterDark: (on) => c("communityShowAfterDark", { on }),
     isWorldFile: (path) => c("isWorldFile", { path }),
+    // overlay:
+    overlay: () => c("overlay"),
+    overlaySet: (on, port) => c("overlaySet", { on, port }),
+    overlaySetWidget: (widget, settings) => c("overlaySetWidget", { widget, settings }),
+    overlayPreview: () => c("overlayPreview"),
+    overlayShowRecap: (show) => c("overlayShowRecap", { show }),
+    overlayResetSession: () => c("overlayResetSession"),
     onEvent(handler) {
       // Every event arrives on one Tauri event, `pallago`, with the serialized `{kind, value}` as payload.
       const stop = listen<PallagoEvent>("pallago", (e) => handler(e.payload));

@@ -6,7 +6,10 @@ import type {
   SessionView, Shell, TrackerFilter,
   // community:
   CommunityView, InstalledWorld, ListedWorld,
+  // overlay:
+  OverlayView,
 } from "../api";
+import { FAKE_OVERLAY_CHANNEL } from "../../overlay/fakeFeed";
 import { emeraldActivity, emeraldChat, emeraldHints, emeraldItems, emeraldRegions, filterRegions } from "./sample";
 
 export interface FakeConfig {
@@ -43,6 +46,8 @@ export class Fake {
   private libraryView: LibraryView;
   // community:
   private communityView: CommunityView;
+  // overlay:
+  private overlayView: OverlayView;
   private timers = new Set<ReturnType<typeof setTimeout>>();
   readonly scenario: string;
   private delayMs: number;
@@ -59,6 +64,7 @@ export class Fake {
     this.now = config.now ?? Date.now;
     this.libraryView = initialLibrary(this.scenario);
     this.communityView = initialCommunity(this.scenario);
+    this.overlayView = initialOverlay(this.scenario);
     this.backend = this.makeBackend();
     this.shell = this.makeShell();
   }
@@ -450,11 +456,53 @@ export class Fake {
         return /\.apworld$/i.test(path);
       },
 
+      // overlay: port 38291 is taken in the overlayPortInUse scenario; Preview tells the fake widget pages through a BroadcastChannel.
+      async overlay() {
+        fake.record("overlay", []);
+        return structuredClone(fake.overlayView);
+      },
+      async overlaySet(on, port) {
+        fake.record("overlaySet", [on, port]);
+        const taken = on && fake.scenario === "overlayPortInUse" && port === OVERLAY_PORT;
+        fake.setOverlay({
+          on, port, running: on && !taken, previewing: false,
+          error: taken ? `Port ${port} is already in use by another program. Pick another port, like ${port + 1}.` : null,
+        });
+        return structuredClone(fake.overlayView);
+      },
+      async overlaySetWidget(widget, settings) {
+        fake.record("overlaySetWidget", [widget, settings]);
+        fake.setOverlay({ widgets: { ...fake.overlayView.widgets, [widget]: settings } });
+        return structuredClone(fake.overlayView);
+      },
+      async overlayPreview() {
+        fake.record("overlayPreview", []);
+        if (!fake.overlayView.running) throw new Error("Turn the overlay on to preview it.");
+        fake.setOverlay({ previewing: true });
+        fakeOverlayChannel()?.postMessage({ kind: "preview" });
+        fake.later(40, () => fake.setOverlay({ previewing: false }));
+      },
+      async overlayShowRecap(show) {
+        fake.record("overlayShowRecap", [show]);
+        fake.setOverlay({ recap: show });
+        fakeOverlayChannel()?.postMessage({ kind: "recap", visible: show });
+        return structuredClone(fake.overlayView);
+      },
+      async overlayResetSession() {
+        fake.record("overlayResetSession", []);
+      },
+
       onEvent(handler) {
         fake.handlers.add(handler);
         return () => fake.handlers.delete(handler);
       },
     };
+  }
+
+  // overlay:
+  private setOverlay(change: Partial<OverlayView>) {
+    this.overlayView = { ...this.overlayView, ...change };
+    this.emit({ kind: "overlay", value: this.overlayView });
   }
 
   private updateRow(row: ChecklistItem["row"], done: boolean, detail?: string) {
@@ -753,4 +801,21 @@ export function initialCommunity(scenario: string): CommunityView {
     ? { kind: "failed", message: "Couldn't download the community list. Check your connection and try again." }
     : { kind: "loading" };
   return { installed, list: list, showAfterDark: false, busy: null, checking: false };
+}
+
+// overlay:
+const OVERLAY_PORT = 38291;
+
+/** Scenarios: `overlayOn` (serving), `overlayPortInUse` (on, but port 38291 is taken); otherwise off. */
+function initialOverlay(scenario: string): OverlayView {
+  const on = scenario === "overlayOn" || scenario === "overlayPortInUse";
+  const taken = scenario === "overlayPortInUse";
+  return {
+    on, running: on && !taken, port: OVERLAY_PORT, widgets: {}, recap: false, previewing: false,
+    error: taken ? `Port ${OVERLAY_PORT} is already in use by another program. Pick another port, like ${OVERLAY_PORT + 1}.` : null,
+  };
+}
+
+function fakeOverlayChannel() {
+  return typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(FAKE_OVERLAY_CHANNEL);
 }

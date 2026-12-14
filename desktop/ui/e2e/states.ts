@@ -239,4 +239,15 @@ export const states: State[] = [
     } },
   { name: "community-offline", query: "screen=community&scenario=communityOffline",
     reach: (p) => expect(p.getByRole("alert")).toBeVisible() },
+
+  // overlay:
+  { name: "overlay-off", query: "screen=overlay",
+    reach: (p) => expect(p.getByRole("switch", { name: "Show the overlay to OBS" })).not.toBeChecked() },
+  { name: "overlay-on", query: "screen=overlay&scenario=overlayOn",
+    reach: async (p) => {
+      await expect(p.getByText("http://127.0.0.1:38291/overlay/cards?theme=plain")).toBeVisible();
+      await expect(p.frameLocator('iframe[title="Item cards preview"]').getByText("Hookshot").first()).toBeVisible();
+    } },
+  { name: "overlay-port-in-use", query: "screen=overlay&scenario=overlayPortInUse",
+    reach: (p) => expect(p.getByRole("alert")).toContainText("Port 38291 is already in use") },
 ];

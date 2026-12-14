@@ -212,3 +212,12 @@ An Emerald-shaped poll (2 reads and 3 guarded reads) takes 66 ms, inside the cli
 - Does the Dolphin route (Wind Waker) work on macOS end to end, given Dolphin's signing needs?
 - Should SNES games also go through the bridge model (one emulator transport) or stay on SNI?
 - Which Archipelago release to pin first, and how fast to follow new ones?
+
+<!-- overlay: -->
+## Stream overlay (2026-12-13)
+
+Four OBS widgets served by Pallago itself on `127.0.0.1`, fed by the session it already tracks:
+item cards, a multiworld map, a stuck meter and a recap. The design is
+[`superpowers/specs/2026-12-13-stream-overlay-design.md`](superpowers/specs/2026-12-13-stream-overlay-design.md),
+the feed is [`overlay-feed.md`](overlay-feed.md). The only new messages to the room are data
+storage reads (`Get`, `SetNotify`) of each player's client status, for who has finished.

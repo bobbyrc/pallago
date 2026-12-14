@@ -213,3 +213,15 @@ jobs on the same Mac:
 
 The repository is public, so a pull request from an outside contributor runs no workflow until a
 maintainer approves it.
+
+<!-- overlay: -->
+## Stream overlay
+
+Pallago can put the room on stream. Home → **Stream overlay** turns on a small web server on
+`127.0.0.1:38291` (this computer only) that serves four widgets for OBS's Browser Source: item
+cards, a multiworld map, a stuck meter and a session recap. Each widget picks its own theme and
+options; **Preview** plays made-up items through them. The live feed behind them is documented in
+[`docs/overlay-feed.md`](docs/overlay-feed.md), and how themes plug in is in
+[`desktop/ui/src/overlay/README.md`](desktop/ui/src/overlay/README.md). In development, run
+`npm run build` in `desktop/ui` before `mise run app`, since Tauri serves the overlay pages from
+`dist/`.
