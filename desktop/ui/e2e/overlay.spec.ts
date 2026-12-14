@@ -39,7 +39,7 @@ for (const theme of themeIds) {
   }
 }
 
-test("the cards widget shows the plain theme for an unknown theme, and Preview plays through the fake feed", async ({ page }) => {
+test("the cards widget shows the default theme for an unknown theme, and Preview plays through the fake feed", async ({ page }) => {
   await page.goto("/overlay.html?widget=cards&theme=nonesuch&feed=fake&seconds=60&max=10&filler=1");
   await expect(page.getByText("Rupees (5)")).toBeVisible();
   await expect(page.getByText("Small Key")).toHaveCount(0);

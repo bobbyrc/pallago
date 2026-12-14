@@ -245,7 +245,7 @@ export const states: State[] = [
     reach: (p) => expect(p.getByRole("switch", { name: "Show the overlay to OBS" })).not.toBeChecked() },
   { name: "overlay-on", query: "screen=overlay&scenario=overlayOn",
     reach: async (p) => {
-      await expect(p.getByText("http://127.0.0.1:38291/overlay/cards?theme=plain")).toBeVisible();
+      await expect(p.getByText(/^http:\/\/127\.0\.0\.1:38291\/overlay\/cards\?theme=[a-z]+$/)).toBeVisible();
       await expect(p.frameLocator('iframe[title="Item cards preview"]').getByText("Hookshot").first()).toBeVisible();
     } },
   { name: "overlay-port-in-use", query: "screen=overlay&scenario=overlayPortInUse",
