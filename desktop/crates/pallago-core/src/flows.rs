@@ -107,7 +107,7 @@ impl Inner {
     fn edit_games(&self, change: impl FnOnce(&mut Vec<GameRecord>)) -> io::Result<()> {
         let _writing = lock(&self.flows);
         let path = self.data_dir.join("games.json");
-        let mut list = games::load(&path);
+        let mut list = games::load_for_edit(&path)?;
         change(&mut list);
         games::save(&path, &list)
     }
@@ -212,6 +212,13 @@ impl App {
         name: String,
         values: Map<String, Value>,
     ) -> Result<SavedGame, String> {
+        if lock(&self.inner.flows)
+            .view
+            .as_ref()
+            .is_some_and(|v| v.running)
+        {
+            return Err("pallago is already starting a game.".into());
+        }
         if let Some(problem) = catalog::player_name_problem(&name) {
             return Err(problem);
         }
@@ -313,6 +320,10 @@ impl App {
     }
 
     pub(super) async fn flows_game_forget(&self, id: String) -> Result<(), String> {
+        // Checked first: an id we do not remember must never reach the folder delete below.
+        if !self.inner.load_games().iter().any(|g| g.id == id) {
+            return Err("pallago doesn't remember that game.".into());
+        }
         let starting = lock(&self.inner.flows)
             .view
             .as_ref()
@@ -349,6 +360,9 @@ impl App {
         id: String,
         path: String,
     ) -> Result<(), String> {
+        if !self.inner.load_games().iter().any(|g| g.id == id) {
+            return Err("pallago doesn't remember that game.".into());
+        }
         let source = games::folder(&self.inner.data_dir, &id).join("player.yaml");
         fs::copy(source, &path)
             .map(|_| ())

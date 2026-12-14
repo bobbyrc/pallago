@@ -777,3 +777,73 @@ async fn forget_deletes_the_game_and_its_folder() {
     assert!(!folder.exists());
     assert!(matches!(flow.app.host().await.phase, HostPhase::Collecting));
 }
+
+#[tokio::test(start_paused = true)]
+async fn forget_refuses_an_id_it_does_not_remember_and_touches_nothing() {
+    let dir = temp_dir("flows-forget-unknown");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    find_recipe(&flow.app, &dir).await;
+    flow.app.recipe_install("fake".into()).await.unwrap();
+    flow.app
+        .game_new(
+            "Fake Game".into(),
+            Some("fake".into()),
+            "Bridge".into(),
+            Map::new(),
+        )
+        .await
+        .unwrap();
+    wait_for_start(&flow.app, |v| v.done).await;
+    let data = dir.join("data");
+    fs::write(data.join("settings.json"), "{}").unwrap();
+
+    // ".." would resolve the game's folder to the data folder itself.
+    assert!(flow.app.game_forget("..".into()).await.is_err());
+
+    assert!(data.exists());
+    assert!(data.join("settings.json").exists());
+    assert!(data.join("games.json").exists());
+    assert_eq!(flow.app.games().await.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_second_game_is_refused_while_one_is_starting() {
+    let dir = temp_dir("flows-new-while-starting");
+    let flow = flow_app(
+        &dir,
+        Host {
+            generate: Answer::Silent,
+            ..Host::works()
+        },
+        Vec::new(),
+    );
+    find_recipe(&flow.app, &dir).await;
+    flow.app.recipe_install("fake".into()).await.unwrap();
+    flow.app
+        .game_new(
+            "Fake Game".into(),
+            Some("fake".into()),
+            "Bridge".into(),
+            Map::new(),
+        )
+        .await
+        .unwrap();
+    wait_for_start(&flow.app, |v| {
+        step_of(v, StartStep::Shuffle).state == StepState::Running
+    })
+    .await;
+
+    let second = flow
+        .app
+        .game_new(
+            "Fake Game".into(),
+            Some("fake".into()),
+            "Bridge".into(),
+            Map::new(),
+        )
+        .await;
+
+    assert!(second.is_err());
+    assert_eq!(flow.app.games().await.len(), 1);
+    flow.app.game_cancel().await;
+}

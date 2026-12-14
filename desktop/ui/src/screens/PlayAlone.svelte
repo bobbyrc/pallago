@@ -89,7 +89,9 @@
   async function prefill(game: string) {
     prefilled = true;
     const saved = await backend.games().catch(() => []);
-    name = saved[0]?.name ?? (await backend.playerFileDraft(game).catch(() => null))?.name ?? "";
+    const remembered = saved[0]?.name ?? (await backend.playerFileDraft(game).catch(() => null))?.name ?? "";
+    // The player may have typed a name while this loaded; keep it.
+    if (!name) name = remembered;
   }
 
   async function loadLayout(game: string) {

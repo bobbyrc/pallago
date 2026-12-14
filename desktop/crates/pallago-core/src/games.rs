@@ -59,6 +59,16 @@ pub(crate) fn load(path: &Path) -> Vec<GameRecord> {
         .unwrap_or_default()
 }
 
+/// For a read-then-write: only a missing file counts as empty. A corrupt or unreadable file is an
+/// error, so the write that follows cannot replace it.
+pub(crate) fn load_for_edit(path: &Path) -> io::Result<Vec<GameRecord>> {
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
 pub(crate) fn save(path: &Path, games: &[GameRecord]) -> io::Result<()> {
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
@@ -179,6 +189,30 @@ mod tests {
         assert!(load(&path).is_empty());
         fs::write(&path, "not json").unwrap();
         assert!(load(&path).is_empty());
+    }
+
+    #[test]
+    fn load_for_edit_treats_only_a_missing_file_as_empty() {
+        let dir = temp_dir("games-load-for-edit");
+        let path = dir.join("games.json");
+        assert!(load_for_edit(&path).unwrap().is_empty());
+        fs::create_dir_all(&path).unwrap();
+        assert!(load_for_edit(&path).is_err());
+    }
+
+    #[test]
+    fn an_edit_of_a_corrupt_games_file_leaves_it_unchanged() {
+        let dir = temp_dir("games-edit-corrupt");
+        let path = dir.join("games.json");
+        fs::write(&path, "not json").unwrap();
+        // The same steps as flows' edit_games: read, change, save.
+        let edit = || -> io::Result<()> {
+            let mut list = load_for_edit(&path)?;
+            list.push(record("a", 1, None));
+            save(&path, &list)
+        };
+        assert!(edit().is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"not json");
     }
 
     #[test]
