@@ -1,5 +1,11 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  // polish-library: the panels and the busy line fade and rise in.
+  import { fly } from "svelte/transition";
+  // polish-library: a settling curve for Svelte transitions, as Celebration uses svelte/easing.
+  import { cubicOut } from "svelte/easing";
+  // polish-library: the timing token, switched off under reduce motion.
+  import { BASE, ms } from "../lib/motion";
   import type { Backend, RecipePlan, RecipeRemoval, RecipeView, Shell } from "../lib/api";
   import Icon from "../lib/Icon.svelte";
   import Spinner from "../lib/Spinner.svelte";
@@ -105,11 +111,11 @@
 {/snippet}
 
 <div class="scroll">
-  <section class="recipe card">
+  <section class="recipe card pair-library">
     <button class="plain back" onclick={onDone}><Icon name="chevronLeft" size={12} /> Library</button>
     {#if view}
       <div class="header">
-        <Tile size={40} />
+        <Tile size={40}><Icon name="play" size={20} /></Tile>
         <div>
           <h1 class="rounded">{view.game}</h1>
           <p class="subtitle">Set up once, then Play. pallago records every file it changes, and Remove setup puts the game folder back.</p>
@@ -142,7 +148,7 @@
         </div>
 
         {#if busy}
-          <p class="status" aria-live="polite"><Spinner label={busy} /> {busy}</p>
+          <p class="status" aria-live="polite" in:fly={{ y: 6, duration: ms(BASE), easing: cubicOut }}><Spinner label={busy} /> {busy}</p>
         {/if}
         {#if view.error ?? error}
           <p class="note hint" role="alert">{view.error ?? error}</p>
@@ -154,7 +160,7 @@
         {/if}
 
         {#if plan}
-          <section class="panel">
+          <section class="panel" in:fly={{ y: 6, duration: ms(BASE), easing: cubicOut }}>
             <h2 class="rounded">Set up {view.game}?</h2>
             <p class="muted path" title={plan.folder}>In {plan.folder}</p>
             {#each plan.runs as run}
@@ -235,7 +241,7 @@
 
         {#if (view.setUp || removal || leftovers.length) && busy === null}
           {#if confirmingDelete}
-            <section class="panel">
+            <section class="panel" in:fly={{ y: 6, duration: ms(BASE), easing: cubicOut }}>
               <h2 class="rounded">Delete these too?</h2>
               <p class="note">pallago deletes these from the game folder. None of them was there before setup; pallago won't touch anything that was, or anything that changed since you removed setup.</p>
               <!-- Scrolls when long, so keyboard users can reach it. -->
@@ -249,7 +255,7 @@
               </div>
             </section>
           {:else if removal}
-            <section class="panel">
+            <section class="panel" in:fly={{ y: 6, duration: ms(BASE), easing: cubicOut }}>
               <h2 class="rounded">{removalTitle}</h2>
               <p>Deleted {removal.removed.length} files{#if removal.restored.length}{` · put back ${removal.restored.length}`}{/if}</p>
               {#if removal.matches}<p class="note">The game folder matches how it was before setup.</p>{/if}
@@ -278,7 +284,7 @@
               {/if}
             </section>
           {:else if leftovers.length}
-            <section class="panel">
+            <section class="panel" in:fly={{ y: 6, duration: ms(BASE), easing: cubicOut }}>
               <h2 class="rounded">Left over from setup</h2>
               <p class="note">When you last removed setup, these were in the game folder but weren't there before setup.</p>
               <!-- Scrolls when long, so keyboard users can reach it. -->
@@ -289,7 +295,7 @@
               {@render leftoverActions()}
             </section>
           {:else if confirmingRemove}
-            <section class="panel">
+            <section class="panel" in:fly={{ y: 6, duration: ms(BASE), easing: cubicOut }}>
               <h2 class="rounded">Remove setup?</h2>
               <p class="note">pallago deletes the files it added, puts back the ones it replaced, runs the mod loader's uninstaller, then checks the game folder against how it was before setup.</p>
               <div class="actions">
@@ -317,7 +323,8 @@
   .subtitle { font-size: 12px; color: var(--muted); margin-top: 2px; }
   .caps { letter-spacing: 0.6px; }
   .stack, .block, .panel { display: flex; flex-direction: column; gap: 8px; }
-  .panel { padding: 16px; border: 1px solid var(--separator); border-radius: 12px; background: var(--window); }
+  /* polish-library: the confirmation panels carry the screen's colour on their border and rest on the depth token. */
+  .panel { padding: 16px; border: 1px solid color-mix(in srgb, var(--c) 30%, var(--separator)); border-radius: 12px; background: var(--window); box-shadow: var(--shadow-rest); }
   .note { font-size: 12px; }
   .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
   .path, .detail { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -330,6 +337,10 @@
     background: var(--window); border: 1px solid var(--separator); border-radius: 8px;
   }
   ul.files { max-height: 140px; overflow: auto; font-size: 11px; padding: 6px 12px; }
+  /* polish-library: long paths wrap, with a hanging indent so each entry stays distinct, instead of hiding past the edge. */
+  ul.files li { overflow-wrap: anywhere; padding-left: 1.5em; text-indent: -1.5em; }
+  /* polish-library: clips the rows' hover tint to the list's rounded corners. */
+  ul.list { overflow: hidden; }
   .list > li { padding: 8px 12px; }
   .list > li + li { border-top: 1px solid var(--separator); }
   .row-item { display: flex; align-items: center; gap: 10px; }
@@ -342,4 +353,12 @@
   .mark.waiting { border: 1.5px solid var(--muted); }
   code { font-family: ui-monospace, Menlo, monospace; font-size: 11px; }
   .args { display: block; overflow-wrap: anywhere; white-space: normal; color: var(--muted); }
+  /* polish-library: the checklist mark eases to done; rows tint on hover; text buttons underline; Remove warns. */
+  .mark { transition: background-color var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out); }
+  .list > li { transition: background-color var(--dur-base) var(--ease-out); }
+  .list > li:hover { background: color-mix(in srgb, var(--c) 5%, transparent); }
+  .plain:not(.back):hover:not(:disabled) { text-decoration: underline; text-underline-offset: 2px; }
+  .plain.muted { transition: color var(--dur-base) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+  .plain.muted:hover:not(:disabled) { color: var(--hint); }
+  .plain:disabled { opacity: 0.45; cursor: default; }
 </style>

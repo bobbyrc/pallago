@@ -1,5 +1,9 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { flip } from "svelte/animate";   // polish-library: rows slide when a scan reorders them
+  import { fly } from "svelte/transition";   // polish-library: folder rows ease in
+  import { cubicOut } from "svelte/easing";   // polish-library: one easing for every motion here
+  import { BASE, SLOW, ms } from "../lib/motion";   // polish-library: durations, off under reduce motion
   import type { Backend, LibraryFile, LibraryGame, LibraryView, Shell } from "../lib/api";
   import Icon from "../lib/Icon.svelte";
   import Pill from "../lib/Pill.svelte";
@@ -69,10 +73,10 @@
 {/snippet}
 
 <div class="scroll">
-  <section class="library card">
+  <section class="library card pair-library">
     <button class="plain back" onclick={onDone}><Icon name="chevronLeft" size={12} /> Home</button>
     <div class="header">
-      <Tile size={40} />
+      <Tile size={40}><Icon name="books" size={20} /></Tile>
       <div>
         <h1 class="rounded">Library</h1>
         <p class="subtitle">Every game Archipelago patches a ROM for, and whether you can play it.</p>
@@ -87,7 +91,7 @@
       {:else}
         <ul class="list">
           {#each view.folders as folder (folder)}
-            <li class="row">
+            <li class="row" in:fly={{ y: 6, duration: ms(BASE), easing: cubicOut }}><!-- polish-library: folder rows ease in -->
               <span class="path" title={folder}>{folder}</span>
               <button class="plain muted" onclick={() => backend.libraryRemoveFolder(folder)} aria-label="Remove {folder}">Remove</button>
             </li>
@@ -113,8 +117,8 @@
         <p class="note muted">{view.scanning ? "Getting the list of games…" : "No games yet."}</p>
       {:else}
         <ul class="list">
-          {#each games as game (game.name)}
-            <li class="game">
+          {#each games as game, i (game.name)}
+            <li class="game" animate:flip={{ duration: i < 20 ? ms(SLOW) : 0, easing: cubicOut }}><!-- polish-library: only the first twenty rows animate a reorder -->
               <div class="who">
                 <div class="name">{game.name}</div>
                 {#if game.rom}{@render source(game.rom, "detail")}{/if}
@@ -208,6 +212,7 @@
   ul.list {
     list-style: none; margin: 0; padding: 0;
     background: var(--window); border: 1px solid var(--separator); border-radius: 8px;
+    overflow: hidden;
   }
   .list > li { padding: 8px 12px; }
   .list > li + li { border-top: 1px solid var(--separator); }
@@ -224,4 +229,11 @@
   .patch-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .community-link { margin-left: auto; flex: none; font-size: 12px; color: var(--accent-text); }
   .link { flex: none; font-size: 11px; color: var(--accent-text); padding: 0; }
+  /* polish-library: calm rows with a soft hover tint in the screen's colour, links that underline, Remove that warns. */
+  .list > li { transition: background-color var(--dur-base) var(--ease-out); }
+  .list > li:hover { background: color-mix(in srgb, var(--c) 5%, transparent); }
+  .plain:not(.back):hover:not(:disabled) { text-decoration: underline; text-underline-offset: 2px; }
+  .plain.muted { transition: color var(--dur-base) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+  .plain.muted:hover:not(:disabled) { color: var(--hint); }
+  .plain:disabled { opacity: 0.45; cursor: default; }
 </style>
