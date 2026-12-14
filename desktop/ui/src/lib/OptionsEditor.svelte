@@ -37,7 +37,7 @@
     <input type="checkbox" role="switch" class="switch" checked={v === true} aria-label={o.name}
       aria-describedby="summary-{o.key}" onchange={(e) => set(o, e.currentTarget.checked)} />
   {:else if o.type === "choice"}
-    <select class="field compact" aria-label={o.name} aria-describedby="summary-{o.key}"
+    <select class="field field-select compact" aria-label={o.name} aria-describedby="summary-{o.key}"
       value={Math.max(0, (o.choices ?? []).findIndex((c) => same(c.value, v)))}
       onchange={(e) => set(o, (o.choices ?? [])[Number(e.currentTarget.value)].value)}>
       {#each o.choices ?? [] as choice, i (i)}<option value={i}>{choice.label}</option>{/each}
@@ -47,7 +47,7 @@
     {@const current = named.findIndex((n) => same(n.value, v))}
     <div class="range">
       {#if named.length}
-        <select class="field compact" aria-label="{o.name}, named values" value={current}
+        <select class="field field-select compact" aria-label="{o.name}, named values" value={current}
           onchange={(e) => { const i = Number(e.currentTarget.value); if (i >= 0) set(o, named[i].value); }}>
           <option value={-1} disabled>Custom</option>
           {#each named as n, i (i)}<option value={i}>{n.label}</option>{/each}
@@ -91,24 +91,48 @@
 {/if}
 
 <style>
-  .option { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 2px 0; }
+  .option {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 4px 8px; margin-inline: -8px;
+    border-radius: 8px; transition: background-color var(--dur-base) var(--ease-out);
+  }
+  .option:hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
   .option-text { flex: 1; min-width: 0; }
   .option-name { font-size: 13px; }
   .option-summary { font-size: 11px; color: var(--muted); margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .compact { width: auto; padding: 4px 8px; background: var(--panel); }
+  .compact { width: auto; padding: 4px 28px 4px 8px; background-color: var(--panel); }
   .range { display: flex; align-items: center; gap: 6px; }
   .number { width: 72px; padding: 4px 8px; text-align: right; background: var(--panel); }
   .text { width: 160px; padding: 4px 8px; background: var(--panel); }
   .bounds { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
   details { display: flex; flex-direction: column; gap: 10px; }
   details[open] > .option { margin-top: 10px; }
-  summary { font-size: 12px; font-weight: 500; color: var(--accent-text); cursor: pointer; }
+  summary {
+    display: inline-flex; align-items: center; gap: 6px; width: fit-content; list-style: none;
+    font-size: 12px; font-weight: 500; color: var(--accent-text); cursor: pointer; border-radius: 6px;
+  }
+  summary::-webkit-details-marker { display: none; }
+  summary::before {
+    content: ""; width: 5px; height: 5px; margin: 0 2px;
+    border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+    transform: rotate(-45deg); transition: transform var(--dur-base) var(--ease-out);
+  }
+  details[open] > summary::before { transform: rotate(45deg); }
+  summary:hover { text-decoration: underline; text-underline-offset: 2px; }
+  /* Opening "More options" lets its rows rise in instead of snapping. */
+  details[open] > :not(summary) { animation: rise var(--dur-slow) var(--ease-out) both; }
   .group { margin: 16px 0 0; font-size: 11px; font-weight: 500; letter-spacing: 0.6px; color: var(--muted); }
   .switch {
     appearance: none; width: 32px; height: 18px; border-radius: 9px; background: var(--track); position: relative;
     cursor: pointer; flex: none; margin: 0; border: 1px solid var(--separator);
+    transition: background-color var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out);
   }
-  .switch::after { content: ""; position: absolute; top: 1px; left: 1px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 1px var(--shadow); transition: left 0.15s; }
+  .switch::after {
+    content: ""; position: absolute; top: 1px; left: 1px; width: 14px; height: 14px; border-radius: 50%;
+    background: #fff; box-shadow: 0 1px 1px var(--shadow); transition: transform var(--dur-base) var(--ease-spring);
+  }
+  .switch:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--separator)); }
   .switch:checked { background: var(--accent); border-color: var(--accent); }
-  .switch:checked::after { left: 15px; }
+  .switch:checked::after { transform: translateX(14px); }
+  .switch:active:not(:checked)::after { transform: scale(0.9); }
+  .switch:checked:active::after { transform: translateX(14px) scale(0.9); }
 </style>

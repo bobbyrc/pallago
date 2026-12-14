@@ -1,8 +1,12 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import type { Backend, ConnectionStatus, RecentRoom, RoomPlayer } from "../lib/api";
   import Icon from "../lib/Icon.svelte";
   import Spinner from "../lib/Spinner.svelte";
+  import Tile from "../lib/Tile.svelte";
+  import { fly } from "svelte/transition";
+  import { cubicOut } from "svelte/easing";
+  import { ms, shake, SLOW } from "../lib/motion";
 
   // Join a room someone else hosts: paste the link, pick your name, join. The app closes it once connected.
   let { backend, status, resume, onDone }: {
@@ -24,6 +28,9 @@
   // Only a new refusal replaces the message, not every session snapshot.
   const refusal = $derived(status.kind === "refused" ? status.message : "");
   $effect(() => { if (refusal) error = refusal; });
+  // polish-setup: a new error shakes the form that failed, once.
+  let form = $state<HTMLFormElement>();
+  $effect(() => { if (error) shake(untrack(() => form)); });
 
   onMount(() => {
     if (!resume) return;
@@ -64,11 +71,14 @@
 </script>
 
 <div class="center">
-  <section class="join card" aria-labelledby="join-heading">
+  <section class="join card pair-join" aria-labelledby="join-heading">
     <button class="plain back" onclick={home}><Icon name="chevronLeft" size={12} /> Home</button>
-    <h1 id="join-heading" class="rounded">Join a game</h1>
+    <div class="header">
+      <Tile size={40} radius={12}><Icon name="envelope" size={16} /></Tile>
+      <h1 id="join-heading" class="rounded">Join a game</h1>
+    </div>
     {#if step.kind !== "name"}
-      <form onsubmit={(e) => { e.preventDefault(); if (ready) lookUp(); }}>
+      <form bind:this={form} in:fly={{ y: 8, duration: ms(SLOW), easing: cubicOut }} onsubmit={(e) => { e.preventDefault(); if (ready) lookUp(); }}>
         <label class="label" for="room-link">Room link</label>
         <!-- svelte-ignore a11y_autofocus -->
         <input id="room-link" class="field" bind:value={target} placeholder="https://archipelago.gg/room/…" autofocus
@@ -80,7 +90,7 @@
         </div>
       </form>
     {:else}
-      <form onsubmit={(e) => { e.preventDefault(); join(); }}>
+      <form bind:this={form} in:fly={{ y: 8, duration: ms(SLOW), easing: cubicOut }} onsubmit={(e) => { e.preventDefault(); join(); }}>
         {#if step.players.length === 0}
           <label class="label" for="player-name">Your player name</label>
           <!-- svelte-ignore a11y_autofocus -->
@@ -114,14 +124,17 @@
         <p class="small muted">Room: {step.address}</p>
       </form>
     {/if}
-    {#if error}<p class="hint error" role="alert">{error}</p>{/if}
+    {#if error}<p class="hint error" role="alert" in:fly={{ y: -4, duration: ms(SLOW), easing: cubicOut }}>{error}</p>{/if}
   </section>
 </div>
 
 <style>
   .center { flex: 1; display: grid; place-items: center; padding: 24px; }
-  .join { width: 380px; padding: 22px; display: flex; flex-direction: column; gap: 14px; align-items: stretch; }
+  .join { width: 380px; max-width: calc(100% - 32px); padding: 22px; display: flex; flex-direction: column; gap: 14px; align-items: stretch; }
   .join > .back { align-self: flex-start; }
+  .header { display: flex; align-items: center; gap: 12px; }
+  .back, .row .plain { transition: color var(--dur-base) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+  .back:hover, .row .plain:hover { color: var(--text); }
   h1 { font-size: 17px; }
   form { display: flex; flex-direction: column; gap: 4px; }
   form > .small, form > .row { margin-top: 10px; }
@@ -132,14 +145,22 @@
   .error { font-size: 12px; }
   fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
   legend { padding: 0; margin-bottom: 4px; }
-  .players { overflow-y: auto; background: var(--window); border: 1px solid var(--separator); border-radius: 8px; }
-  .player { display: flex; align-items: center; gap: 8px; padding: 7px 10px; cursor: pointer; }
+  .players { overflow-y: auto; background: var(--window); border: 1px solid var(--separator); border-radius: 10px; }
+  .player {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 8px 12px; cursor: pointer;
+    transition: background-color var(--dur-base) var(--ease-out);
+  }
+  .player + .player { border-top: 1px solid var(--separator); }
+  .player:hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
   .player input {
     appearance: none; margin: 0; width: 16px; height: 16px; border-radius: 50%; flex: none;
-    border: 1.5px solid var(--muted);
+    border: 1.5px solid var(--muted); transition: transform var(--dur-fast) var(--ease-spring);
   }
+  .player:active input { transform: scale(0.9); }
   .player input:checked { border-color: var(--accent); background: var(--accent) var(--check-mark) center / 12px no-repeat; }
-  .player-name { flex: 1; font-size: 13px; }
+  .player input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .player-name { flex: 1 0 auto; font-size: 13px; white-space: nowrap; }
   .player.on .player-name { font-weight: 600; }
-  .player-game { font-size: 11px; color: var(--muted); }
+  /* A long game name moves under the player's name rather than squeezing it. */
+  .player-game { margin-left: auto; font-size: 12px; color: var(--muted); text-align: right; }
 </style>
