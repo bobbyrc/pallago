@@ -366,6 +366,8 @@ fn check(raw: &RawRecipe) -> Result<(), String> {
     }
     // Where each OS's unpack steps put downloads under data:, so far: runs must start from there.
     let mut unpacked: Vec<(Os, Place)> = Vec::new();
+    // Every destination, by step number, for check_data_destinations.
+    let mut written: Vec<(usize, String)> = Vec::new();
     for (n, step) in raw.steps.iter().enumerate() {
         let n = n + 1;
         let at = |what: &str| format!("step {n} {what}");
@@ -438,6 +440,12 @@ fn check(raw: &RawRecipe) -> Result<(), String> {
                         }
                     }
                 }
+                written.extend(
+                    step.into
+                        .iter()
+                        .flat_map(|i| i.values())
+                        .map(|v| (n, v.clone())),
+                );
                 for into in step.into.iter().flat_map(|i| i.values()) {
                     to_place(into, true).map_err(|e| at(&format!("into: {e}")))?;
                 }
@@ -449,8 +457,20 @@ fn check(raw: &RawRecipe) -> Result<(), String> {
                 for v in step.to.iter().flat_map(|v| v.values()) {
                     to_place(v, false).map_err(|e| at(&format!("to: {e}")))?;
                 }
+                written.extend(
+                    step.to
+                        .iter()
+                        .flat_map(|v| v.values())
+                        .map(|v| (n, v.clone())),
+                );
             }
             "write" => {
+                written.extend(
+                    step.to
+                        .iter()
+                        .flat_map(|v| v.values())
+                        .map(|v| (n, v.clone())),
+                );
                 for v in step.to.iter().flat_map(|v| v.values()) {
                     to_place(v, false).map_err(|e| at(&format!("to: {e}")))?;
                 }
@@ -467,6 +487,7 @@ fn check(raw: &RawRecipe) -> Result<(), String> {
             .map_err(|e| at(&e))?,
         }
     }
+    check_data_destinations(&written)?;
     if let Some(undo) = &raw.undo_run {
         check_run(
             Some(&undo.program),
@@ -488,6 +509,43 @@ fn check(raw: &RawRecipe) -> Result<(), String> {
             "connect.how {:?} isn't manual, file or args",
             raw.connect.how
         ));
+    }
+    Ok(())
+}
+
+/// Pallago's own files in `data:`, which no step may write.
+const RESERVED: [&str; 5] = [
+    "journal.json",
+    "journal.json.tmp",
+    "fingerprint.json",
+    "fingerprint.json.tmp",
+    "backup",
+];
+
+/// No two steps write the same `data:` file or folder, or one inside the other, so nothing can
+/// replace a program a run step starts; and none writes Pallago's own records.
+fn check_data_destinations(written: &[(usize, String)]) -> Result<(), String> {
+    let data: Vec<(usize, Place)> = written
+        .iter()
+        .filter_map(|(n, v)| Some((*n, to_place(v, true).ok()?)))
+        .filter(|(_, p)| p.root == Root::Data)
+        .collect();
+    for (n, place) in &data {
+        let first = place.path.split('/').next().unwrap_or_default();
+        if place.path.is_empty() || RESERVED.contains(&first) {
+            return Err(format!(
+                "step {n} writes {}, which is Pallago's own",
+                place.show()
+            ));
+        }
+        for (m, other) in &data {
+            if m != n && (place.is_in(other) || other.is_in(place)) {
+                return Err(format!(
+                    "steps {m} and {n} both write {}; a step's data: files must be its own",
+                    place.show()
+                ));
+            }
+        }
     }
     Ok(())
 }
@@ -641,6 +699,19 @@ pub fn check_rel(path: &str, may_be_empty: bool) -> Result<(), String> {
         // Windows drops trailing dots and spaces, so "a." would name "a".
         if part.ends_with(['.', ' ']) {
             return Err(format!("{path:?} has a part ending in a dot or space"));
+        }
+        // Windows opens a device for these names, with any extension.
+        let stem = part
+            .split('.')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_uppercase();
+        let device = ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str())
+            || (stem.len() == 4
+                && (stem.starts_with("COM") || stem.starts_with("LPT"))
+                && stem.as_bytes()[3].is_ascii_digit());
+        if device {
+            return Err(format!("{path:?} names a Windows device"));
         }
     }
     Ok(())
@@ -1016,6 +1087,9 @@ pub(crate) mod tests {
             "game:a//b",
             "game:./a",
             "game:a.",
+            "game:Mods/aux.json",
+            "game:NUL",
+            "game:com1.txt",
             "data:",
             "home:x",
             "x",
@@ -1026,6 +1100,21 @@ pub(crate) mod tests {
         assert!(invalid(|v| v["launch"]["program"] = "/bin/sh".into()).contains("launch program"));
         assert!(invalid(|v| v["find"]["marker"]["windows"] = "..\\x".into()).contains("marker"));
         assert!(invalid(|v| v["steps"][0]["inner"] = "../x".into()).contains("inner"));
+    }
+
+    #[test]
+    fn a_steps_data_files_are_its_own_and_never_pallagos_records() {
+        // A later step can't replace the program a run starts.
+        let m = invalid(|v| v["steps"][3]["to"] = "data:tool/setup".into());
+        assert!(m.contains("both write data:tool"), "{m}");
+        for own in [
+            "data:journal.json",
+            "data:fingerprint.json",
+            "data:backup/0",
+        ] {
+            let m = invalid(|v| v["steps"][3]["to"] = own.into());
+            assert!(m.contains("Pallago's own"), "{own}: {m}");
+        }
     }
 
     #[test]

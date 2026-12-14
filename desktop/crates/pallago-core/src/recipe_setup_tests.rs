@@ -18,7 +18,7 @@ fn zip_of(entries: &[(&str, &[u8], u32)]) -> Vec<u8> {
 
 const MANIFEST: &[u8] = b"\xef\xbb\xbf{ \"Name\": \"Archi\", \"Version\": \"7.4.28\" }";
 
-fn tool_zip() -> Vec<u8> {
+pub(crate) fn tool_zip() -> Vec<u8> {
     let inner = zip_of(&[
         ("setup", b"#!fake installer", 0o755),
         ("lib.dll", b"lib", 0o644),
@@ -29,7 +29,7 @@ fn tool_zip() -> Vec<u8> {
     ])
 }
 
-fn mod_zip() -> Vec<u8> {
+pub(crate) fn mod_zip() -> Vec<u8> {
     zip_of(&[
         ("Archi/manifest.json", MANIFEST, 0o644),
         ("Archi/Archi.dll", b"mod code", 0o644),
@@ -38,7 +38,7 @@ fn mod_zip() -> Vec<u8> {
 }
 
 /// A recipe shaped like Stardew's, with a copy, two writes and a loader version check.
-fn recipe_text(edit: impl FnOnce(&mut serde_json::Value)) -> String {
+pub(crate) fn recipe_text(edit: impl FnOnce(&mut serde_json::Value)) -> String {
     let d = |name: &str, bytes: &[u8]| {
         serde_json::json!({ "url": format!("https://github.com/o/r/releases/download/1/{name}.zip"),
             "size": bytes.len(), "sha256": sha256_hex(bytes) })
@@ -99,22 +99,25 @@ fn setup(name: &str) -> (PathBuf, Folders) {
 /// The fake loader installer: --install adds Loader, Loader.dll and Mods/, and replaces the
 /// launcher, as SMAPI's does; --uninstall takes them away again but leaves Mods/ (as SMAPI
 /// does) unless `tidy`.
-struct FakeInstaller {
+pub(crate) struct FakeInstaller {
     calls: Mutex<Vec<RunSpec>>,
     tidy: bool,
     exit: i32,
+    /// --uninstall's exit code.
+    undo_exit: i32,
 }
 
 impl FakeInstaller {
-    fn new(tidy: bool) -> FakeInstaller {
+    pub(crate) fn new(tidy: bool) -> FakeInstaller {
         FakeInstaller {
             calls: Mutex::new(Vec::new()),
             tidy,
             exit: 0,
+            undo_exit: 0,
         }
     }
 
-    fn calls(&self) -> Vec<RunSpec> {
+    pub(crate) fn calls(&self) -> Vec<RunSpec> {
         self.calls.lock().unwrap().clone()
     }
 }
@@ -140,7 +143,7 @@ impl Runner for FakeInstaller {
         let code = if spec.args[0] == "--install" {
             self.exit
         } else {
-            0
+            self.undo_exit
         };
         Box::pin(async move {
             Ok(RunResult {
@@ -790,4 +793,93 @@ fn product_versions_are_read_from_the_version_resource() {
     );
     assert_eq!(product_version(b"no resource"), None);
     assert_eq!(product_version(&product_version_dll("")), None);
+}
+
+#[tokio::test]
+async fn a_room_file_the_player_made_before_play_is_left_alone() {
+    let (home, folders) = setup("recipe-room-theirs");
+    let (recipe, hash) = recipe();
+    let runner = FakeInstaller::new(true);
+    install(&recipe, &hash, &folders, &downloads(), &runner)
+        .await
+        .unwrap();
+    // Recorded at setup, but not written until Play: this one is the player's.
+    fs::write(folders.game.join("Mods/Archi/room.txt"), "mine").unwrap();
+    let removal = remove(&recipe, &folders, &downloads(), &runner).await;
+    assert!(
+        removal
+            .left
+            .iter()
+            .any(|l| l.path == "Mods/Archi/room.txt" && l.why == "changed since Pallago added it"),
+        "{removal:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(folders.game.join("Mods/Archi/room.txt")).unwrap(),
+        "mine"
+    );
+    fs::remove_dir_all(&home).unwrap();
+}
+
+#[tokio::test]
+async fn a_failing_uninstaller_keeps_the_record_so_remove_can_be_tried_again() {
+    let (home, folders) = setup("recipe-undo-fails");
+    let (recipe, hash) = recipe();
+    let before = fingerprint(&folders.game);
+    install(
+        &recipe,
+        &hash,
+        &folders,
+        &downloads(),
+        &FakeInstaller::new(true),
+    )
+    .await
+    .unwrap();
+    let failing = FakeInstaller {
+        undo_exit: 3,
+        ..FakeInstaller::new(true)
+    };
+    let removal = remove(&recipe, &folders, &downloads(), &failing).await;
+    assert!(removal.problem.as_deref().unwrap().contains("exit code 3"));
+    assert!(folders.data.join("journal.json").exists());
+    // Setting up again over it stops, rather than taking the old loader for the player's.
+    let error = install(&recipe, &hash, &folders, &downloads(), &failing)
+        .await
+        .unwrap_err();
+    assert!(
+        error.contains("couldn't remove its earlier setup"),
+        "{error}"
+    );
+    let removal = remove(&recipe, &folders, &downloads(), &FakeInstaller::new(true)).await;
+    assert_eq!((removal.problem, removal.left), (None, vec![]));
+    assert!(!folders.data.exists());
+    assert_eq!(fingerprint(&folders.game), before);
+    fs::remove_dir_all(&home).unwrap();
+}
+
+#[tokio::test]
+async fn an_unreadable_journal_changes_nothing() {
+    let (home, folders) = setup("recipe-journal-unreadable");
+    let (recipe, hash) = recipe();
+    let runner = FakeInstaller::new(true);
+    install(&recipe, &hash, &folders, &downloads(), &runner)
+        .await
+        .unwrap();
+    let set_up = fingerprint(&folders.game);
+    fs::write(folders.data.join("journal.json"), "{ not json").unwrap();
+    let removal = remove(&recipe, &folders, &downloads(), &runner).await;
+    assert!(
+        removal
+            .problem
+            .as_deref()
+            .unwrap()
+            .contains("can't read its record")
+    );
+    assert!(
+        install(&recipe, &hash, &folders, &downloads(), &runner)
+            .await
+            .is_err()
+    );
+    assert_eq!(fingerprint(&folders.game), set_up);
+    assert!(folders.data.join("backup").exists() || folders.data.join("journal.json").exists());
+    fs::remove_dir_all(&home).unwrap();
 }

@@ -376,19 +376,31 @@ pub fn load_journal(data: &Path) -> Option<Journal> {
     serde_json::from_slice(&bytes).ok()
 }
 
+/// There is a journal, but it can't be read: Pallago then changes nothing, so its backups survive.
+fn journal_unreadable(data: &Path) -> bool {
+    data.join(JOURNAL).exists() && load_journal(data).is_none()
+}
+
+const UNREADABLE: &str =
+    "Pallago can't read its record of this setup, so it changed nothing in the game folder.";
+
 /// Through a temp file and a rename, synced, so a crash leaves the old journal or the new one.
 fn save_journal(data: &Path, journal: &Journal) -> Result<(), String> {
+    save_record(data, JOURNAL, journal)
+}
+
+fn save_record(data: &Path, name: &str, value: &impl Serialize) -> Result<(), String> {
     let failed = |e: io::Error| format!("Pallago couldn't write its record of the setup: {e}");
     fs::create_dir_all(data).map_err(failed)?;
-    let temp = data.join(format!("{JOURNAL}.tmp"));
-    let bytes = serde_json::to_vec_pretty(journal)
+    let temp = data.join(format!("{name}.tmp"));
+    let bytes = serde_json::to_vec_pretty(value)
         .map_err(io::Error::other)
         .map_err(failed)?;
     let mut file = fs::File::create(&temp).map_err(failed)?;
     file.write_all(&bytes).map_err(failed)?;
     file.sync_all().map_err(failed)?;
     drop(file);
-    fs::rename(&temp, data.join(JOURNAL)).map_err(failed)
+    fs::rename(&temp, data.join(name)).map_err(failed)
 }
 
 // ---------- The game folder's fingerprint ----------
@@ -768,9 +780,27 @@ pub async fn install(
     downloads: &BTreeMap<String, Vec<u8>>,
     runner: &dyn Runner,
 ) -> Result<Removal, String> {
+    if journal_unreadable(&folders.data) {
+        return Err(UNREADABLE.into());
+    }
     let mut removal = Removal::default();
-    if load_journal(&folders.data).is_some() {
+    if let Some(old) = load_journal(&folders.data) {
+        let ours = old.ran && old.existing_loader.is_none();
         removal = remove(recipe, folders, downloads, runner).await;
+        // Setting up over what's left would take the old loader for the player's own, and never
+        // remove it.
+        let loader_stayed = ours && loader_state(recipe, folders, None) != Loader::Missing;
+        if let Some(problem) = &removal.problem {
+            return Err(format!(
+                "Pallago couldn't remove its earlier setup first: {problem}"
+            ));
+        }
+        if loader_stayed {
+            return Err(
+                "Pallago removed its earlier setup first, but the mod loader it installed is still there. Remove it, then set up again."
+                    .into(),
+            );
+        }
     }
     match install_steps(recipe, recipe_hash, folders, downloads, runner).await {
         Ok(()) => Ok(removal),
@@ -813,6 +843,14 @@ async fn install_steps(
         ..Journal::default()
     };
     save_journal(&folders.data, &journal)?;
+    let will_run = recipe
+        .steps
+        .iter()
+        .any(|s| matches!(s.action, Action::Run(_)) && !(skip_loader && s.part == Part::Loader));
+    if will_run {
+        // Before anything changes, so Remove can compare the whole folder with it.
+        save_record(&folders.data, FINGERPRINT, &fingerprint(&folders.game))?;
+    }
     let mut planned: Vec<Planned> = Vec::new();
     for (n, step) in recipe.steps.iter().enumerate() {
         if skip_loader && step.part == Part::Loader {
@@ -820,10 +858,6 @@ async fn install_steps(
         }
         if let Action::Run(run) = &step.action {
             if !journal.ran {
-                let print = fingerprint(&folders.game);
-                let bytes = serde_json::to_vec(&print).map_err(|e| e.to_string())?;
-                fs::write(folders.data.join(FINGERPRINT), bytes)
-                    .map_err(|e| format!("Pallago couldn't record the game folder: {e}"))?;
                 journal.ran = true;
                 save_journal(&folders.data, &journal)?;
             }
@@ -1042,6 +1076,10 @@ pub async fn remove(
     runner: &dyn Runner,
 ) -> Removal {
     let mut out = Removal::default();
+    if journal_unreadable(&folders.data) {
+        out.problem = Some(UNREADABLE.into());
+        return out;
+    }
     let Some(journal) = load_journal(&folders.data) else {
         let _ = fs::remove_dir_all(&folders.data);
         return out;
@@ -1056,12 +1094,20 @@ pub async fn remove(
         if let Some(undo) = &recipe.undo_run
             && let Err(e) = undo_program(recipe, undo, &folders, &journal, downloads, runner).await
         {
+            // Keep the record, the unpacked program and the backups, so Remove can be tried again.
             out.problem = Some(e);
+            return out;
         }
-        if let Some(before) = fs::read(folders.data.join(FINGERPRINT))
+        let before = fs::read(folders.data.join(FINGERPRINT))
             .ok()
-            .and_then(|b| serde_json::from_slice::<BTreeMap<String, String>>(&b).ok())
-        {
+            .and_then(|b| serde_json::from_slice::<BTreeMap<String, String>>(&b).ok());
+        if before.is_none() {
+            out.problem = Some(
+                "Pallago's record of the game folder from before setup is missing, so it can't say what is still different."
+                    .into(),
+            );
+        }
+        if let Some(before) = before {
             let after = fingerprint(&folders.game);
             for (path, was) in &before {
                 match after.get(path) {
@@ -1106,10 +1152,14 @@ fn undo_files(journal: &Journal, folders: &Folders, out: &mut Removal) {
             continue;
         }
         let now = sha_file(&path);
+        if meta.is_some() && now.is_none() {
+            left(out, &file.path, "couldn't be read");
+            continue;
+        }
         // Pallago's own bytes, or anything at all when setup stopped part way (a crash can leave
-        // a half-written file).
+        // a half-written file). A room file Pallago hasn't written yet (no sha) is never its own.
         let unchanged =
-            now.is_some() && (!journal.complete || file.sha256.is_none() || now == file.sha256);
+            now.is_some() && file.sha256.is_some() && (!journal.complete || now == file.sha256);
         match &file.original {
             None => {
                 if now.is_none() {
@@ -1294,4 +1344,4 @@ pub fn prepare_launch(
 
 #[cfg(test)]
 #[path = "recipe_setup_tests.rs"]
-mod tests;
+pub(crate) mod tests;
