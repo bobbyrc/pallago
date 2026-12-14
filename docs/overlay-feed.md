@@ -130,14 +130,16 @@ Whether the streamer has reachable checks. `kind` is one of:
 - `stuck`: none are, since `sinceMs` (Unix time in milliseconds). `waitingOn` names at most two of
   the streamer's own unfound progression items that a hint has revealed, and whose world holds
   them; it is empty without such a hint.
-- `unknown`: not in a room, or Pallago's tracker can't work out what is reachable in this game, so
-  only checks done out of the total are known. Never treat this as stuck.
+- `unknown`: not in a room, Pallago's tracker can't work out what is reachable in this game, or
+  every check is done but the goal is not, so only checks done out of the total are known. Never
+  treat this as stuck.
 - `finished`: the streamer reached their goal.
 
 ### `stats`
 
 The session's statistics changed. A session runs from connecting to the room until disconnecting
-or pressing **Reset session**, and is kept in memory only.
+or pressing **Reset session**, and is kept in memory only. Reset leaves a stuck stretch in progress
+running: `stuck.sinceMs` does not change.
 
 ```json
 {

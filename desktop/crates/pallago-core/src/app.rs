@@ -137,6 +137,8 @@ struct Inner {
     community: Mutex<CommunityState>,
     // overlay:
     overlay: Mutex<OverlayRuntime>,
+    /// One on, off or port change at a time, so the server always ends up matching the settings.
+    overlay_switching: tokio::sync::Mutex<()>,
 }
 
 /// The app as the screens see it. Cheap to clone: every clone shares the same state.
@@ -292,6 +294,7 @@ impl App {
                 worlds_dir,
                 community: Mutex::new(CommunityState::default()),
                 overlay: Mutex::new(OverlayRuntime::default()),
+                overlay_switching: tokio::sync::Mutex::new(()),
             }
         });
         App { inner }
@@ -313,9 +316,8 @@ impl App {
     /// once the window shell can resolve the bundled files.
     pub async fn start_overlay(&self, assets: Arc<dyn OverlayAssets>) {
         lock(&self.inner.overlay).assets = Some(assets);
-        let (on, port) = self.inner.overlay_choice();
-        if on {
-            overlay_switch(&self.inner, on, port).await;
+        if self.inner.overlay_choice().0 {
+            overlay_switch(&self.inner).await;
         }
     }
 }
@@ -1150,7 +1152,7 @@ impl Backend for App {
             s.overlay_on = on;
             s.overlay_port = Some(port);
         });
-        overlay_switch(&self.inner, on, port).await;
+        overlay_switch(&self.inner).await;
         self.inner.overlay_view()
     }
 
@@ -1174,7 +1176,7 @@ impl Backend for App {
     }
 
     async fn overlay_reset_session(&self) {
-        overlay::reset(&mut lock(&self.inner.store), now_ms());
+        overlay::reset(&mut lock(&self.inner.store));
         self.inner.overlay_tick();
     }
 }
@@ -1188,6 +1190,8 @@ struct OverlayRuntime {
     /// What the pages show now: the last snapshot sent, or Preview's fake room.
     shown: Option<overlay::Snapshot>,
     previewing: bool,
+    /// Numbers Previews, so one that was cut short never sends into the next.
+    preview_run: u64,
     /// Numbers item events, real and Preview's alike.
     next_item: u64,
 }
@@ -1232,21 +1236,22 @@ impl Inner {
 
     /// After any change to the session: follows the stuck clock and sends the pages what changed.
     fn overlay_tick(&self) {
-        let (items, next) = {
-            let mut state = lock(&self.store);
-            overlay::observe(&mut state, now_ms());
-            (overlay::take_items(&mut state), overlay::snapshot(&state))
-        };
         let recap_changed = {
             let mut runtime = lock(&self.overlay);
+            let (items, next) = {
+                let mut state = lock(&self.store);
+                overlay::observe(&mut state, now_ms());
+                // Preview's fake room stays on the pages until it ends with a fresh snapshot;
+                // real items wait in the outbox until then.
+                if runtime.previewing {
+                    return;
+                }
+                (overlay::take_items(&mut state), overlay::snapshot(&state))
+            };
             let recap_changed = runtime
                 .shown
                 .as_ref()
                 .is_some_and(|s| s.recap != next.recap);
-            // Preview's fake room stays on the pages until it ends with a fresh snapshot.
-            if runtime.previewing {
-                return;
-            }
             let mut events: Vec<FeedEvent> = Vec::new();
             for item in items {
                 runtime.next_item += 1;
@@ -1280,8 +1285,12 @@ impl Inner {
     }
 }
 
-/// Starts, moves or stops the server to match the choice. Leaves `error` set when it can't start.
-async fn overlay_switch(inner: &Arc<Inner>, on: bool, port: u16) {
+/// Starts, moves or stops the server to match the saved choice. Leaves `error` set when it can't
+/// start. Ends a Preview in progress.
+async fn overlay_switch(inner: &Arc<Inner>) {
+    let _one_at_a_time = inner.overlay_switching.lock().await;
+    let (on, port) = inner.overlay_choice();
+    let mut cut_preview = false;
     let old = {
         let mut runtime = lock(&inner.overlay);
         let same = runtime
@@ -1291,7 +1300,12 @@ async fn overlay_switch(inner: &Arc<Inner>, on: bool, port: u16) {
         if same {
             None
         } else {
-            runtime.previewing = false;
+            if runtime.previewing {
+                runtime.previewing = false;
+                // Forget the fake room, so pages that connect next get the real one.
+                runtime.shown = None;
+                cut_preview = true;
+            }
             runtime.error = None;
             Some(runtime.server.take())
         }
@@ -1319,6 +1333,10 @@ async fn overlay_switch(inner: &Arc<Inner>, on: bool, port: u16) {
             },
         }
     }
+    if cut_preview {
+        // Sends the real items that waited during Preview.
+        inner.overlay_tick();
+    }
     inner.emit_overlay();
 }
 
@@ -1336,15 +1354,18 @@ fn overlay_preview(inner: &Arc<Inner>) -> Result<(), String> {
         server.send(FeedEvent::Snapshot(room.clone()).sse());
         runtime.shown = Some(room);
         runtime.previewing = true;
-        script
+        runtime.preview_run += 1;
+        (runtime.preview_run, script)
     };
+    let (run, script) = script;
+    let ours = move |runtime: &OverlayRuntime| runtime.previewing && runtime.preview_run == run;
     inner.emit_overlay();
     let inner = inner.clone();
     tokio::spawn(async move {
         for (wait, event) in script {
             tokio::time::sleep(wait).await;
             let mut runtime = lock(&inner.overlay);
-            if !runtime.previewing {
+            if !ours(&runtime) {
                 return;
             }
             let event = match event {
@@ -1369,7 +1390,7 @@ fn overlay_preview(inner: &Arc<Inner>) -> Result<(), String> {
         }
         {
             let mut runtime = lock(&inner.overlay);
-            if !runtime.previewing {
+            if !ours(&runtime) {
                 return;
             }
             runtime.previewing = false;
@@ -2155,6 +2176,82 @@ mod tests {
         );
         assert_eq!(end, real, "the real state comes back unchanged");
         assert!(!app.overlay().await.previewing);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The room as `make_base` builds it, plus Mara sending the streamer a Rare Candy.
+    fn give_rare_candy(app: &App) {
+        let mut state = lock(&app.inner.store);
+        *state = crate::session::make_base();
+        crate::session::apply(
+            &crate::packets::ServerPacket::PrintJson {
+                kind: Some("ItemSend".into()),
+                data: vec![],
+                receiving: Some(1),
+                item: Some(crate::packets::NetworkItem {
+                    item: 5,
+                    location: 10,
+                    player: 2,
+                    flags: 1,
+                }),
+                slot: None,
+                team: None,
+                message: None,
+            },
+            &mut state,
+            0,
+        );
+    }
+
+    /// Event names up to the next snapshot, and that snapshot.
+    async fn until_snapshot(feed: &mut Feed) -> (Vec<(String, Value)>, Value) {
+        let mut seen = Vec::new();
+        loop {
+            let (name, data) = feed.next().await;
+            if name == "snapshot" {
+                return (seen, data);
+            }
+            seen.push((name, data));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn preview_keeps_real_items_and_a_switch_ends_it_for_good() {
+        let dir = temp_dir("app-overlay-preview-cut");
+        let (app, _sink) = overlay_app(&dir).await;
+        let port = app.overlay_set(true, 0).await.port;
+        let mut feed = Feed::open(port).await;
+        feed.next().await;
+        app.overlay_preview().await.unwrap();
+        assert_eq!(feed.next().await.1["preview"], json!(true));
+        give_rare_candy(&app);
+        app.inner.on_session_changed();
+        let (seen, end) = until_snapshot(&mut feed).await;
+        assert_eq!(seen.len(), 9, "Preview's 8 events, then the real item");
+        let (name, real) = seen.last().unwrap();
+        assert_eq!(
+            (name.as_str(), &real["item"], &real["preview"]),
+            ("item", &json!("Rare Candy"), &json!(false))
+        );
+        assert_eq!(end["connected"], json!(true));
+
+        // Turning the overlay off and on mid-Preview ends it: new pages see the real room.
+        app.overlay_preview().await.unwrap();
+        app.overlay_set(false, 0).await;
+        let port = app.overlay_set(true, 0).await.port;
+        assert!(!app.overlay().await.previewing);
+        let mut feed = Feed::open(port).await;
+        let (_, first) = feed.next().await;
+        assert_eq!(
+            (&first["preview"], &first["connected"]),
+            (&json!(false), &json!(true))
+        );
+        // A new Preview plays alone: the cut one sends nothing more.
+        app.overlay_preview().await.unwrap();
+        assert_eq!(feed.next().await.1["preview"], json!(true));
+        let (seen, end) = until_snapshot(&mut feed).await;
+        assert_eq!(seen.len(), 8, "{seen:?}");
+        assert_eq!(end["preview"], json!(false));
         fs::remove_dir_all(&dir).unwrap();
     }
 

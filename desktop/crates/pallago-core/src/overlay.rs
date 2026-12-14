@@ -335,13 +335,15 @@ fn connected(state: &SessionState) -> bool {
     )
 }
 
+/// The slot reached its goal, as the server reports it. Every check done is not the goal.
 fn own_goal(state: &SessionState) -> bool {
-    state.client_status.get(&state.slot) == Some(&CLIENT_GOAL) || state.finished()
+    state.client_status.get(&state.slot) == Some(&CLIENT_GOAL)
 }
 
 fn stuck_now(state: &SessionState) -> bool {
     connected(state)
         && !own_goal(state)
+        && !state.finished()
         && matches!(state.availability, Availability::Ready(_))
         && state.available().is_empty()
 }
@@ -369,12 +371,13 @@ pub fn observe(state: &mut SessionState, now_ms: i64) {
     }
 }
 
-/// Reset session: statistics start over from now; the recap hides.
-pub fn reset(state: &mut SessionState, now_ms: i64) {
+/// Reset session: statistics start over; the recap hides.
+pub fn reset(state: &mut SessionState) {
     let fresh = OverlayStats {
         checks_at_start: connected(state).then(|| state.done_count()),
         availability_known: state.overlay.availability_known,
-        stuck_since: state.overlay.stuck_since.map(|_| now_ms),
+        // The meter is live state, not a statistic: a stretch in progress keeps counting.
+        stuck_since: state.overlay.stuck_since,
         goal_seen: state.overlay.goal_seen,
         outbox: std::mem::take(&mut state.overlay.outbox),
         ..OverlayStats::default()
@@ -417,7 +420,7 @@ pub fn snapshot(state: &SessionState) -> Snapshot {
         StuckView::Unknown { done, total }
     } else if goal {
         StuckView::Finished
-    } else if !matches!(state.availability, Availability::Ready(_)) {
+    } else if !matches!(state.availability, Availability::Ready(_)) || state.finished() {
         StuckView::Unknown { done, total }
     } else if let Some(since_ms) = stats.stuck_since.filter(|_| stuck_now(state)) {
         StuckView::Stuck {
@@ -884,20 +887,30 @@ mod tests {
         observe(&mut state, 0);
         set_recap(&mut state, true);
         state.checked.insert(11);
-        reset(&mut state, 50_000);
+        reset(&mut state);
         let snap = snapshot(&state);
         assert_eq!(snap.stats.checks_at_start, Some(2));
         assert_eq!((snap.stats.best_gift, snap.stats.top_sender), (None, None));
         assert_eq!(snap.stats.longest_stuck_ms, Some(0));
         assert!(!snap.recap);
-        assert!(matches!(
-            snap.stuck,
-            StuckView::Stuck {
-                since_ms: 50_000,
-                ..
-            }
-        ));
+        assert!(
+            matches!(snap.stuck, StuckView::Stuck { since_ms: 0, .. }),
+            "the live meter keeps counting; only the statistics start over"
+        );
         assert_eq!(take_items(&mut state).len(), 1, "unsent items are kept");
+    }
+
+    #[test]
+    fn every_check_done_without_the_goal_is_neither_stuck_nor_finished() {
+        let mut state = make_base();
+        state.checked.extend(state.all_locations.clone());
+        ready(&mut state, &[]);
+        observe(&mut state, 0);
+        observe(&mut state, 60_000);
+        let snap = snapshot(&state);
+        let total = state.total_count();
+        assert_eq!(snap.stuck, StuckView::Unknown { done: total, total });
+        assert!(!snap.players[0].finished && !snap.recap);
     }
 
     #[test]
