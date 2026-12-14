@@ -526,7 +526,15 @@ export const states: State[] = [
       await p.getByRole("button", { name: "Start the game" }).click();
       await p.getByRole("button", { name: "Allow and continue" }).click();
       await expect(p.getByLabel("Your game's link")).toContainText("192.168.1.20:38281");
+      await expect(p.getByRole("region", { name: "Files for your friends" }).getByText("The file for Sam")).toBeVisible();
       await expect(p.getByRole("button", { name: "Open the tracker" })).toBeEnabled();
+    } },
+  { name: "friends-invite-missing", query: "screen=inviting&scenario=friendsMissing",
+    reach: (p) => expect(p.getByRole("region", { name: "Who's in" }).getByText("Their file is missing from this computer.")).toBeVisible() },
+  { name: "friends-start-missing", query: "screen=inviting&scenario=friendsMissing",
+    reach: async (p) => {
+      await p.getByRole("button", { name: "Start the game" }).click();
+      await expect(p.getByRole("button", { name: "Back to your friends" })).toBeVisible();
     } },
   { name: "friends-replace", query: "screen=home&scenario=startReplace",
     reach: async (p) => {

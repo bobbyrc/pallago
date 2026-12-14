@@ -12,8 +12,14 @@ async function screenWords(page: Page) {
   return page.evaluate(() => {
     const main = document.querySelector("main")!.cloneNode(true) as HTMLElement;
     main.querySelectorAll("details, [role=menu], .choose").forEach((el) => el.remove());
-    // friends: a link the player copies is the site's own address (its path says "room"), not pallago's words.
-    return (main.textContent ?? "").replace(/https?:\/\/\S+/g, "");
+    // friends: a link the player copies is the site's own address (its path says "room"), not pallago's words. It
+    // is cut out of each text node on its own, so a word in the next element can't be swallowed with it.
+    const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+    const parts: string[] = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      parts.push((node.textContent ?? "").replace(/https?:\/\/\S+/g, ""));
+    }
+    return parts.join(" ");
   });
 }
 

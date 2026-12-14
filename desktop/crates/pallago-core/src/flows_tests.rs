@@ -83,9 +83,11 @@ fn open_channel(lines: &[String]) -> Launched {
 }
 
 fn game_zip() -> Vec<u8> {
-    let entries: [(&str, &[u8]); 2] = [
+    let entries: [(&str, &[u8]); 3] = [
         ("AP_4711.archipelago", b"config"),
         ("AP_4711_P1_Bridge.apemerald", b"patch"),
+        // friends: the file Mara's game needs; Sam's game needs none.
+        ("AP_4711_P2_Mara.aplttp", b"mara"),
     ];
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (name, bytes) in entries {
@@ -2153,6 +2155,10 @@ async fn a_hand_edited_friend_file_name_never_leaves_the_folder() {
             message: "A friend's file is missing from this computer. Remove them and add their file again.".into()
         }
     );
+    // Back to Invite, which shows who is missing.
+    assert_eq!(shuffle.fix, Some(StartFix::Invite));
+    let friends = flow.app.games().await[0].friends.clone().unwrap();
+    assert!(friends[0].missing, "{friends:?}");
     assert!(flow.launcher.host_calls("generate").is_empty());
     assert!(
         flow.launcher
@@ -2302,4 +2308,194 @@ async fn forgetting_a_game_during_a_friends_add_leaves_no_folder() {
     assert!(add.await.unwrap().is_err());
     assert!(!game_folder(&dir, &id).exists());
     assert!(app.games().await.is_empty());
+}
+
+// friends: review fixes.
+
+/// Two names Archipelago would save under the same file name ("Bridge?" and "Bridge", "A B" and
+/// "A_B") are refused, so no player can be handed another's file.
+#[tokio::test(start_paused = true)]
+async fn a_name_that_gives_the_same_file_name_as_another_is_refused() {
+    let dir = temp_dir("friends-same-file-name");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    let id = new_friends_game(&flow.app).await;
+    let close = friend_yaml(&dir, "close.yaml", "Bridge?", "Fake Game");
+    let message = flow.app.friends_add(id.clone(), close).await.unwrap_err();
+    assert!(message.contains("is too close to Bridge"), "{message}");
+    assert!(!banned(&message), "{message}");
+
+    flow.app
+        .friends_add(id.clone(), friend_yaml(&dir, "ab.yaml", "A B", "Fake Game"))
+        .await
+        .unwrap();
+    let under = friend_yaml(&dir, "a_b.yaml", "a_b", "Fake Game");
+    let message = flow.app.friends_add(id.clone(), under).await.unwrap_err();
+    assert!(message.contains("is too close to A B"), "{message}");
+    assert_eq!(flow.app.games().await[0].friends.as_ref().unwrap().len(), 1);
+    assert_eq!(kept_friend_files(&game_folder(&dir, &id)).len(), 1);
+}
+
+/// A friend whose kept file went missing is shown as missing and can be added again.
+#[tokio::test(start_paused = true)]
+async fn a_friend_whose_file_is_gone_is_marked_and_can_be_added_again() {
+    let dir = temp_dir("friends-missing-readd");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    let id = new_friends_game(&flow.app).await;
+    flow.app
+        .friends_add(id.clone(), friend_yaml(&dir, "Mara.yaml", "Mara", "Fake Game"))
+        .await
+        .unwrap();
+    let folder = game_folder(&dir, &id);
+    for file in kept_friend_files(&folder) {
+        fs::remove_file(folder.join(file)).unwrap();
+    }
+    assert!(flow.app.games().await[0].friends.as_ref().unwrap()[0].missing);
+
+    let again = flow
+        .app
+        .friends_add(id.clone(), friend_yaml(&dir, "Mara2.yaml", "Mara", "Fake Game"))
+        .await
+        .unwrap();
+    let friends = again.friends.unwrap();
+    assert_eq!(friends.len(), 1);
+    assert!(!friends[0].missing);
+    assert_eq!(kept_friend_files(&folder).len(), 1);
+}
+
+/// A shuffled game's file that games.json places outside the game's folder is never deleted; the
+/// record just forgets it.
+#[tokio::test(start_paused = true)]
+async fn a_stale_shuffle_outside_the_folder_is_left_alone() {
+    let dir = temp_dir("friends-stale-outside");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    find_recipe(&flow.app, &dir).await;
+    let id = new_friends_game(&flow.app).await;
+    let outside = dir.join("outside.zip");
+    let path = dir.join("data").join("games.json");
+    let point_outside = || {
+        fs::write(&outside, "keep me").unwrap();
+        let mut list = games::load(&path);
+        list[0].website = true;
+        list[0].zip = Some(outside.clone());
+        games::save(&path, &list).unwrap();
+    };
+
+    // A change to the list drops the stale shuffle.
+    point_outside();
+    flow.app
+        .friends_add(id.clone(), friend_yaml(&dir, "Mara.yaml", "Mara", "Fake Game"))
+        .await
+        .unwrap();
+    assert!(outside.exists());
+    assert_eq!(games::load(&path)[0].zip, None);
+
+    // So does a start on archipelago.gg.
+    point_outside();
+    flow.app.friends_start(id.clone(), true).await.unwrap();
+    wait_for_start(&flow.app, is_allow).await;
+    flow.app.game_answer(true).await;
+    wait_for_start(&flow.app, |v| v.done).await;
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "keep me");
+    assert_ne!(games::load(&path)[0].zip.as_deref(), Some(outside.as_path()));
+}
+
+/// On this computer, each friend whose game needs a file gets it pulled out of the shuffle and
+/// listed by name, inside the game's folder.
+#[tokio::test(start_paused = true)]
+async fn starting_on_this_computer_lists_the_files_friends_need() {
+    let dir = temp_dir("friends-files");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    find_recipe(&flow.app, &dir).await;
+    let id = new_friends_game(&flow.app).await;
+    for name in ["Mara", "Sam"] {
+        flow.app
+            .friends_add(id.clone(), friend_yaml(&dir, &format!("{name}.yaml"), name, "Fake Game"))
+            .await
+            .unwrap();
+    }
+    flow.app.friends_start(id.clone(), false).await.unwrap();
+    wait_for_start(&flow.app, is_allow).await;
+    flow.app.game_answer(true).await;
+    let view = wait_for_start(&flow.app, |v| v.done).await;
+
+    assert_eq!(view.friend_files.len(), 1, "{:?}", view.friend_files);
+    let file = &view.friend_files[0];
+    assert_eq!(file.name, "Mara");
+    let path = PathBuf::from(&file.path);
+    assert_eq!(path.parent(), Some(game_folder(&dir, &id).as_path()));
+    assert_eq!(fs::read(&path).unwrap(), b"mara");
+}
+
+/// On archipelago.gg, friends get their files from the link: none are listed here.
+#[tokio::test(start_paused = true)]
+async fn starting_on_archipelago_gg_lists_no_files() {
+    let dir = temp_dir("friends-files-website");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    find_recipe(&flow.app, &dir).await;
+    let id = new_friends_game(&flow.app).await;
+    flow.app
+        .friends_add(id.clone(), friend_yaml(&dir, "Mara.yaml", "Mara", "Fake Game"))
+        .await
+        .unwrap();
+    flow.app.friends_start(id.clone(), true).await.unwrap();
+    wait_for_start(&flow.app, is_allow).await;
+    flow.app.game_answer(true).await;
+    let view = wait_for_start(&flow.app, |v| v.done).await;
+    assert!(view.friend_files.is_empty());
+}
+
+/// A ROM game on archipelago.gg whose shuffled game is gone from this computer says so before
+/// joining, and offers to forget it.
+#[tokio::test(start_paused = true)]
+async fn a_website_game_whose_files_are_gone_says_so_and_offers_forget() {
+    let dir = temp_dir("friends-website-files-gone");
+    let flow = flow_app(&dir, Host::works(), rom_ready(&dir));
+    let id = new_friends_game(&flow.app).await;
+    let path = dir.join("data").join("games.json");
+    let mut list = games::load(&path);
+    list[0].start = GameStart::Rom;
+    list[0].website = true;
+    list[0].link = Some(ROOM_PAGE.into());
+    list[0].zip = Some(game_folder(&dir, &id).join("AP_4711.zip"));
+    games::save(&path, &list).unwrap();
+
+    flow.app.game_start(id.clone()).await.unwrap();
+    let view = wait_for_start(&flow.app, |v| !v.running).await;
+    let shuffle = step_of(&view, StartStep::Shuffle);
+    assert_eq!(
+        shuffle.state,
+        StepState::Failed {
+            message: "This game's files are missing from this computer.".into()
+        }
+    );
+    assert_eq!(shuffle.fix, Some(StartFix::Forget));
+    assert!(flow.connector.urls().is_empty(), "nothing was joined");
+}
+
+/// A kept friend file that went bad after it was added fails the shuffle in plain words, never
+/// host.py's own.
+#[tokio::test(start_paused = true)]
+async fn a_friend_file_gone_bad_before_start_fails_in_plain_words() {
+    let dir = temp_dir("friends-gone-bad");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    find_recipe(&flow.app, &dir).await;
+    let id = new_friends_game(&flow.app).await;
+    flow.app
+        .friends_add(id.clone(), friend_yaml(&dir, "Mara.yaml", "Mara", "Fake Game"))
+        .await
+        .unwrap();
+    let folder = game_folder(&dir, &id);
+    for file in kept_friend_files(&folder) {
+        fs::write(folder.join(file), "broken").unwrap();
+    }
+
+    flow.app.friends_start(id.clone(), false).await.unwrap();
+    let view = wait_for_start(&flow.app, |v| !v.running).await;
+    let shuffle = step_of(&view, StartStep::Shuffle);
+    assert_eq!(
+        shuffle.state,
+        StepState::Failed {
+            message: "pallago couldn't shuffle this game.".into()
+        }
+    );
 }

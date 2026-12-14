@@ -82,6 +82,7 @@ impl GameRecord {
                     .map(|f| Friend {
                         name: f.name.clone(),
                         game: f.game.clone(),
+                        missing: false,
                     })
                     .collect()
             }),
@@ -227,30 +228,68 @@ fn copy_new(source: &Path, temp: &Path) -> io::Result<()> {
     to.sync_all()
 }
 
+/// Two players' names give the same file name, so pallago can't tell whose file is whose.
+pub(crate) const SAME_NAMES: &str = "Two players in this game have names pallago can't tell apart.";
+
 /// Copies the game's patch file out of the zip into `folder`; an existing copy is reused. A zip
 /// with one patch file gives that one. With several (a friends' game), it gives the patch for
-/// `name`, the local player's name in the game.
+/// `name`, the local player's name in the game, and fails rather than guess when two match.
 pub(crate) fn extract_patch(zip: &Path, folder: &Path, name: &str) -> Result<PathBuf, String> {
-    let file = fs::File::open(zip).map_err(|_| UNREADABLE.to_string())?;
-    let mut archive = zip::ZipArchive::new(file).map_err(|_| UNREADABLE.to_string())?;
-    let names: Vec<String> = archive.file_names().map(str::to_string).collect();
-    let patches: Vec<&String> = names
-        .iter()
-        .filter(|n| crate::room_link::is_patch_file(Path::new(n)))
-        .collect();
+    let (mut archive, patches) = open_patches(zip)?;
     let entry = match patches.as_slice() {
-        [only] => *only,
-        _ => patches
-            .iter()
-            .copied()
-            .find(|n| is_patch_for(n.as_str(), name))
-            .ok_or_else(|| NO_PATCH.to_string())?,
+        [only] => only.clone(),
+        _ => patch_for(&patches, name)?.ok_or_else(|| NO_PATCH.to_string())?,
     };
+    write_member(&mut archive, &entry, folder)
+}
+
+// friends:
+/// Copies the patch file the shuffle made for player `name` (a friend) into `folder`; `None`
+/// when their game needs none. Never guesses: two matching files is an error.
+pub(crate) fn extract_patch_for(
+    zip: &Path,
+    folder: &Path,
+    name: &str,
+) -> Result<Option<PathBuf>, String> {
+    let (mut archive, patches) = open_patches(zip)?;
+    match patch_for(&patches, name)? {
+        Some(entry) => write_member(&mut archive, &entry, folder).map(Some),
+        None => Ok(None),
+    }
+}
+
+type Archive = zip::ZipArchive<fs::File>;
+
+/// The zip, and the names of its patch files.
+fn open_patches(zip: &Path) -> Result<(Archive, Vec<String>), String> {
+    let file = fs::File::open(zip).map_err(|_| UNREADABLE.to_string())?;
+    let archive = zip::ZipArchive::new(file).map_err(|_| UNREADABLE.to_string())?;
+    let patches = archive
+        .file_names()
+        .filter(|n| crate::room_link::is_patch_file(Path::new(n)))
+        .map(str::to_string)
+        .collect();
+    Ok((archive, patches))
+}
+
+/// The one patch file for `name`; an error when more than one matches.
+fn patch_for(patches: &[String], name: &str) -> Result<Option<String>, String> {
+    let mut found = patches.iter().filter(|n| is_patch_for(n, name));
+    match (found.next(), found.next()) {
+        (Some(_), Some(_)) => Err(SAME_NAMES.to_string()),
+        (one, _) => Ok(one.cloned()),
+    }
+}
+
+/// Writes zip member `entry` into `folder` under its own last name component. A plain file
+/// already there is reused; anything else there (a link) is replaced, never written through:
+/// the bytes go to a new temporary file that is renamed into place.
+fn write_member(archive: &mut Archive, entry: &str, folder: &Path) -> Result<PathBuf, String> {
     let file_name = Path::new(entry)
         .file_name()
         .ok_or_else(|| NO_PATCH.to_string())?;
     let target = folder.join(file_name);
-    if target.exists() {
+    if fs::symlink_metadata(&target).is_ok_and(|m| m.file_type().is_file()) {
         return Ok(target);
     }
     let mut member = archive.by_name(entry).map_err(|_| UNREADABLE.to_string())?;
@@ -259,22 +298,36 @@ pub(crate) fn extract_patch(zip: &Path, folder: &Path, name: &str) -> Result<Pat
         .read_to_end(&mut bytes)
         .map_err(|_| UNREADABLE.to_string())?;
     fs::create_dir_all(folder).map_err(|_| NOT_WRITTEN.to_string())?;
-    fs::write(&target, bytes).map_err(|_| NOT_WRITTEN.to_string())?;
+    let temp = folder.join(format!("{INCOMING}{}", uuid::Uuid::new_v4().simple()));
+    let written = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)
+        .and_then(|mut f| f.write_all(&bytes).and_then(|_| f.sync_all()))
+        .and_then(|_| fs::rename(&temp, &target));
+    if written.is_err() {
+        let _ = fs::remove_file(&temp);
+        return Err(NOT_WRITTEN.to_string());
+    }
     Ok(target)
 }
 
-/// Whether a patch file's stem is `AP_<digits>_P<digits>_<safe>`, where `safe` is `name` as
-/// Archipelago writes it into a file name: `<>:"/\|?*` dropped, spaces as `_`.
+/// A name as Archipelago writes it into a file name: `<>:"/\|?*` dropped, spaces as `_`. Two
+/// players whose names give the same file name can't be told apart by their files.
+pub(crate) fn file_safe(name: &str) -> String {
+    name.chars()
+        .filter(|c| !"<>:\"/\\|?*".contains(*c))
+        .map(|c| if c == ' ' { '_' } else { c })
+        .collect()
+}
+
+/// Whether a patch file's stem is `AP_<digits>_P<digits>_<file_safe(name)>`.
 fn is_patch_for(entry: &str, name: &str) -> bool {
     fn digits(s: &str) -> Option<&str> {
         let n = s.bytes().take_while(u8::is_ascii_digit).count();
         (n > 0).then(|| &s[n..])
     }
-    let safe: String = name
-        .chars()
-        .filter(|c| !"<>:\"/\\|?*".contains(*c))
-        .map(|c| if c == ' ' { '_' } else { c })
-        .collect();
+    let safe = file_safe(name);
     let stem = Path::new(entry)
         .file_stem()
         .and_then(|s| s.to_str())
@@ -285,6 +338,19 @@ fn is_patch_for(entry: &str, name: &str) -> bool {
         .and_then(digits)
         .and_then(|rest| rest.strip_prefix('_'))
         .is_some_and(|rest| rest == safe)
+}
+
+// friends:
+/// Deletes `path` only when it sits directly in `folder`, so a games.json edited by hand can
+/// never point a delete elsewhere. A link there is removed, never what it points to.
+pub(crate) fn remove_own(folder: &Path, path: &Path) {
+    let inside = path.file_name().is_some()
+        && path.parent().is_some_and(|parent| {
+            matches!((fs::canonicalize(parent), fs::canonicalize(folder)), (Ok(a), Ok(b)) if a == b)
+        });
+    if inside {
+        let _ = fs::remove_file(path);
+    }
 }
 
 // friends:
@@ -699,5 +765,98 @@ mod tests {
             extract_patch(&zip, &dir.join("none"), "Sam"),
             Err(NO_PATCH.to_string())
         );
+    }
+
+    // friends: review fixes.
+    #[test]
+    fn names_that_give_the_same_file_name_are_told_apart_by_file_safe() {
+        assert_eq!(file_safe("Bob?"), file_safe("Bob"));
+        assert_eq!(file_safe("A B"), file_safe("A_B"));
+        assert_ne!(file_safe("Bob"), file_safe("Rob"));
+    }
+
+    #[test]
+    fn extract_patch_refuses_to_guess_between_two_matching_files() {
+        let dir = temp_dir("games-patch-ambiguous");
+        let zip = dir.join("AP_1.zip");
+        let bytes = zip_with_entries(&[
+            ("AP_1_P1_Bob.apemerald", b"friend"),
+            ("AP_1_P2_Bob.apemerald", b"mine"),
+        ]);
+        fs::write(&zip, bytes).unwrap();
+        let folder = dir.join("g");
+        assert_eq!(
+            extract_patch(&zip, &folder, "Bob"),
+            Err(SAME_NAMES.to_string())
+        );
+        assert_eq!(
+            extract_patch_for(&zip, &folder, "Bob?"),
+            Err(SAME_NAMES.to_string())
+        );
+        assert!(!folder.exists());
+    }
+
+    #[test]
+    fn extract_patch_for_gives_a_friends_file_or_none() {
+        let dir = temp_dir("games-patch-friend");
+        let zip = dir.join("AP_1.zip");
+        let bytes = zip_with_entries(&[
+            ("AP_1_P1_Ash.apemerald", b"mine"),
+            ("AP_1_P2_Mara_Lee.aplttp", b"hers"),
+        ]);
+        fs::write(&zip, bytes).unwrap();
+        let folder = dir.join("g");
+        let hers = extract_patch_for(&zip, &folder, "Mara Lee")
+            .unwrap()
+            .unwrap();
+        assert_eq!(fs::read(&hers).unwrap(), b"hers");
+        assert_eq!(extract_patch_for(&zip, &folder, "Sam").unwrap(), None);
+        let names: Vec<String> = fs::read_dir(&folder)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            names,
+            ["AP_1_P2_Mara_Lee.aplttp"],
+            "no temporary file is left"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn extract_patch_never_writes_through_a_link() {
+        let dir = temp_dir("games-patch-link");
+        let zip = dir.join("AP_1.zip");
+        fs::write(
+            &zip,
+            zip_with_entries(&[("AP_1_P1_Ash.apemerald", b"patch")]),
+        )
+        .unwrap();
+        let folder = dir.join("g");
+        fs::create_dir_all(&folder).unwrap();
+        let outside = dir.join("outside.txt");
+        fs::write(&outside, "keep").unwrap();
+        std::os::unix::fs::symlink(&outside, folder.join("AP_1_P1_Ash.apemerald")).unwrap();
+        let patch = extract_patch(&zip, &folder, "Ash").unwrap();
+        assert_eq!(fs::read(&outside).unwrap(), b"keep");
+        assert!(fs::symlink_metadata(&patch).unwrap().file_type().is_file());
+        assert_eq!(fs::read(&patch).unwrap(), b"patch");
+    }
+
+    #[test]
+    fn remove_own_deletes_only_inside_the_folder() {
+        let dir = temp_dir("games-remove-own");
+        let folder = dir.join("games").join("1");
+        fs::create_dir_all(&folder).unwrap();
+        let inside = folder.join("AP_1.zip");
+        let outside = dir.join("AP_2.zip");
+        fs::write(&inside, "z").unwrap();
+        fs::write(&outside, "z").unwrap();
+        remove_own(&folder, &outside);
+        remove_own(&folder, &folder.join("..").join("..").join("AP_2.zip"));
+        assert!(outside.exists());
+        remove_own(&folder, &inside);
+        assert!(!inside.exists());
     }
 }

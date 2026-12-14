@@ -931,6 +931,17 @@ pub struct SavedGame {
 pub struct Friend {
     pub name: String,
     pub game: String,
+    /// Their kept file is gone from this computer: add it again, or remove them.
+    pub missing: bool,
+}
+
+/// The file the shuffle made for a friend whose game needs one, when the game runs on this
+/// computer. `path` is in the game's own folder, for "Show in folder".
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FriendFile {
+    pub name: String,
+    pub path: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -959,6 +970,9 @@ pub enum StartFix {
     Password,
     /// A joined ROM game needs the file the friend sent: `game_add_file`.
     ChooseFile,
+    // friends:
+    /// A friend's file is missing: back to Invite, where they can be added again or removed.
+    Invite,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1026,6 +1040,8 @@ pub struct StartView {
     // friends:
     /// The one link to send everyone, once a game with friends is online.
     pub invite: Option<String>,
+    /// On this computer: the files to send the friends whose games need one.
+    pub friend_files: Vec<FriendFile>,
 }
 
 #[cfg(test)]

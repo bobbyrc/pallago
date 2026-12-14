@@ -771,7 +771,15 @@ export type GameStart = { kind: "rom" } | { kind: "recipe"; id: string };
 
 // friends:
 /** A friend in a game set up here, as its "Who's in" list shows them. */
-export interface Friend { name: string; game: string }
+export interface Friend {
+  name: string;
+  game: string;
+  /** Their kept file is gone from this computer: add it again, or remove them. */
+  missing: boolean;
+}
+
+/** On this computer: the file one friend's game needs, pulled out of the shuffle. */
+export interface FriendFile { name: string; path: string }
 
 /** One game pallago remembers, as Home's Continue lists it. */
 export interface SavedGame {
@@ -807,7 +815,9 @@ export type StartStep = "shuffle" | "room" | "setUp" | "launch";
 /** The one action that fixes a failed step. */
 export type StartFix = "retry" | "chooseFolder" | "checklist" | "forget"
   // invited:
-  | "password" | "chooseFile";
+  | "password" | "chooseFile"
+  // friends: a friend's file is missing; back to Invite, where they are shown.
+  | "invite";
 
 export interface StartStepView {
   step: StartStep;
@@ -855,4 +865,6 @@ export interface StartView {
   // friends:
   /** The one link to send everyone, once a game with friends is online. */
   invite: string | null;
+  /** On this computer: the files to send the friends whose games need one. */
+  friendFiles: FriendFile[];
 }

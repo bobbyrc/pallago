@@ -809,12 +809,12 @@ export class Fake {
         if (base.toLowerCase().includes("kirby")) {
           throw new Error("This file is for Kirby's Dream Land, which pallago doesn't have yet. Add Kirby's Dream Land in Community games (under Advanced), then add the file again.");
         }
-        const friend: Friend = { name: base, game: FRIEND_GAMES[base] ?? "Pokemon Emerald" };
-        const taken = [saved.name, ...(saved.friends ?? []).map((f) => f.name)];
+        const friend: Friend = { name: base, game: FRIEND_GAMES[base] ?? "Pokemon Emerald", missing: false };
+        const taken = [saved.name, ...(saved.friends ?? []).filter((f) => !f.missing).map((f) => f.name)];
         if (taken.some((n) => n.toLowerCase() === base.toLowerCase())) {
           throw new Error(`${base} is already in this game. Each player needs their own name: ask your friend to make the file again with another name.`);
         }
-        fake.putGame({ ...saved, friends: [...(saved.friends ?? []), friend] });
+        fake.putGame({ ...saved, friends: [...(saved.friends ?? []).filter((f) => f.name !== base), friend] });
         return fake.savedCopy(fake.savedGames.find((g) => g.id === id)!);
       },
       async friendsRemove(id, name) {
@@ -1091,6 +1091,10 @@ export class Fake {
       this.setStep("shuffle", { state: { kind: "running" } });
       await this.wait(2, "shuffle");
       if (!live()) return;
+      // friends: a friend's kept file is gone.
+      if (game.friends?.some((f) => f.missing)) {
+        return this.failStep("shuffle", "A friend's file is missing from this computer. Remove them and add their file again.", "invite");
+      }
       if (this.firstTime("startFail")) {
         return this.failStep("shuffle", `Couldn't shuffle the game: one of ${title}'s settings has a value it doesn't accept.`, "retry");
       }
@@ -1108,6 +1112,12 @@ export class Fake {
       this.setStart({ details: { address, slot: player, password: "", seed: "48213207" } });
       // friends: a game with friends is online for them to join.
       if (game.friends !== null) this.setStart({ invite: game.website ? "https://archipelago.gg/room/aBcD123" : "192.168.1.20:38281" });
+      // friends: on this computer, the file each friend's ROM game needs.
+      if (game.friends !== null && !game.website) {
+        const friendFiles = game.friends.filter((f) => f.game !== "Stardew Valley")
+          .map((f) => ({ name: f.name, path: `/home/player/.local/share/pallago/games/${game.id}/AP_48213207_P2_${f.name}.aplttp` }));
+        this.setStart({ friendFiles });
+      }
       this.connect(title, player, address);
     }
 
@@ -1601,13 +1611,17 @@ function initialGames(scenario: string, nowMs: number): SavedGame[] {
     friends: null, collecting: false, website: false,
   };
   // friends: one game with two friends in its "Who's in" list, still collecting or already played.
-  if (scenario === "friendsCollecting" || scenario === "friendsPlayed") {
+  if (scenario === "friendsCollecting" || scenario === "friendsPlayed" || scenario === "friendsMissing") {
     const played = scenario === "friendsPlayed";
     return [{
       id: "g1", game: "Stardew Valley", start: { kind: "recipe", id: RECIPE_ID }, name: "Ash",
       createdMs: nowMs - 3_600_000, playedMs: played ? nowMs - 86_400_000 : null, done: played ? 12 : 0, total: played ? 80 : 0,
       starting: false, joined: false,
-      friends: [{ name: "Mara", game: "A Link to the Past" }, { name: "Sam", game: "Pokemon Emerald" }],
+      friends: [
+        { name: "Mara", game: "A Link to the Past", missing: false },
+        // friends: Sam's kept file is gone, so the start sends the player back to Invite.
+        { name: "Sam", game: "Pokemon Emerald", missing: scenario === "friendsMissing" },
+      ],
       collecting: !played, website: played,
     }];
   }
@@ -1641,5 +1655,5 @@ function freshStart(game: SavedGame): StartView {
   ];
   // invited: a joined game has no shuffle, and its first step joins the friend's game.
   if (game.joined) steps.splice(0, 2, step("room", "Joining your friend's game", `pallago connects you as ${game.name}.`));
-  return { gameId: game.id, game: game.game, running: true, done: false, ask: null, details: null, inGame: null, steps, invite: null };
+  return { gameId: game.id, game: game.game, running: true, done: false, ask: null, details: null, inGame: null, steps, invite: null, friendFiles: [] };
 }

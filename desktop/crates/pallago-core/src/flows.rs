@@ -4,9 +4,9 @@
 
 use super::{App, Inner, JOIN_POLL, lock, now_ms};
 use crate::api::{
-    ConnectionStatus, Event, GameDetails, GameStart, HostPhase, HostPlayer, HostRoute, HostedGame,
-    InGameStep, RecipeStatus, RoomLookup, SavedGame, StartAsk, StartFix, StartStep, StartStepView,
-    StartView, StepState,
+    ConnectionStatus, Event, FriendFile, GameDetails, GameStart, HostPhase, HostPlayer, HostRoute,
+    HostedGame, InGameStep, RecipeStatus, RoomLookup, SavedGame, StartAsk, StartFix, StartStep,
+    StartStepView, StartView, StepState,
 };
 use crate::catalog;
 use crate::games::{self, FriendRecord, GameRecord};
@@ -133,24 +133,33 @@ fn friend_player(
     if let Some(problem) = catalog::player_name_problem(&player.name) {
         return Err(format!("pallago can't use that file. {problem}"));
     }
-    if name_taken(&player.name, own, friends) {
-        return Err(friend_duplicate(&player.name));
+    if let Some(other) = name_clash(&player.name, own, friends) {
+        return Err(friend_duplicate(&player.name, other));
     }
     Ok((player.name, player.game))
 }
 
-fn friend_duplicate(name: &str) -> String {
-    format!(
-        "{name} is already in this game. Each player needs their own name: ask your friend to make the file again with another name."
-    )
+fn friend_duplicate(name: &str, other: &str) -> String {
+    if name.to_lowercase() == other.to_lowercase() {
+        format!(
+            "{name} is already in this game. Each player needs their own name: ask your friend to make the file again with another name."
+        )
+    } else {
+        format!(
+            "{name} is too close to {other}: two players would have the same name. Ask your friend to make the file again with another name."
+        )
+    }
 }
 
-/// Whether `name` is the player's own name or a friend's, ignoring case.
-fn name_taken(name: &str, own: &str, friends: &[FriendRecord]) -> bool {
-    let wanted = name.to_lowercase();
+/// Who in the game `name` can't be told apart from: the player or a friend with the same name
+/// ignoring case, or one whose name gives the same file name (the shuffle names each player's
+/// file after them, so "Bob?" and "Bob" would get the same one).
+fn name_clash<'a>(name: &str, own: &'a str, friends: &'a [FriendRecord]) -> Option<&'a str> {
+    let key = |n: &str| games::file_safe(n).to_lowercase();
+    let wanted = key(name);
     std::iter::once(own)
         .chain(friends.iter().map(|f| f.name.as_str()))
-        .any(|n| n.to_lowercase() == wanted)
+        .find(|n| key(n) == wanted)
 }
 
 // friends: the fields of host.py's `inspect` line that pallago reads.
@@ -278,6 +287,7 @@ fn new_view(record: &GameRecord) -> StartView {
         in_game: None,
         // friends:
         invite: None,
+        friend_files: Vec::new(),
     }
 }
 
@@ -421,8 +431,25 @@ impl App {
             .map(|v| v.game_id.clone());
         games::sorted(self.inner.load_games())
             .iter()
-            .map(|g| g.view(running.as_deref() == Some(g.id.as_str())))
+            .map(|g| self.listed(g, running.as_deref() == Some(g.id.as_str())))
             .collect()
+    }
+
+    /// friends: game `g` as the screens list it, with each friend whose kept file is gone marked,
+    /// while the game's players can still change.
+    fn listed(&self, g: &GameRecord, starting: bool) -> SavedGame {
+        let mut view = g.view(starting);
+        if let (true, Ok(folder), Some(shown), Some(kept)) = (
+            g.collecting(),
+            games::folder(&self.inner.data_dir, &g.id),
+            view.friends.as_mut(),
+            g.friends.as_ref(),
+        ) {
+            for (friend, record) in shown.iter_mut().zip(kept) {
+                friend.missing = games::friend_file(&folder, &record.file).is_none();
+            }
+        }
+        view
     }
 
     pub(super) async fn flows_game_new(
@@ -772,8 +799,9 @@ impl App {
             .flatten();
         games::save(&path, &list).map_err(|e| format!("Couldn't save the game: {e}"))?;
         drop(writing);
-        if let Some(zip) = stale {
-            let _ = fs::remove_file(zip);
+        // friends: only a file in the game's own folder is deleted; a hand-edited path is left.
+        if let (Some(zip), Ok(folder)) = (stale, games::folder(&self.inner.data_dir, id)) {
+            games::remove_own(&folder, &zip);
         }
         Ok(())
     }
@@ -801,7 +829,7 @@ impl App {
             .load_games()
             .into_iter()
             .find(|g| g.id == id)
-            .map(|g| g.view(starting))
+            .map(|g| self.listed(&g, starting))
             .ok_or_else(|| FRIEND_GAME_UNKNOWN.to_string())
     }
 
@@ -831,8 +859,15 @@ impl App {
         // The copy is what gets checked and kept: the friend's own file is never touched.
         let temp = games::friend_copy(Path::new(&path), &folder)?;
         let line = self.inner.host.inspect_alone(&temp).await;
-        let friends = record.friends.as_deref().unwrap_or_default();
-        let (name, game) = match friend_player(line, &record.name, friends) {
+        // A friend whose kept file has gone missing may be added again under the same name.
+        let present: Vec<FriendRecord> = record
+            .friends
+            .iter()
+            .flatten()
+            .filter(|f| games::friend_file(&folder, &f.file).is_some())
+            .cloned()
+            .collect();
+        let (name, game) = match friend_player(line, &record.name, &present) {
             Ok(player) => player,
             Err(message) => {
                 let _ = fs::remove_file(&temp);
@@ -846,11 +881,18 @@ impl App {
             file: file.clone(),
         };
         // Checked again under the lock: another add may have taken the name meanwhile.
+        let kept_in = folder.clone();
         let added = self.edit_collecting(&id, move |game| {
             let own = game.name.clone();
             let friends = game.friends.get_or_insert_with(Vec::new);
-            if name_taken(&name, &own, friends.as_slice()) {
-                return Err(friend_duplicate(&name));
+            // friends: the entry of a friend whose file went missing gives way to the new file.
+            let key = games::file_safe(&name).to_lowercase();
+            friends.retain(|f| {
+                games::file_safe(&f.name).to_lowercase() != key
+                    || games::friend_file(&kept_in, &f.file).is_some()
+            });
+            if let Some(other) = name_clash(&name, &own, friends.as_slice()) {
+                return Err(friend_duplicate(&name, other));
             }
             friends.push(kept);
             Ok(true)
@@ -1076,6 +1118,20 @@ impl App {
         let address = match remote {
             Some((target, owner)) => {
                 let friends = record.friends.is_some();
+                // friends: the shuffled game this computer patches from is gone, so no step after
+                // finding the room could work.
+                if owner
+                    && record.start == GameStart::Rom
+                    && !record.zip.as_ref().is_some_and(|zip| zip.exists())
+                {
+                    let message = FILES_MISSING.to_string();
+                    return Err(self.flows_fail(
+                        mine,
+                        StartStep::Shuffle,
+                        message,
+                        StartFix::Forget,
+                    ));
+                }
                 if friends {
                     self.inner.flows_view(mine, |v| {
                         set_step(v, StartStep::Shuffle, StepState::Done, None)
@@ -1089,8 +1145,11 @@ impl App {
                 address
             }
             None => {
-                self.flows_hosted(id, mine, &mut record, &folder, &yaml)
-                    .await?
+                let address = self
+                    .flows_hosted(id, mine, &mut record, &folder, &yaml)
+                    .await?;
+                self.flows_friend_files(mine, &record, &folder);
+                address
             }
         };
 
@@ -1315,7 +1374,8 @@ impl App {
                 let message = format!("Couldn't save the game: {e}");
                 return Err(self.flows_fail(mine, StartStep::Shuffle, message, StartFix::Retry));
             }
-            let _ = fs::remove_file(stale);
+            // friends: only a file in the game's own folder is deleted; a hand-edited path is left.
+            games::remove_own(folder, &stale);
         }
         // A game shuffled before is never shuffled again: that would throw its progress away.
         if record.zip.as_ref().is_some_and(|zip| !zip.exists()) {
@@ -1376,7 +1436,7 @@ impl App {
                                 mine,
                                 StartStep::Shuffle,
                                 message,
-                                StartFix::Retry,
+                                StartFix::Invite,
                             ));
                         }
                     }
@@ -1543,6 +1603,29 @@ impl App {
             return Err(self.flows_fail(mine, StartStep::SetUp, message, StartFix::Checklist));
         }
         Ok(())
+    }
+
+    /// friends: on this computer, pulls out of the shuffled game the file each friend's game needs
+    /// and lists it for the start screen. A friend whose file can't be pulled is left off the list.
+    fn flows_friend_files(&self, mine: u64, record: &GameRecord, folder: &Path) {
+        // On archipelago.gg, friends get their files from the link.
+        let (false, Some(friends), Some(zip)) =
+            (record.website, record.friends.as_ref(), record.zip.as_ref())
+        else {
+            return;
+        };
+        let mut files = Vec::new();
+        for friend in friends {
+            match games::extract_patch_for(zip, folder, &friend.name) {
+                Ok(Some(path)) => files.push(FriendFile {
+                    name: friend.name.clone(),
+                    path: path.to_string_lossy().into_owned(),
+                }),
+                Ok(None) => {}
+                Err(e) => eprintln!("pallago: couldn't pull a friend's file out: {e}"),
+            }
+        }
+        self.inner.flows_view(mine, |v| v.friend_files = files);
     }
 
     /// The ROM game's patch file in its folder: pulled from the shuffled game when pallago

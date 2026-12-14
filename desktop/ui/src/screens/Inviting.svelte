@@ -146,7 +146,9 @@
         {#each game.friends ?? [] as friend (friend.name)}
           <li class="person">
             <span class="pair-join"><Tile size={30} radius={10}><Icon name="people" size={13} /></Tile></span>
-            <span class="who-text"><b>{friend.name}</b><small class="muted">{friend.game}</small></span>
+            <span class="who-text"><b>{friend.name}</b>
+              {#if friend.missing}<small class="missing">Their file is missing from this computer. Add it again, or remove them.</small>
+              {:else}<small class="muted">{friend.game}</small>{/if}</span>
             <button class="plain remove" aria-label="Remove {friend.name}" onclick={() => remove(friend.name)}>
               <Icon name="xmarkCircle" size={18} />
             </button>
@@ -224,6 +226,7 @@
   .who-text small { font-size: 12px; }
   .remove { color: var(--muted); display: grid; place-items: center; }
   .remove:hover { color: var(--hint); }
+  .missing { color: var(--hint); }
   .drop {
     display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; padding: 14px 12px;
     text-align: center; border: 1.5px dashed color-mix(in srgb, var(--accent) 50%, transparent); border-radius: 10px;

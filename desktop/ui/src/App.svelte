@@ -203,7 +203,8 @@
         <PlayAlone {backend} {shell} forFriend onDone={() => (destination = { kind: "invited", file: null })}
           onStarted={() => {}} onLibrary={() => (destination = { kind: "library" })} />
       {:else if destination.kind === "starting"}
-        <Starting {backend} {shell} id={destination.id} fromSolo={destination.fromSolo} onDone={back} onTracker={() => (destination = null)} labels={destination.labels} />
+        <Starting {backend} {shell} id={destination.id} fromSolo={destination.fromSolo} onDone={back} onTracker={() => (destination = null)} labels={destination.labels}
+          onInvite={(id) => (destination = { kind: "inviting", id })} /><!-- friends: onInvite -->
       <!-- friends: -->
       {:else if destination.kind === "friends"}
         <FriendsFork onDone={back} onSetUp={() => (destination = { kind: "friendsPick" })}
