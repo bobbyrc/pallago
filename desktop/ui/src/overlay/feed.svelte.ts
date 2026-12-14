@@ -15,11 +15,18 @@ export class Feed {
   recap = $state(false);
   preview = $state(false);
   private itemHandlers = new Set<(item: FeedItem) => void>();
+  private snapshotHandlers = new Set<() => void>();
 
   /** Called for each item event; returns an unsubscribe function. */
   onItem(handler: (item: FeedItem) => void) {
     this.itemHandlers.add(handler);
     return () => this.itemHandlers.delete(handler);
+  }
+
+  /** Called after each snapshot, which replaces the room: pages drop what earlier items left on screen. */
+  onSnapshot(handler: () => void) {
+    this.snapshotHandlers.add(handler);
+    return () => this.snapshotHandlers.delete(handler);
   }
 
   /** Applies one event as the server named it. Payloads of another version are ignored. */
@@ -32,6 +39,7 @@ export class Feed {
           live: true, connected: s.connected, ownSlot: s.ownSlot, players: s.players,
           stuck: s.stuck, stats: s.stats, recap: s.recap, preview: s.preview,
         });
+        for (const h of this.snapshotHandlers) h();
         break;
       }
       case "item":

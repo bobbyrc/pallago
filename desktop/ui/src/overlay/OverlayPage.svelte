@@ -55,12 +55,21 @@
         later(PULSE_MS, () => (pulsing = new Set([...pulsing].filter((s) => s !== item.sender))));
       }
     });
+    const stopSnapshots = feed.onSnapshot(() => {
+      queue.clear();
+      for (const t of timers) clearTimeout(t);
+      timers.clear();
+      voyages = [];
+      pulsing = new Set();
+      latest = null;
+    });
     const tick = setInterval(() => (clock = now()), 1000);
     const fit = () => (scale = Math.min(innerWidth / size.width, innerHeight / size.height));
     fit();
     addEventListener("resize", fit);
     return () => {
       stopItems();
+      stopSnapshots();
       queue.dispose();
       clearInterval(tick);
       for (const t of timers) clearTimeout(t);

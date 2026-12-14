@@ -174,6 +174,20 @@ describe("plain widgets", () => {
     expect(screen.getByText("★ Jun → Sam · Morph Ball")).toBeTruthy();
   });
 
+  it("a new snapshot clears the cards and the map's latest item, so Preview's items don't outlive it", async () => {
+    const cards = page("cards");
+    cards.send(item("Hookshot"));
+    expect(await screen.findByText("Hookshot")).toBeTruthy();
+    cards.feed.apply("snapshot", { v: 1, ...room });
+    await waitFor(() => expect(screen.queryByText("Hookshot")).toBeNull());
+    cleanup();
+    const map = page("map");
+    map.send(item("Morph Ball"));
+    expect(await screen.findByText("★ Jun → Sam · Morph Ball")).toBeTruthy();
+    map.feed.apply("snapshot", { v: 1, ...room });
+    await waitFor(() => expect(screen.queryByText(/Morph Ball/)).toBeNull());
+  });
+
   it("the stuck meter shows the time and what the streamer waits for", async () => {
     page("stuck");
     expect(await screen.findByText("Stuck for 4:12")).toBeTruthy();

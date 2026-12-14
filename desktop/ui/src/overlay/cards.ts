@@ -67,6 +67,14 @@ export class CardQueue {
     this.timers.clear();
   }
 
+  /** Takes every card off screen and out of the queue. */
+  clear() {
+    this.dispose();
+    this.waiting = [];
+    this.visible = [];
+    this.onChange(this.visible);
+  }
+
   private show(card: Card) {
     this.visible = [...this.visible, card];
     const t = this.clock.set(() => {
