@@ -106,7 +106,7 @@
             </span>
             <div class="text">
               <b class="name">{g.game}</b>
-              <span class="meta muted">{g.starting ? "Starting…" : `By myself · ${relativeTime(g.playedMs ?? g.createdMs, Date.now())}`}</span>
+              <span class="meta muted">{g.starting ? "Starting…" : `${g.joined ? "With friends" : "By myself"} · ${relativeTime(g.playedMs ?? g.createdMs, Date.now())}`}</span>
             </div>
             {#if g.total > 0}
               <div class="progress"><ProgressBar done={g.done} total={g.total} /></div>

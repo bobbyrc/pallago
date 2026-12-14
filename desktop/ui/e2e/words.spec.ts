@@ -1,6 +1,6 @@
 // The main path speaks of games, not Archipelago's machinery: no player files, YAMLs, rooms, slots, seeds or patches.
 import { expect, test, type Page } from "@playwright/test";
-import { soloStart } from "./states";
+import { invitePaste, soloStart, states } from "./states";
 
 const BANNED = /\b(player files?|yaml|rooms?|slots?|seeds?|patch(es)?|hosts?|hosting)\b/i;
 
@@ -85,4 +85,23 @@ test("Pokemon Emerald, picked to done, says no machinery words", async ({ page }
   await expect(page.getByRole("button", { name: "Open the tracker" })).toBeEnabled();
   await expectPlainWords(page);
   await expect(page.locator(".title-bar > span")).toHaveText("pallago");
+});
+
+// invited: every state of "I was invited", the file for a friend, and a joined game on Home and Continue.
+for (const state of states.filter((s) => /^(invited|no-link|home-with-friends|continue-gone)/.test(s.name))) {
+  test(`${state.name} says no machinery words`, async ({ page }) => {
+    await open(page, state.query);
+    await state.reach?.(page);
+    await expectPlainWords(page);
+  });
+}
+
+test("a joined game asking for the friend's file says no machinery words", async ({ page }) => {
+  await open(page, "screen=invited");
+  await invitePaste(page);
+  await page.getByRole("radio", { name: /Mara/ }).check();
+  await page.getByRole("button", { name: "Join" }).click();
+  await page.getByRole("button", { name: "Choose the file…" }).click();
+  await expect(page.getByRole("button", { name: "Open the tracker" })).toBeEnabled();
+  await expectPlainWords(page);
 });

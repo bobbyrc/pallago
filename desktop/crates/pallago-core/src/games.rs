@@ -36,6 +36,10 @@ pub(crate) struct GameRecord {
     /// The port its room last ran on.
     #[serde(default)]
     pub port: Option<u16>,
+    // invited:
+    /// The link or address of the room someone else runs; `None` when pallago runs it here.
+    #[serde(default)]
+    pub joined: Option<String>,
 }
 
 impl GameRecord {
@@ -50,6 +54,7 @@ impl GameRecord {
             done: self.done,
             total: self.total,
             starting,
+            joined: self.joined.is_some(),
         }
     }
 }
@@ -115,6 +120,35 @@ pub(crate) fn seed(zip: &Path) -> String {
         .unwrap_or_default()
 }
 
+// invited:
+/// The patch file kept in the game's folder, if there is one.
+pub(crate) fn kept_patch(folder: &Path) -> Option<PathBuf> {
+    let mut found: Vec<PathBuf> = fs::read_dir(folder)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file() && crate::room_link::is_patch_file(path))
+        .collect();
+    found.sort();
+    found.into_iter().next()
+}
+
+/// Copies a friend's patch file into the game's folder, in place of any kept before. The name
+/// is the file's own last component, so it stays inside `folder`.
+pub(crate) fn keep_patch(source: &Path, folder: &Path) -> Result<PathBuf, String> {
+    let name = source
+        .file_name()
+        .filter(|_| crate::room_link::is_patch_file(source))
+        .ok_or_else(|| "pallago can't use that file here.".to_string())?;
+    fs::create_dir_all(folder).map_err(|_| NOT_WRITTEN.to_string())?;
+    while let Some(old) = kept_patch(folder) {
+        fs::remove_file(old).map_err(|_| NOT_WRITTEN.to_string())?;
+    }
+    let target = folder.join(name);
+    fs::copy(source, &target).map_err(|_| "pallago couldn't read that file.".to_string())?;
+    Ok(target)
+}
+
 /// Copies the game's patch file out of the zip into `folder`; an existing copy is reused.
 pub(crate) fn extract_patch(zip: &Path, folder: &Path) -> Result<PathBuf, String> {
     let file = fs::File::open(zip).map_err(|_| UNREADABLE.to_string())?;
@@ -160,6 +194,7 @@ mod tests {
             zip: None,
             password: String::new(),
             port: None,
+            joined: None,
         }
     }
 
@@ -185,6 +220,7 @@ mod tests {
             zip: Some(PathBuf::from("/g/AP_1.zip")),
             password: "pw".into(),
             port: Some(38281),
+            joined: Some("https://archipelago.gg/room/abc".into()),
             played_ms: Some(5),
             done: 2,
             total: 7,
@@ -256,6 +292,37 @@ mod tests {
         let patch = extract_patch(&zip, &folder).unwrap();
         assert_eq!(patch, folder.join("AP_4711_P1_Bridge.apemerald"));
         assert_eq!(fs::read(&patch).unwrap(), b"patch");
+    }
+
+    // invited:
+    #[test]
+    fn keep_patch_replaces_the_kept_file_and_ignores_others() {
+        let dir = temp_dir("games-keep-patch");
+        let folder = dir.join("games").join("1");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("player.yaml"), "x").unwrap();
+        fs::write(folder.join("old.apemerald"), "old").unwrap();
+        let source = dir.join("AP_9_P2_Mara.apemerald");
+        fs::write(&source, "new").unwrap();
+        let kept = keep_patch(&source, &folder).unwrap();
+        assert_eq!(kept, folder.join("AP_9_P2_Mara.apemerald"));
+        assert_eq!(kept_patch(&folder), Some(kept));
+        assert!(!folder.join("old.apemerald").exists());
+        assert!(folder.join("player.yaml").exists());
+        assert!(keep_patch(&dir.join("notes.txt"), &folder).is_err());
+        assert_eq!(kept_patch(&dir.join("nowhere")), None);
+    }
+
+    #[test]
+    fn a_record_from_before_joined_games_loads_as_hosted_here() {
+        let dir = temp_dir("games-old-record");
+        let path = dir.join("games.json");
+        fs::write(
+            &path,
+            r#"[{"id":"a","game":"G","start":{"kind":"rom"},"name":"N","createdMs":1}]"#,
+        )
+        .unwrap();
+        assert_eq!(load(&path)[0].joined, None);
     }
 
     #[test]

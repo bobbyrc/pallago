@@ -195,3 +195,47 @@ test("open Twitch from the tracker, start a prediction and go back", async ({ pa
   await page.keyboard.press("Enter");
   await expect(page.getByText(/^Betting, \d+ s left$/)).toBeVisible();
 });
+
+// invited: paste a link, pick a player, allow and open the tracker; then the file for a friend, all without a pointer.
+test("I was invited, from Home to the tracker", async ({ page }) => {
+  await page.goto("/?delay=20");
+  await tabTo(page, page.getByRole("button", { name: /I was invited/ }));
+  await page.keyboard.press("Enter");
+  await tabTo(page, page.getByLabel("Link from your friend"));
+  await page.keyboard.type("https://archipelago.gg/room/aBcD123");
+  await page.keyboard.press("Enter");
+  const bridge = page.getByRole("radio", { name: /Bridge/ });
+  await tabTo(page, bridge);
+  await page.keyboard.press("Space");
+  await expect(bridge).toBeChecked();
+  await tabTo(page, page.getByRole("button", { name: "Join" }));
+  await page.keyboard.press("Enter");
+  const allow = page.getByRole("button", { name: "Allow and continue" });
+  await expect(allow).toBeVisible();
+  await tabTo(page, allow);
+  await page.keyboard.press("Enter");
+  const open = page.getByRole("button", { name: "Open the tracker" });
+  await expect(open).toBeEnabled();
+  await tabTo(page, open);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: /of 194 checks/ })).toBeVisible();
+});
+
+test("I don't have a link yet, to the file for a friend", async ({ page }) => {
+  await page.goto("/?screen=invited&delay=20");
+  await tabTo(page, page.getByRole("button", { name: "Pick my game" }));
+  await page.keyboard.press("Enter");
+  const stardew = page.getByRole("radio", { name: /Stardew Valley/ });
+  await tabTo(page, stardew);
+  await page.keyboard.press("Space");
+  await tabTo(page, page.getByRole("button", { name: "Next" }));
+  await page.keyboard.press("Enter");
+  await tabTo(page, page.getByLabel("Your name in the game"));
+  await page.keyboard.type("Ash");
+  await tabTo(page, page.getByRole("button", { name: "Make the file" }));
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Send this file to your friend" })).toBeVisible();
+  await tabTo(page, page.getByRole("button", { name: "Copy file" }));
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+});

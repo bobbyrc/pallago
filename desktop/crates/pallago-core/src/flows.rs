@@ -5,15 +5,17 @@
 use super::{App, Inner, JOIN_POLL, lock, now_ms};
 use crate::api::{
     ConnectionStatus, Event, GameDetails, GameStart, HostPhase, HostPlayer, HostRoute, HostedGame,
-    InGameStep, RecipeStatus, SavedGame, StartAsk, StartFix, StartStep, StartStepView, StartView,
-    StepState,
+    InGameStep, RecipeStatus, RoomLookup, SavedGame, StartAsk, StartFix, StartStep, StartStepView,
+    StartView, StepState,
 };
 use crate::catalog;
 use crate::games::{self, GameRecord};
+use crate::play_checklist::supported_game;
+use crate::room_link::{JoinError, JoinTarget, fetch_room, parse_join_target};
 use serde_json::{Map, Value};
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
@@ -29,16 +31,7 @@ const JARGON: [&str; 12] = [
 /// The cause a failed step shows. Messages from the helper, a join or a launch can carry
 /// Archipelago's words; those become the step's plain sentence, and the original goes to the log.
 pub(super) fn plain_cause(step: StartStep, message: &str) -> String {
-    let lower = message.to_lowercase();
-    let words: Vec<&str> = lower
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect();
-    let jargon = words
-        .windows(2)
-        .any(|w| w[0] == "player" && w[1].starts_with("file"))
-        || words.iter().any(|w| JARGON.contains(w));
-    if !jargon {
+    if !has_jargon(message) {
         return message.to_string();
     }
     eprintln!("pallago: a start step failed: {message}");
@@ -49,6 +42,52 @@ pub(super) fn plain_cause(step: StartStep, message: &str) -> String {
         StartStep::Launch => "The game couldn't start.",
     }
     .to_string()
+}
+
+/// The message names Archipelago's machinery (a room, a slot, a player file…).
+fn has_jargon(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    words
+        .windows(2)
+        .any(|w| w[0] == "player" && w[1].starts_with("file"))
+        || words.iter().any(|w| JARGON.contains(w))
+}
+
+// invited:
+/// What a link's look-up says when it fails, in the invited path's words. `host` is the web host.
+fn joined_problem(error: JoinError, host: &str) -> String {
+    match error {
+        JoinError::NotFound => format!("This game is gone from {host}."),
+        JoinError::Offline => error.message().to_string(),
+        JoinError::Starting => {
+            "Your friend's game is waking up. Try again in a few seconds.".into()
+        }
+        JoinError::FailedToStart => {
+            format!(
+                "Your friend's game couldn't start on {host}. Ask them to open its page and check it."
+            )
+        }
+        JoinError::Unexpected => {
+            format!(
+                "{host} sent something unexpected. Try again, or ask your friend for the address."
+            )
+        }
+    }
+}
+
+/// A pasted text that is neither a link nor an address.
+const NOT_A_LINK: &str = "That doesn't look like a link. It looks like https://archipelago.gg/… or archipelago.gg:38281.";
+
+/// The tracker was refused for the password (`session`'s words for `InvalidPassword`).
+const WRONG_PASSWORD: &str = "That password isn't right.";
+
+/// A game id: lowercase hex, `games::ID_LEN` long, the only shape `games::folder` accepts.
+fn new_id() -> String {
+    Uuid::new_v4().simple().to_string()[..games::ID_LEN].to_string()
 }
 
 /// The room port a game is served on when it has never had one.
@@ -69,6 +108,11 @@ pub(super) struct FlowState {
     hosting: Option<String>,
     /// done/total last saved, so a session change writes games.json only when they change.
     progress: Option<(usize, usize)>,
+    // invited:
+    /// The running start joins a room someone else runs, so it never touches this computer's host.
+    joined: bool,
+    /// The game the tracker last joined from a start: its progress is the one saved.
+    tracking: Option<String>,
 }
 
 fn step(which: StartStep, title: String, detail: &str) -> StartStepView {
@@ -82,39 +126,73 @@ fn step(which: StartStep, title: String, detail: &str) -> StartStepView {
 }
 
 fn new_view(record: &GameRecord) -> StartView {
-    let game = &record.game;
+    // invited: a game learnt from a bare address has no title until the tracker joins.
+    let game = if record.game.is_empty() {
+        "your game"
+    } else {
+        record.game.as_str()
+    };
     let set_up = match record.start {
         GameStart::Recipe { .. } => {
             format!("Adding what {game} needs to connect. Remove setup puts it all back.")
         }
+        GameStart::Rom if record.game.is_empty() => "pallago checks what it needs.".to_string(),
         GameStart::Rom => "Checking RetroArch, its core and your ROM".to_string(),
     };
+    let mut steps = vec![
+        step(
+            StartStep::Shuffle,
+            "Shuffling your game".into(),
+            "Deciding where every item is hidden",
+        ),
+        step(
+            StartStep::Room,
+            "Getting your game online".into(),
+            "On this computer. Nothing to sign up for.",
+        ),
+        step(StartStep::SetUp, format!("Setting up {game}"), &set_up),
+        step(
+            StartStep::Launch,
+            format!("Launching {game}"),
+            "pallago opens it for you.",
+        ),
+    ];
+    // invited: someone else shuffled and runs the game, so the start only joins it.
+    if record.joined.is_some() {
+        steps.remove(0);
+        steps[0] = step(
+            StartStep::Room,
+            "Joining your friend's game".into(),
+            &format!("pallago connects you as {}.", record.name),
+        );
+    }
     StartView {
         game_id: record.id.clone(),
-        game: game.clone(),
-        steps: vec![
-            step(
-                StartStep::Shuffle,
-                "Shuffling your game".into(),
-                "Deciding where every item is hidden",
-            ),
-            step(
-                StartStep::Room,
-                "Getting your game online".into(),
-                "On this computer. Nothing to sign up for.",
-            ),
-            step(StartStep::SetUp, format!("Setting up {game}"), &set_up),
-            step(
-                StartStep::Launch,
-                format!("Launching {game}"),
-                "pallago opens it for you.",
-            ),
-        ],
+        game: record.game.clone(),
+        steps,
         ask: None,
         running: true,
         done: false,
         details: None,
         in_game: None,
+    }
+}
+
+// invited:
+fn joined_record(game: String, start: GameStart, name: String, target: String) -> GameRecord {
+    GameRecord {
+        id: new_id(),
+        game,
+        start,
+        name,
+        created_ms: now_ms(),
+        played_ms: None,
+        done: 0,
+        total: 0,
+        zip: None,
+        password: String::new(),
+        port: None,
+        joined: Some(target),
     }
 }
 
@@ -189,7 +267,7 @@ impl Inner {
 
     /// Keeps the hosted game's checks count current in games.json, once it changes.
     pub(super) fn flows_session_changed(&self) {
-        let Some(id) = lock(&self.flows).hosting.clone() else {
+        let Some(id) = lock(&self.flows).tracking.clone() else {
             return;
         };
         let counts = {
@@ -256,7 +334,7 @@ impl App {
         if let Some(problem) = catalog::player_name_problem(&name) {
             return Err(problem);
         }
-        let id = Uuid::new_v4().simple().to_string()[..12].to_string();
+        let id = new_id();
         let (yaml, _) = self.inner.render_player_file(&game, &name, &values).await?;
         let folder = games::folder(&self.inner.data_dir, &id)?;
         fs::create_dir_all(&folder)
@@ -274,6 +352,7 @@ impl App {
             zip: None,
             password: String::new(),
             port: None,
+            joined: None,
         };
         let saved = record.clone();
         self.inner
@@ -300,6 +379,7 @@ impl App {
                 .find(|g| g.id == id)
                 .ok_or_else(|| "pallago doesn't remember that game.".to_string())?;
             flows.run += 1;
+            flows.joined = record.joined.is_some();
             let view = new_view(&record);
             flows.view = Some(view.clone());
             (flows.run, view)
@@ -329,13 +409,15 @@ impl App {
             if let Some(reply) = flows.answer.take() {
                 let _ = reply.send(false);
             }
+            let joined = flows.joined;
             let Some(view) = flows.view.as_mut() else {
                 return;
             };
-            let stop_host = view.steps.iter().any(|s| {
-                s.state == StepState::Running
-                    && matches!(s.step, StartStep::Shuffle | StartStep::Room)
-            });
+            let stop_host = !joined
+                && view.steps.iter().any(|s| {
+                    s.state == StepState::Running
+                        && matches!(s.step, StartStep::Shuffle | StartStep::Room)
+                });
             view.running = false;
             view.ask = None;
             for s in view
@@ -406,6 +488,220 @@ impl App {
             .map_err(|e| format!("Couldn't save the file: {e}"))
     }
 
+    // invited:
+    pub(super) async fn flows_invite_look_up(&self, input: String) -> Result<RoomLookup, String> {
+        match parse_join_target(&input) {
+            None => Err(NOT_A_LINK.into()),
+            Some(JoinTarget::Address(address)) => Ok(RoomLookup {
+                target: input.trim().to_string(),
+                address,
+                players: None,
+            }),
+            Some(JoinTarget::Link(link)) => match fetch_room(&link, &*self.inner.fetch).await {
+                Ok((address, players)) => Ok(RoomLookup {
+                    target: link.canonical(),
+                    address,
+                    players: Some(players),
+                }),
+                Err(JoinError::NotFound) => Err(format!(
+                    "{} Check the link with your friend.",
+                    joined_problem(JoinError::NotFound, &link.host)
+                )),
+                Err(error) => Err(joined_problem(error, &link.host)),
+            },
+        }
+    }
+
+    pub(super) async fn flows_game_join(
+        &self,
+        target: String,
+        name: String,
+        game: String,
+    ) -> Result<SavedGame, String> {
+        self.flows_not_starting()?;
+        let name = name.trim().to_string();
+        if let Some(problem) = catalog::player_name_problem(&name) {
+            return Err(problem);
+        }
+        let target = match parse_join_target(&target) {
+            Some(JoinTarget::Link(link)) => link.canonical(),
+            Some(JoinTarget::Address(address)) => address.trim().to_string(),
+            None => return Err(NOT_A_LINK.into()),
+        };
+        let start = if game.is_empty() {
+            GameStart::Rom
+        } else {
+            self.flows_start_for(&game).await
+        };
+        self.flows_remember_joined(joined_record(game, start, name, target), None)
+            .await
+    }
+
+    pub(super) async fn flows_game_join_file(&self, path: String) -> Result<SavedGame, String> {
+        self.flows_not_starting()?;
+        if !crate::room_link::is_patch_file(Path::new(&path)) {
+            return Err(
+                "pallago can't use that file here. Drop the file your friend sent, or paste their link."
+                    .into(),
+            );
+        }
+        let info = match self.inner.play_open(path.clone()).await {
+            Ok(view) => view.patch,
+            Err(message) if has_jargon(&message) => {
+                eprintln!("pallago: couldn't read a friend's file: {message}");
+                return Err("pallago couldn't read that file.".into());
+            }
+            Err(message) => return Err(message),
+        };
+        let server = info.server.trim().to_string();
+        if server.is_empty() {
+            return Err(
+                "That file doesn't say where your friend's game is. Paste the link they sent instead."
+                    .into(),
+            );
+        }
+        let record = joined_record(info.game, GameStart::Rom, info.player_name, server);
+        self.flows_remember_joined(record, Some(Path::new(&path)))
+            .await
+    }
+
+    pub(super) async fn flows_game_set_password(
+        &self,
+        id: String,
+        password: String,
+    ) -> Result<(), String> {
+        self.flows_joined_game(&id)?;
+        self.inner
+            .edit_game(&id, |g| g.password = password)
+            .map_err(|e| format!("Couldn't save the game: {e}"))?;
+        self.flows_game_start(id).await
+    }
+
+    pub(super) async fn flows_game_add_file(&self, id: String, path: String) -> Result<(), String> {
+        self.flows_joined_game(&id)?;
+        let folder = games::folder(&self.inner.data_dir, &id)?;
+        games::keep_patch(Path::new(&path), &folder)?;
+        self.flows_game_start(id).await
+    }
+
+    fn flows_not_starting(&self) -> Result<(), String> {
+        let running = lock(&self.inner.flows)
+            .view
+            .as_ref()
+            .is_some_and(|v| v.running);
+        if running {
+            Err("pallago is already starting a game.".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Refuses unless `id` is a remembered joined game and no start is running.
+    fn flows_joined_game(&self, id: &str) -> Result<(), String> {
+        self.flows_not_starting()?;
+        let joined = self
+            .inner
+            .load_games()
+            .iter()
+            .any(|g| g.id == id && g.joined.is_some());
+        if joined {
+            Ok(())
+        } else {
+            Err("pallago doesn't remember that game.".into())
+        }
+    }
+
+    /// The PC game recipe for this title, else a ROM game.
+    async fn flows_start_for(&self, title: &str) -> GameStart {
+        self.recipe_list()
+            .await
+            .into_iter()
+            .find(|r| r.game == title)
+            .map_or(GameStart::Rom, |r| GameStart::Recipe { id: r.id })
+    }
+
+    /// Saves a new joined game, with a copy of the friend's file when there is one, and starts it.
+    async fn flows_remember_joined(
+        &self,
+        record: GameRecord,
+        patch: Option<&Path>,
+    ) -> Result<SavedGame, String> {
+        let folder = games::folder(&self.inner.data_dir, &record.id)?;
+        fs::create_dir_all(&folder).map_err(|e| format!("Couldn't save the game: {e}"))?;
+        if let Some(patch) = patch {
+            games::keep_patch(patch, &folder)?;
+        }
+        let saved = record.clone();
+        self.inner
+            .edit_games(|list| list.push(saved))
+            .map_err(|e| format!("Couldn't save the game: {e}"))?;
+        self.flows_game_start(record.id.clone()).await?;
+        Ok(record.view(true))
+    }
+
+    /// Where the room someone else runs is now. An archipelago.gg link is woken and read again,
+    /// because a room that slept comes back on a new port.
+    async fn flows_find(&self, mine: u64, target: &str) -> Result<String, Halt> {
+        self.inner.flows_view(mine, |v| {
+            set_step(v, StartStep::Room, StepState::Running, None)
+        });
+        let link = match parse_join_target(target) {
+            Some(JoinTarget::Address(address)) => return Ok(address.trim().to_string()),
+            Some(JoinTarget::Link(link)) => link,
+            None => {
+                let message = NOT_A_LINK.to_string();
+                return Err(self.flows_fail(mine, StartStep::Room, message, StartFix::Forget));
+            }
+        };
+        let found = fetch_room(&link, &*self.inner.fetch).await;
+        self.inner.flows_live(mine)?;
+        match found {
+            Ok((address, _)) => Ok(address),
+            Err(error) => {
+                let fix = if error == JoinError::NotFound {
+                    StartFix::Forget
+                } else {
+                    StartFix::Retry
+                };
+                let message = joined_problem(error, &link.host);
+                Err(self.flows_fail(mine, StartStep::Room, message, fix))
+            }
+        }
+    }
+
+    /// A game joined by bare address learns its title from the tracker, and so how it starts.
+    async fn flows_learn_title(
+        &self,
+        id: &str,
+        mine: u64,
+        record: &mut GameRecord,
+    ) -> Result<(), Halt> {
+        let title = lock(&self.inner.store).game.clone();
+        let start = self.flows_start_for(&title).await;
+        self.inner.flows_live(mine)?;
+        let (saved_title, saved_start) = (title.clone(), start.clone());
+        if let Err(e) = self.inner.edit_game(id, |g| {
+            g.game = saved_title;
+            g.start = saved_start;
+        }) {
+            let message = format!("Couldn't save the game: {e}");
+            return Err(self.flows_fail(mine, StartStep::Room, message, StartFix::Retry));
+        }
+        record.game = title.clone();
+        record.start = start;
+        let fresh = new_view(record);
+        self.inner.flows_view(mine, |v| {
+            v.game = title;
+            for s in v.steps.iter_mut().filter(|s| s.step != StartStep::Room) {
+                if let Some(f) = fresh.steps.iter().find(|f| f.step == s.step) {
+                    s.title = f.title.clone();
+                    s.detail = f.detail.clone();
+                }
+            }
+        });
+        Ok(())
+    }
+
     /// The whole start of game `id` as run `mine`. Stops at the first failed step; the view
     /// already says how it stopped by then.
     async fn flows_steps(&self, id: &str, mine: u64) -> Result<(), Halt> {
@@ -421,52 +717,16 @@ impl App {
         };
         let yaml = folder.join("player.yaml");
 
-        // Only one game is hosted here at a time: ask before stopping another's room.
-        let hosting = lock(&self.inner.flows).hosting.clone();
-        let hv = self.inner.host.view();
-        let ours = match &hv.phase {
-            HostPhase::Hosted { game } if hosting.as_deref() == Some(id) => Some(game.clone()),
-            _ => None,
-        };
-        let busy = matches!(
-            hv.phase,
-            HostPhase::Hosted { .. } | HostPhase::Creating { .. } | HostPhase::Reading
-        );
-        if ours.is_none() && (hv.busy || busy || !hv.players.is_empty()) {
-            let other = hosting
-                .as_deref()
-                .and_then(|other| self.inner.load_games().into_iter().find(|g| g.id == other))
-                .map(|g| g.game);
-            let message = match other {
-                Some(title) => {
-                    format!(
-                        "{title}'s game is running on this computer. Stop it and start this one?"
-                    )
-                }
-                None => "Another game is running on this computer. Stop it and start this one?"
-                    .to_string(),
-            };
-            self.flows_ask(mine, StartAsk::Replace { message }).await?;
-            self.inner.host.reset();
-            self.inner.flows_edit(mine, |flows| flows.hosting = None);
-        }
-
-        let hosted = match ours {
-            Some(game) => {
-                self.inner.flows_view(mine, |v| {
-                    set_step(v, StartStep::Shuffle, StepState::Done, None);
-                    set_step(v, StartStep::Room, StepState::Done, None);
-                });
-                game
-            }
+        // invited: a room someone else runs is only found, never hosted here.
+        let address = match record.joined.clone() {
+            Some(target) => self.flows_find(mine, &target).await?,
             None => {
-                self.flows_host(id, mine, &mut record, &folder, &yaml)
+                self.flows_hosted(id, mine, &mut record, &folder, &yaml)
                     .await?
             }
         };
 
         // The tracker joins the room once, as the player; later steps find it already there.
-        let address = hosted.join_address.clone();
         let password = record.password.clone();
         let seed = record.zip.as_deref().map(games::seed).unwrap_or_default();
         let details = GameDetails {
@@ -484,7 +744,25 @@ impl App {
         let error = join.await;
         self.inner.flows_live(mine)?;
         if let Some(message) = error {
+            // invited: a password is asked for only once the game turns the tracker away for one.
+            if message == WRONG_PASSWORD {
+                let message = if password.is_empty() {
+                    "This game has a password. Ask your friend for it.".to_string()
+                } else {
+                    message
+                };
+                return Err(self.flows_fail(mine, StartStep::Room, message, StartFix::Password));
+            }
             return Err(self.flows_fail(mine, StartStep::Room, message, StartFix::Retry));
+        }
+        let tracking = id.to_string();
+        self.inner.flows_edit(mine, |flows| {
+            flows.tracking = Some(tracking);
+            flows.progress = None;
+        });
+        // invited: a bare address named no title; the joined tracker knows it now.
+        if record.joined.is_some() && record.game.is_empty() {
+            self.flows_learn_title(id, mine, &mut record).await?;
         }
         self.inner.flows_view(mine, |v| {
             set_step(v, StartStep::Room, StepState::Done, None)
@@ -495,7 +773,8 @@ impl App {
         });
         match record.start.clone() {
             GameStart::Rom => {
-                self.flows_rom(mine, &record, &folder, &address, &password)
+                let patch = self.flows_patch(mine, &record, &folder)?;
+                self.flows_rom(mine, &record, &patch, &address, &password)
                     .await?
             }
             GameStart::Recipe { id: recipe } => {
@@ -572,6 +851,60 @@ impl App {
             v.running = false;
         });
         Ok(())
+    }
+
+    /// pallago's own room for game `id`: asks before replacing another game's room, then
+    /// shuffles and hosts it (or finds it already up). Returns where the tracker joins it.
+    async fn flows_hosted(
+        &self,
+        id: &str,
+        mine: u64,
+        record: &mut GameRecord,
+        folder: &Path,
+        yaml: &Path,
+    ) -> Result<String, Halt> {
+        // Only one game is hosted here at a time: ask before stopping another's room.
+        let hosting = lock(&self.inner.flows).hosting.clone();
+        let hv = self.inner.host.view();
+        let ours = match &hv.phase {
+            HostPhase::Hosted { game } if hosting.as_deref() == Some(id) => Some(game.clone()),
+            _ => None,
+        };
+        let busy = matches!(
+            hv.phase,
+            HostPhase::Hosted { .. } | HostPhase::Creating { .. } | HostPhase::Reading
+        );
+        if ours.is_none() && (hv.busy || busy || !hv.players.is_empty()) {
+            let other = hosting
+                .as_deref()
+                .and_then(|other| self.inner.load_games().into_iter().find(|g| g.id == other))
+                .map(|g| g.game);
+            let message = match other {
+                Some(title) => {
+                    format!(
+                        "{title}'s game is running on this computer. Stop it and start this one?"
+                    )
+                }
+                None => "Another game is running on this computer. Stop it and start this one?"
+                    .to_string(),
+            };
+            self.flows_ask(mine, StartAsk::Replace { message }).await?;
+            self.inner.host.reset();
+            self.inner.flows_edit(mine, |flows| flows.hosting = None);
+        }
+
+        let hosted = match ours {
+            Some(game) => {
+                self.inner.flows_view(mine, |v| {
+                    set_step(v, StartStep::Shuffle, StepState::Done, None);
+                    set_step(v, StartStep::Room, StepState::Done, None);
+                });
+                game
+            }
+            None => self.flows_host(id, mine, record, folder, yaml).await?,
+        };
+
+        Ok(hosted.join_address)
     }
 
     /// Shuffles the game (unless it was shuffled before) and brings its room up on this
@@ -723,20 +1056,10 @@ impl App {
         &self,
         mine: u64,
         record: &GameRecord,
-        folder: &Path,
+        patch: &Path,
         address: &str,
         password: &str,
     ) -> Result<(), Halt> {
-        let Some(zip) = record.zip.clone() else {
-            let message = "pallago lost track of the shuffled game.".to_string();
-            return Err(self.flows_fail(mine, StartStep::SetUp, message, StartFix::Retry));
-        };
-        let patch = match games::extract_patch(&zip, folder) {
-            Ok(patch) => patch,
-            Err(message) => {
-                return Err(self.flows_fail(mine, StartStep::SetUp, message, StartFix::Retry));
-            }
-        };
         let opened = self
             .inner
             .play_open(patch.to_string_lossy().into_owned())
@@ -756,6 +1079,31 @@ impl App {
             return Err(self.flows_fail(mine, StartStep::SetUp, message, StartFix::Checklist));
         }
         Ok(())
+    }
+
+    /// The ROM game's patch file in its folder: pulled from the shuffled game when pallago
+    /// hosts it, else the file the friend sent (`game_add_file`).
+    fn flows_patch(&self, mine: u64, record: &GameRecord, folder: &Path) -> Result<PathBuf, Halt> {
+        let fail = |message: String, fix| self.flows_fail(mine, StartStep::SetUp, message, fix);
+        // invited:
+        if record.joined.is_some() {
+            if supported_game(&record.game, self.inner.os).is_none() {
+                let message = format!("pallago can't start {} on this computer yet.", record.game);
+                return Err(fail(message, StartFix::Forget));
+            }
+            return games::kept_patch(folder).ok_or_else(|| {
+                let message = format!(
+                    "{} needs the file your friend's game made for you. Ask them for it, then choose it.",
+                    record.game
+                );
+                fail(message, StartFix::ChooseFile)
+            });
+        }
+        let Some(zip) = record.zip.clone() else {
+            let message = "pallago lost track of the shuffled game.".to_string();
+            return Err(fail(message, StartFix::Retry));
+        };
+        games::extract_patch(&zip, folder).map_err(|message| fail(message, StartFix::Retry))
     }
 
     /// Makes the PC game ready: asks before changing its folder, as the Recipe screen does.
@@ -830,6 +1178,7 @@ impl App {
         // A start that failed before its game was up leaves nothing on this computer, so the
         // next start doesn't ask about "another game". A game that is up keeps running.
         if matches!(step, StartStep::Shuffle | StartStep::Room)
+            && !lock(&self.inner.flows).joined
             && self.inner.flows_live(mine).is_ok()
             && !matches!(self.inner.host.view().phase, HostPhase::Hosted { .. })
         {

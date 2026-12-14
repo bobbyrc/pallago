@@ -19,7 +19,10 @@ export type Destination =
   | { kind: "solo" }
   | { kind: "starting"; id: string; fromSolo: boolean }
   // twitch-screen:
-  | { kind: "twitch" };
+  | { kind: "twitch" }
+  // invited: the one box for a link or a friend's file (`file`: one dropped on Home), and making the file for a friend.
+  | { kind: "invited"; file: string | null }
+  | { kind: "noLink" };
 
 // chat:
 /** The tracker window's middle pane, picked in the sidebar. */

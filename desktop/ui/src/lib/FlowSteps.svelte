@@ -2,8 +2,9 @@
   import Icon from "./Icon.svelte";
 
   // flows: the three steps of Play by myself. Steps before `at` are done (a check); `at` is the one on screen.
-  let { at }: { at: 1 | 2 | 3 } = $props();
-  const labels = ["Pick a game", "Settings", "Play"];
+  // invited: making the file for a friend ends in "Send it" instead.
+  let { at, last = "Play" }: { at: 1 | 2 | 3; last?: string } = $props();
+  const labels = $derived(["Pick a game", "Settings", last]);
 </script>
 
 <ol class="flow-steps" aria-label="Steps">
