@@ -34,7 +34,7 @@ describe("App routing", () => {
     await screen.findByRole("heading", { name: "What do you want to do?" });
     fake.connect();
     expect(await screen.findByRole("heading", { name: "61 of 194 checks" })).toBeTruthy();
-    expect(screen.getByText("archipelago.gg:38281")).toBeTruthy();   // the title bar shows the room
+    expect(screen.getByText("Pokemon Emerald", { selector: ".title-bar > span" })).toBeTruthy();   // the title bar shows the game
     await fireEvent.click(await button("Disconnect"));
     expect(await screen.findByRole("heading", { name: "What do you want to do?" })).toBeTruthy();
   });
@@ -44,12 +44,12 @@ describe("App routing", () => {
     const titles = () => fake.calls.filter((c) => c.method === "setWindowTitle").map((c) => c.args[0]);
     await waitFor(() => expect(titles()).toEqual(["pallago"]));
     fake.connect();
-    await waitFor(() => expect(titles()).toEqual(["pallago", "archipelago.gg:38281"]));
-    fake.connect("Pokemon Red", "Other");   // another session event, same room
+    await waitFor(() => expect(titles()).toEqual(["pallago", "Pokemon Emerald"]));
+    fake.connect("Pokemon Emerald", "Other");   // another session event, same game
     await screen.findByText("Playing as Other");
-    expect(titles()).toEqual(["pallago", "archipelago.gg:38281"]);
+    expect(titles()).toEqual(["pallago", "Pokemon Emerald"]);
     await fireEvent.click(await button("Disconnect"));
-    await waitFor(() => expect(titles()).toEqual(["pallago", "archipelago.gg:38281", "pallago"]));
+    await waitFor(() => expect(titles()).toEqual(["pallago", "Pokemon Emerald", "pallago"]));
   });
 
   it("goes from Join to the tracker once connected", async () => {

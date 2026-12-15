@@ -265,6 +265,8 @@ struct Flow {
     launcher: Arc<HostLauncher>,
     // invited:
     fetch: Arc<FakeFetch>,
+    /// How many times the game's own launch was started.
+    spawns: Arc<Mutex<usize>>,
 }
 
 fn flow_app(dir: &Path, host: Host, present: Vec<PathBuf>) -> Flow {
@@ -291,10 +293,13 @@ fn flow_app_with(
         v["connect"] = json!({"how": "manual", "note": "Type them in."});
     })];
     parts.recipe_runner = Arc::new(FakeInstaller::new(false));
+    let spawns = Arc::new(Mutex::new(0usize));
+    let counted = spawns.clone();
     parts.recipe_spawn = Arc::new(move |_: &LaunchSpec| {
         if host.spawn_fails {
             return Err(io::Error::other("boom"));
         }
+        *lock(&counted) += 1;
         Ok(Box::pin(std::future::pending::<()>()) as BoxFuture<'static, ()>)
     });
     let launcher = Arc::new(HostLauncher {
@@ -321,6 +326,7 @@ fn flow_app_with(
         connector,
         launcher,
         fetch,
+        spawns,
     }
 }
 
@@ -353,6 +359,13 @@ async fn wait_for_start(app: &App, done: impl Fn(&StartView) -> bool) -> StartVi
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     panic!("the start never reached the expected state: {:?}", app.game_start_view().await);
+}
+
+/// Waits until the start is ready, launches the game, then waits until it is done.
+async fn launch_when_ready(app: &App, id: &str) -> StartView {
+    wait_for_start(app, |v| v.ready).await;
+    app.game_launch(id.to_string()).await.unwrap();
+    wait_for_start(app, |v| v.done).await
 }
 
 fn step_of(view: &StartView, which: StartStep) -> &StartStepView {
@@ -398,7 +411,7 @@ async fn a_pc_game_goes_from_new_to_the_tracker_and_asks_once() {
 
     wait_for_start(&flow.app, is_allow).await;
     flow.app.game_answer(true).await;
-    let view = wait_for_start(&flow.app, |v| v.done).await;
+    let view = launch_when_ready(&flow.app, &saved.id).await;
 
     assert_eq!(allow_asks(&flow.sink), 1, "the PC game asks once");
     assert_eq!(
@@ -421,6 +434,139 @@ async fn a_pc_game_goes_from_new_to_the_tracker_and_asks_once() {
     assert_eq!(listed.len(), 1);
     assert!(listed[0].played_ms.is_some());
     assert!(!listed[0].starting);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pc_game_stops_ready_and_launches_only_when_asked() {
+    let dir = temp_dir("flows-pc-ready");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    find_recipe(&flow.app, &dir).await;
+    let saved = flow
+        .app
+        .game_new(
+            "Fake Game".into(),
+            Some("fake".into()),
+            "Bridge".into(),
+            Map::new(),
+        )
+        .await
+        .unwrap();
+
+    wait_for_start(&flow.app, is_allow).await;
+    flow.app.game_answer(true).await;
+    let ready = wait_for_start(&flow.app, |v| v.ready).await;
+
+    assert!(!ready.running);
+    assert!(!ready.done);
+    assert_eq!(step_of(&ready, StartStep::Launch).state, StepState::Waiting);
+    assert_eq!(*lock(&flow.spawns), 0, "the game is not started before launch");
+    assert_eq!(
+        states(&ready)[..3],
+        [StepState::Done, StepState::Done, StepState::Done]
+    );
+    assert!(ready.in_game.is_some(), "the player sees what to type before launching");
+    assert_eq!(flow.connector.urls().len(), 1, "the tracker joins once");
+    // The fake recipe's launch is not recorded, so the Launch step is the only sign it has not run.
+
+    flow.app.game_launch(saved.id.clone()).await.unwrap();
+    let view = wait_for_start(&flow.app, |v| v.done).await;
+
+    assert_eq!(
+        states(&view),
+        [
+            StepState::Done,
+            StepState::Done,
+            StepState::Done,
+            StepState::Done
+        ]
+    );
+    assert!(!view.running);
+    assert!(view.ready);
+    assert_eq!(*lock(&flow.spawns), 1, "launch starts the game once");
+    assert_eq!(flow.connector.urls().len(), 1, "launching never joins");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_launched_game_is_not_launched_twice() {
+    let dir = temp_dir("flows-launch-twice");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    find_recipe(&flow.app, &dir).await;
+    let saved = flow
+        .app
+        .game_new(
+            "Fake Game".into(),
+            Some("fake".into()),
+            "Bridge".into(),
+            Map::new(),
+        )
+        .await
+        .unwrap();
+    wait_for_start(&flow.app, is_allow).await;
+    flow.app.game_answer(true).await;
+    launch_when_ready(&flow.app, &saved.id).await;
+
+    assert!(flow.app.game_launch(saved.id.clone()).await.is_err());
+    wait_for_start(&flow.app, |v| v.done && !v.running).await;
+    assert_eq!(*lock(&flow.spawns), 1, "a second launch starts no second copy");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_forgotten_game_fails_its_launch_in_words() {
+    let dir = temp_dir("flows-launch-forgotten");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    find_recipe(&flow.app, &dir).await;
+    let saved = flow
+        .app
+        .game_new(
+            "Fake Game".into(),
+            Some("fake".into()),
+            "Bridge".into(),
+            Map::new(),
+        )
+        .await
+        .unwrap();
+    wait_for_start(&flow.app, is_allow).await;
+    flow.app.game_answer(true).await;
+    wait_for_start(&flow.app, |v| v.ready).await;
+
+    flow.app.game_forget(saved.id.clone()).await.unwrap();
+    flow.app.game_launch(saved.id.clone()).await.unwrap();
+    let view = wait_for_start(&flow.app, |v| !v.running).await;
+
+    assert_eq!(
+        step_of(&view, StartStep::Launch).state,
+        StepState::Failed {
+            message: "pallago doesn't remember that game.".into()
+        }
+    );
+    assert_eq!(*lock(&flow.spawns), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn stop_during_a_launch_changes_nothing() {
+    let dir = temp_dir("flows-launch-stop");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    find_recipe(&flow.app, &dir).await;
+    let saved = flow
+        .app
+        .game_new(
+            "Fake Game".into(),
+            Some("fake".into()),
+            "Bridge".into(),
+            Map::new(),
+        )
+        .await
+        .unwrap();
+    wait_for_start(&flow.app, is_allow).await;
+    flow.app.game_answer(true).await;
+    wait_for_start(&flow.app, |v| v.ready).await;
+
+    flow.app.game_launch(saved.id.clone()).await.unwrap();
+    flow.app.game_cancel().await;
+    let view = wait_for_start(&flow.app, |v| v.done).await;
+
+    assert_eq!(step_of(&view, StartStep::Launch).state, StepState::Done);
+    assert_eq!(*lock(&flow.spawns), 1, "the launch still runs once");
 }
 
 #[tokio::test(start_paused = true)]
@@ -463,7 +609,7 @@ async fn a_rom_game_stops_on_its_checklist_then_reaches_the_tracker() {
     app.play_choose_rom(good.to_string_lossy().into_owned())
         .await;
     app.game_start(saved.id.clone()).await.unwrap();
-    let view = wait_for_start(app, |v| v.done).await;
+    let view = launch_when_ready(app, &saved.id).await;
 
     assert_eq!(
         flow.launcher.host_calls("generate").len(),
@@ -481,6 +627,74 @@ async fn a_rom_game_stops_on_its_checklist_then_reaches_the_tracker() {
         view.in_game.is_none(),
         "a ROM game is launched, not typed in"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_rom_game_waits_for_launch() {
+    let dir = temp_dir("flows-rom-ready");
+    let home = dir.join("home");
+    let core = home.join(".config/retroarch/cores/mgba_libretro.so");
+    let info = home.join(".config/retroarch/cores/mgba_libretro.info");
+    let good = dir.join("emerald.good.gba");
+    fs::write(&good, "rom").unwrap();
+    let flow = flow_app(
+        &dir,
+        Host::works(),
+        vec![PathBuf::from(RETROARCH), core, info],
+    );
+    let app = &flow.app;
+    let saved = app
+        .game_new("Pokemon Emerald".into(), None, "Bridge".into(), Map::new())
+        .await
+        .unwrap();
+    wait_for_start(app, |v| !v.running).await;
+    app.play_choose_retroarch(RETROARCH.into()).await;
+    app.play_choose_rom(good.to_string_lossy().into_owned())
+        .await;
+    app.game_start(saved.id.clone()).await.unwrap();
+
+    let ready = wait_for_start(app, |v| v.ready).await;
+    assert!(!ready.running && !ready.done);
+    assert_eq!(step_of(&ready, StartStep::Launch).state, StepState::Waiting);
+    assert_eq!(flow.connector.urls().len(), 1, "the tracker joins once");
+    assert!(
+        !app.inner.supervisor.steps().contains(&StepState::Done),
+        "the game is not running before launch"
+    );
+
+    app.game_launch(saved.id.clone()).await.unwrap();
+    let view = wait_for_start(app, |v| v.done).await;
+    assert_eq!(
+        states(&view),
+        [StepState::Done, StepState::Done, StepState::Done, StepState::Done]
+    );
+    assert_eq!(flow.launcher.host_calls("generate").len(), 1, "shuffled once");
+    assert_eq!(flow.connector.urls().len(), 1, "launching never joins");
+}
+
+#[tokio::test(start_paused = true)]
+async fn game_launch_is_refused_before_the_game_is_ready() {
+    let dir = temp_dir("flows-launch-refused");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    find_recipe(&flow.app, &dir).await;
+    assert!(flow.app.game_launch("unknown".into()).await.is_err());
+
+    let saved = flow
+        .app
+        .game_new(
+            "Fake Game".into(),
+            Some("fake".into()),
+            "Bridge".into(),
+            Map::new(),
+        )
+        .await
+        .unwrap();
+    wait_for_start(&flow.app, is_allow).await;
+    assert_eq!(
+        flow.app.game_launch(saved.id.clone()).await.unwrap_err(),
+        "Start the game first."
+    );
+    flow.app.game_cancel().await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -607,6 +821,8 @@ async fn a_failed_launch_keeps_the_set_up_game_finished() {
         .unwrap();
     wait_for_start(&flow.app, is_allow).await;
     flow.app.game_answer(true).await;
+    wait_for_start(&flow.app, |v| v.ready).await;
+    flow.app.game_launch(saved.id.clone()).await.unwrap();
 
     let view = wait_for_start(&flow.app, |v| !v.running).await;
     let launch = step_of(&view, StartStep::Launch);
@@ -615,12 +831,13 @@ async fn a_failed_launch_keeps_the_set_up_game_finished() {
         "{:?}",
         launch.state
     );
-    assert_eq!(launch.fix, Some(StartFix::Retry));
+    assert_eq!(launch.fix, Some(StartFix::Launch));
     assert_eq!(
         states(&view)[..3],
         [StepState::Done, StepState::Done, StepState::Done]
     );
     assert!(!view.done);
+    assert!(view.ready);
     assert_eq!(flow.app.games().await[0].id, saved.id);
 }
 
@@ -705,7 +922,7 @@ async fn a_game_survives_a_restart_and_continue_serves_it_again_on_the_same_port
         .unwrap();
     wait_for_start(&flow.app, is_allow).await;
     flow.app.game_answer(true).await;
-    wait_for_start(&flow.app, |v| v.done).await;
+    launch_when_ready(&flow.app, &saved.id).await;
     flow.app.shutdown();
 
     let second = flow_app(&dir, Host::works(), Vec::new());
@@ -713,7 +930,7 @@ async fn a_game_survives_a_restart_and_continue_serves_it_again_on_the_same_port
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].id, saved.id);
     second.app.game_start(saved.id.clone()).await.unwrap();
-    let view = wait_for_start(&second.app, |v| v.done).await;
+    let view = launch_when_ready(&second.app, &saved.id).await;
 
     assert_eq!(allow_asks(&second.sink), 0, "the PC game is set up already");
     assert!(
@@ -753,7 +970,7 @@ async fn continue_on_a_changed_port_says_the_new_address() {
         .unwrap();
     wait_for_start(&flow.app, is_allow).await;
     flow.app.game_answer(true).await;
-    wait_for_start(&flow.app, |v| v.done).await;
+    launch_when_ready(&flow.app, &saved.id).await;
     flow.app.shutdown();
 
     let second = flow_app(
@@ -765,7 +982,7 @@ async fn continue_on_a_changed_port_says_the_new_address() {
         Vec::new(),
     );
     second.app.game_start(saved.id.clone()).await.unwrap();
-    let view = wait_for_start(&second.app, |v| v.done).await;
+    let view = launch_when_ready(&second.app, &saved.id).await;
 
     let room = step_of(&view, StartStep::Room);
     assert!(room.detail.contains("127.0.0.1:40001"), "{}", room.detail);
@@ -822,7 +1039,7 @@ async fn another_game_on_this_computer_is_asked_about_first() {
     })
     .await;
     flow.app.game_answer(true).await;
-    let view = wait_for_start(&flow.app, |v| v.done).await;
+    let view = launch_when_ready(&flow.app, &saved.id).await;
     assert!(view.done);
 }
 
@@ -853,7 +1070,7 @@ async fn declining_the_pc_game_set_up_leaves_no_step_spinning() {
     flow.app.game_start(saved.id.clone()).await.unwrap();
     wait_for_start(&flow.app, is_allow).await;
     flow.app.game_answer(true).await;
-    let view = wait_for_start(&flow.app, |v| v.done).await;
+    let view = launch_when_ready(&flow.app, &saved.id).await;
     assert!(!view.running);
 }
 
@@ -873,7 +1090,7 @@ async fn forget_deletes_the_game_and_its_folder() {
         )
         .await
         .unwrap();
-    wait_for_start(&flow.app, |v| v.done).await;
+    launch_when_ready(&flow.app, &saved.id).await;
     let folder = game_folder(&dir, &saved.id);
     assert!(folder.exists());
 
@@ -899,7 +1116,8 @@ async fn forget_refuses_an_id_it_does_not_remember_and_touches_nothing() {
         )
         .await
         .unwrap();
-    wait_for_start(&flow.app, |v| v.done).await;
+    let id = flow.app.games().await[0].id.clone();
+    launch_when_ready(&flow.app, &id).await;
     let data = dir.join("data");
     fs::write(data.join("settings.json"), "{}").unwrap();
 
@@ -1045,7 +1263,7 @@ async fn a_game_whose_files_are_gone_says_so_and_is_not_shuffled_again() {
         )
         .await
         .unwrap();
-    wait_for_start(&flow.app, |v| v.done).await;
+    launch_when_ready(&flow.app, &saved.id).await;
     flow.app.shutdown();
     fs::remove_file(game_folder(&dir, &saved.id).join("AP_4711.zip")).unwrap();
 
@@ -1273,7 +1491,7 @@ async fn a_link_and_a_picked_pc_player_reach_the_tracker_without_hosting() {
 
     wait_for_start(&flow.app, is_allow).await;
     flow.app.game_answer(true).await;
-    let view = wait_for_start(&flow.app, |v| v.done).await;
+    let view = launch_when_ready(&flow.app, &saved.id).await;
 
     let steps: Vec<StartStep> = view.steps.iter().map(|s| s.step).collect();
     assert_eq!(steps, [StartStep::Room, StartStep::SetUp, StartStep::Launch]);
@@ -1313,7 +1531,7 @@ async fn a_rom_player_from_a_link_asks_for_the_friends_file_then_reaches_the_tra
     app.play_choose_retroarch(RETROARCH.into()).await;
     app.play_choose_rom(good.to_string_lossy().into_owned()).await;
     app.game_start(saved.id.clone()).await.unwrap();
-    wait_for_start(app, |v| v.done).await;
+    launch_when_ready(app, &saved.id).await;
 
     assert_eq!(flow.connector.urls().len(), 1, "the tracker joins once");
     assert!(game_folder(&dir, &saved.id).join("AP_1_P1_Bridge.apemerald").exists());
@@ -1339,7 +1557,7 @@ async fn a_dropped_friends_file_goes_straight_to_its_game() {
     app.play_choose_retroarch(RETROARCH.into()).await;
     app.play_choose_rom(good.to_string_lossy().into_owned()).await;
     app.game_start(saved.id.clone()).await.unwrap();
-    wait_for_start(app, |v| v.done).await;
+    launch_when_ready(app, &saved.id).await;
     assert_eq!(flow.connector.urls(), ["wss://archipelago.gg:38281"]);
     assert!(flow.fetch.asked().is_empty(), "an address is joined as it is");
 
@@ -1371,7 +1589,7 @@ async fn continue_on_a_joined_game_wakes_its_link_and_follows_a_new_port() {
         .unwrap();
     wait_for_start(app, is_allow).await;
     app.game_answer(true).await;
-    wait_for_start(app, |v| v.done).await;
+    launch_when_ready(app, &saved.id).await;
     app.disconnect().await;
 
     // The room slept and came back on another port.
@@ -1445,7 +1663,7 @@ async fn a_joined_game_that_needs_a_password_asks_for_it_then_joins() {
     app.game_set_password(saved.id.clone(), "turnip".into()).await.unwrap();
     wait_for_start(app, is_allow).await;
     app.game_answer(true).await;
-    let done = wait_for_start(app, |v| v.done).await;
+    let done = launch_when_ready(app, &saved.id).await;
     assert_eq!(done.in_game.unwrap().password, "turnip");
     let kept = games::load(&dir.join("data").join("games.json"));
     assert_eq!(kept[0].password, "turnip");
@@ -1795,7 +2013,7 @@ async fn starting_on_this_computer_shuffles_everyone_and_reaches_the_tracker() {
     flow.app.friends_start(id.clone(), false).await.unwrap();
     wait_for_start(&flow.app, is_allow).await;
     flow.app.game_answer(true).await;
-    let view = wait_for_start(&flow.app, |v| v.done).await;
+    let view = launch_when_ready(&flow.app, &id).await;
 
     let generate = flow.launcher.host_calls("generate");
     assert_eq!(generate.len(), 1);
@@ -1833,7 +2051,7 @@ async fn starting_on_archipelago_gg_uploads_then_shows_the_link() {
     flow.app.friends_start(id.clone(), true).await.unwrap();
     wait_for_start(&flow.app, is_allow).await;
     flow.app.game_answer(true).await;
-    let view = wait_for_start(&flow.app, |v| v.done).await;
+    let view = launch_when_ready(&flow.app, &id).await;
 
     assert_eq!(flow.launcher.host_calls("upload").len(), 1);
     assert!(flow.launcher.host_calls("serve").is_empty());
@@ -1896,7 +2114,7 @@ async fn continue_on_this_computer_after_a_restart_says_the_new_address() {
     flow.app.friends_start(id.clone(), false).await.unwrap();
     wait_for_start(&flow.app, is_allow).await;
     flow.app.game_answer(true).await;
-    wait_for_start(&flow.app, |v| v.done).await;
+    launch_when_ready(&flow.app, &id).await;
     flow.app.shutdown();
 
     let second = flow_app(
@@ -1908,7 +2126,7 @@ async fn continue_on_this_computer_after_a_restart_says_the_new_address() {
         Vec::new(),
     );
     second.app.game_start(id.clone()).await.unwrap();
-    let view = wait_for_start(&second.app, |v| v.done).await;
+    let view = launch_when_ready(&second.app, &id).await;
 
     assert!(second.launcher.host_calls("generate").is_empty(), "nothing is shuffled again");
     let room = step_of(&view, StartStep::Room);
@@ -1930,7 +2148,7 @@ async fn continue_on_archipelago_gg_wakes_the_link_without_hosting() {
     flow.app.friends_start(id.clone(), true).await.unwrap();
     wait_for_start(&flow.app, is_allow).await;
     flow.app.game_answer(true).await;
-    wait_for_start(&flow.app, |v| v.done).await;
+    launch_when_ready(&flow.app, &id).await;
     flow.app.shutdown();
 
     // The room slept and came back on another port.
@@ -1942,7 +2160,7 @@ async fn continue_on_archipelago_gg_wakes_the_link_without_hosting() {
     );
     room_up(&second, FAKE_GAME_ROOM, 40123);
     second.app.game_start(id.clone()).await.unwrap();
-    let view = wait_for_start(&second.app, |v| v.done).await;
+    let view = launch_when_ready(&second.app, &id).await;
 
     assert!(second.launcher.host_calls("generate").is_empty());
     assert!(second.launcher.host_calls("upload").is_empty());
@@ -1964,7 +2182,7 @@ async fn continue_on_a_gone_link_offers_to_forget() {
     flow.app.friends_start(id.clone(), true).await.unwrap();
     wait_for_start(&flow.app, is_allow).await;
     flow.app.game_answer(true).await;
-    wait_for_start(&flow.app, |v| v.done).await;
+    launch_when_ready(&flow.app, &id).await;
     flow.app.shutdown();
 
     // No answers for the room: archipelago.gg no longer has it.
@@ -2394,7 +2612,7 @@ async fn a_stale_shuffle_outside_the_folder_is_left_alone() {
     flow.app.friends_start(id.clone(), true).await.unwrap();
     wait_for_start(&flow.app, is_allow).await;
     flow.app.game_answer(true).await;
-    wait_for_start(&flow.app, |v| v.done).await;
+    launch_when_ready(&flow.app, &id).await;
     assert_eq!(fs::read_to_string(&outside).unwrap(), "keep me");
     assert_ne!(games::load(&path)[0].zip.as_deref(), Some(outside.as_path()));
 }
@@ -2416,7 +2634,7 @@ async fn starting_on_this_computer_lists_the_files_friends_need() {
     flow.app.friends_start(id.clone(), false).await.unwrap();
     wait_for_start(&flow.app, is_allow).await;
     flow.app.game_answer(true).await;
-    let view = wait_for_start(&flow.app, |v| v.done).await;
+    let view = launch_when_ready(&flow.app, &id).await;
 
     assert_eq!(view.friend_files.len(), 1, "{:?}", view.friend_files);
     let file = &view.friend_files[0];
@@ -2440,7 +2658,7 @@ async fn starting_on_archipelago_gg_lists_no_files() {
     flow.app.friends_start(id.clone(), true).await.unwrap();
     wait_for_start(&flow.app, is_allow).await;
     flow.app.game_answer(true).await;
-    let view = wait_for_start(&flow.app, |v| v.done).await;
+    let view = launch_when_ready(&flow.app, &id).await;
     assert!(view.friend_files.is_empty());
 }
 

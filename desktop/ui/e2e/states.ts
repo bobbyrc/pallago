@@ -300,6 +300,7 @@ export const states: State[] = [
     reach: async (p) => {
       await soloStart(p);
       await p.getByRole("button", { name: "Allow and continue" }).click();
+      await p.getByRole("button", { name: "Launch game" }).click();
       await expect(p.getByRole("button", { name: "Open the tracker" })).toBeEnabled();
       await expect(p.getByText(/One step in the game:/)).toBeVisible();
     } },
@@ -307,9 +308,34 @@ export const states: State[] = [
     reach: async (p) => {
       await soloStart(p);
       await p.getByRole("button", { name: "Allow and continue" }).click();
+      await p.getByRole("button", { name: "Launch game" }).click();
       await expect(p.getByRole("button", { name: "Open the tracker" })).toBeEnabled();
       await p.getByText("Details (the Archipelago words for this)").click();
       await expect(p.getByText("Room address")).toBeVisible();
+    } },
+  // runfix-flow:
+  { name: "starting-ready", query: "screen=solo",
+    reach: async (p) => {
+      await soloStart(p);
+      await p.getByRole("button", { name: "Allow and continue" }).click();
+      await expect(p.getByRole("button", { name: "Launch game" })).toBeEnabled();
+      await expect(p.getByText(/One step in the game:/)).toBeVisible();
+    } },
+  { name: "starting-launch-failed", query: "screen=solo&scenario=startLaunchFails",
+    reach: async (p) => {
+      await soloStart(p);
+      await p.getByRole("button", { name: "Allow and continue" }).click();
+      await p.getByRole("button", { name: "Launch game" }).click();
+      await expect(p.getByRole("button", { name: "Try again" })).toBeVisible();
+    } },
+  { name: "starting-remove-setup", query: "screen=solo",
+    reach: async (p) => {
+      await soloStart(p);
+      await p.getByRole("button", { name: "Allow and continue" }).click();
+      await expect(p.getByRole("button", { name: "Launch game" })).toBeVisible();
+      await p.getByText("Details (the Archipelago words for this)").click();
+      await expect(p.getByRole("button", { name: "Remove setup…" })).toBeVisible();
+      await p.getByRole("button", { name: "Remove setup…" }).scrollIntoViewIfNeeded();
     } },
   { name: "starting-failed", query: "screen=solo&scenario=startFail",
     reach: async (p) => { await soloStart(p); await expect(p.getByRole("button", { name: "Try again" })).toBeVisible(); } },
@@ -328,6 +354,7 @@ export const states: State[] = [
     reach: async (p) => {
       await p.getByRole("button", { name: "Continue Stardew Valley" }).click();
       await p.getByRole("button", { name: "Allow and continue" }).click();
+      await p.getByRole("button", { name: "Launch game" }).click();
       await expect(p.getByRole("button", { name: "Open the tracker" })).toBeEnabled();
     } },
 
@@ -356,6 +383,7 @@ export const states: State[] = [
       await p.getByRole("radio", { name: /Bridge/ }).check();
       await p.getByRole("button", { name: "Join" }).click();
       await p.getByRole("button", { name: "Allow and continue" }).click();
+      await p.getByRole("button", { name: "Launch game" }).click();
       await expect(p.getByRole("button", { name: "Open the tracker" })).toBeEnabled();
     } },
   { name: "invited-needs-file", query: "screen=invited",
@@ -375,6 +403,7 @@ export const states: State[] = [
   { name: "invited-file-done", query: "screen=invited",
     reach: async (p) => {
       await p.getByRole("button", { name: "choose it…" }).click();
+      await p.getByRole("button", { name: "Launch game" }).click();
       await expect(p.getByRole("button", { name: "Open the tracker" })).toBeEnabled();
     } },
   { name: "no-link-pick", query: "screen=noLink" },
@@ -523,6 +552,7 @@ export const states: State[] = [
       await p.getByRole("button", { name: "Start the game" }).click();
       await p.getByRole("button", { name: "Allow and continue" }).click();
       await expect(p.getByLabel("Your game's link")).toContainText("https://archipelago.gg/room/aBcD123");
+      await p.getByRole("button", { name: "Launch game" }).click();
       await expect(p.getByRole("button", { name: "Open the tracker" })).toBeEnabled();
     } },
   { name: "friends-starting-this-computer", query: "screen=inviting&scenario=friendsCollecting",
@@ -532,6 +562,7 @@ export const states: State[] = [
       await p.getByRole("button", { name: "Allow and continue" }).click();
       await expect(p.getByLabel("Your game's link")).toContainText("192.168.1.20:38281");
       await expect(p.getByRole("region", { name: "Files for your friends" }).getByText("The file for Sam")).toBeVisible();
+      await p.getByRole("button", { name: "Launch game" }).click();
       await expect(p.getByRole("button", { name: "Open the tracker" })).toBeEnabled();
     } },
   { name: "friends-invite-missing", query: "screen=inviting&scenario=friendsMissing",

@@ -78,7 +78,7 @@ dir = "desktop/ui"
 run = "npm run screenshots"
 
 [tasks.dev]
-description = "Run the Tauri app in dev with a fresh Emerald room on 127.0.0.1:38281; join it, and type /send <player> <item> here"
+description = "Run the Tauri app in dev with a fresh Emerald room on 127.0.0.1:38300; join it, and type /send <player> <item> here"
 raw = true   # the room's console needs this terminal's stdin
 usage = 'arg "[player]" default="Bridge"'
 run = '''
@@ -92,7 +92,7 @@ mise run room "{{usage.player}}"
 '''
 
 [tasks.room]
-description = "Generate a fresh Pokemon Emerald seed and host it on 127.0.0.1:38281; type /send <player> <item> in the console"
+description = "Generate a fresh Pokemon Emerald seed and host it on 127.0.0.1:38300; type /send <player> <item> in the console"
 raw = true
 usage = 'arg "[player]" default="Bridge"'
 run = '''
@@ -104,7 +104,7 @@ printf 'name: %s\ngame: Pokemon Emerald\nPokemon Emerald: {}\n' "{{usage.player}
 cd helper/.dev/Archipelago
 export SKIP_REQUIREMENTS_UPDATE=1
 ../venv/bin/python Generate.py --player_files_path "$ROOM/players" --outputpath "$ROOM" > "$ROOM/generate.log"
-exec ../venv/bin/python MultiServer.py --host 127.0.0.1 --port 38281 "$ROOM"/AP_*.zip
+exec ../venv/bin/python MultiServer.py --host 127.0.0.1 --port 38300 "$ROOM"/AP_*.zip
 '''
 
 [tasks.clean]

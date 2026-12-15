@@ -153,7 +153,38 @@ test("play by myself, from Home to the tracker", async ({ page }) => {
   await expect(allow).toBeVisible();
   await tabTo(page, allow);
   await page.keyboard.press("Enter");
+  const launch = page.getByRole("button", { name: "Launch game" });
+  await expect(launch).toBeEnabled();
+  await tabTo(page, launch);
+  await page.keyboard.press("Enter");
   const open = page.getByRole("button", { name: "Open the tracker" });
+  await expect(open).toBeEnabled();
+  await tabTo(page, open);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: /of 194 checks/ })).toBeVisible();
+});
+
+// flows: the same path, but the tracker opens before the game is launched.
+test("play by myself, open the tracker without launching", async ({ page }) => {
+  await page.goto("/?delay=20");
+  await tabTo(page, page.getByRole("button", { name: "Play by myself" }));
+  await page.keyboard.press("Enter");
+  const stardew = page.getByRole("radio", { name: "Stardew Valley" });
+  await tabTo(page, stardew);
+  await page.keyboard.press("Space");
+  await expect(stardew).toBeChecked();
+  await tabTo(page, page.getByRole("button", { name: "Next" }));
+  await page.keyboard.press("Enter");
+  await tabTo(page, page.getByLabel("Your name in the game"));
+  await page.keyboard.type("Ash");
+  await tabTo(page, page.getByRole("button", { name: "Start playing" }));
+  await page.keyboard.press("Enter");
+  const allow = page.getByRole("button", { name: "Allow and continue" });
+  await expect(allow).toBeVisible();
+  await tabTo(page, allow);
+  await page.keyboard.press("Enter");
+  const open = page.getByRole("button", { name: "Open the tracker" });
+  await expect(page.getByRole("button", { name: "Launch game" })).toBeVisible();
   await expect(open).toBeEnabled();
   await tabTo(page, open);
   await page.keyboard.press("Enter");
@@ -213,6 +244,10 @@ test("I was invited, from Home to the tracker", async ({ page }) => {
   const allow = page.getByRole("button", { name: "Allow and continue" });
   await expect(allow).toBeVisible();
   await tabTo(page, allow);
+  await page.keyboard.press("Enter");
+  const launch = page.getByRole("button", { name: "Launch game" });
+  await expect(launch).toBeEnabled();
+  await tabTo(page, launch);
   await page.keyboard.press("Enter");
   const open = page.getByRole("button", { name: "Open the tracker" });
   await expect(open).toBeEnabled();
@@ -279,6 +314,10 @@ test("play with friends, from Home to the tracker", async ({ page }) => {
   await tabTo(page, page.getByRole("button", { name: "Copy the link" }));
   await page.keyboard.press("Enter");
   await expect(page.getByRole("button", { name: "Copy the link" })).toHaveText("Copied");
+  const launch = page.getByRole("button", { name: "Launch game" });
+  await expect(launch).toBeEnabled();
+  await tabTo(page, launch);
+  await page.keyboard.press("Enter");
   const open = page.getByRole("button", { name: "Open the tracker" });
   await expect(open).toBeEnabled();
   await tabTo(page, open);

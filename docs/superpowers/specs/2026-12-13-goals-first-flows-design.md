@@ -101,6 +101,12 @@ too. People who already know Archipelago keep access to every screen they have t
   games is a follow-up, once the tracker can switch between a player's games. Where the text below
   or the mockup says "one or more", build one.
 - The design was approved on 2026-12-13.
+- 2026-12-14, after the first real run: the start never launches a game by itself. It stops once
+  the game is online and set up and offers Launch game, with Open the tracker as the quiet second
+  action, for solo, friends and invited games.
+- 2026-12-14: a remembered PC game offers "Remove setup" beside "Forget this game" in its Details
+  on the Play step, which opens the existing PC game setup screen for its recipe. Removal itself
+  is not reimplemented.
 
 Everything else here is the designer's proposal.
 
@@ -155,10 +161,12 @@ address, Library, Community games, Stream overlay, and Twitch when it exists.
    - *Setting up <title>:* for a PC game, the recipe's setup, pausing on the permission step with
      the list of what will change; for a ROM game, the existing checks (RetroArch found, core
      installed, ROM matches), each with its existing fix action shown in place.
-   - *Launching <title>:* start it, already pointed at the room where the title allows it. Where a
-     title needs an in-game step (Stardew), the screen says exactly what to type, with copy
-     buttons, and says so as part of this step, not as a surprise afterwards.
-   - Then "Open the tracker", and the tracker connects by itself.
+   - *Launching <title>:* once the game is online and set up, the start stops. The screen shows
+     what the player needs (for a title with an in-game step, what to type, with copy buttons)
+     and a primary **Launch game** button. The title starts only when it is pressed, already
+     pointed at the room where the title allows it. A quiet **Open the tracker** opens the
+     tracker without launching, for a game that is already running. (Owner decision, 2026-12-14.)
+   - The tracker joins once, before Launch game is offered; launching never joins again.
    With several titles picked, the screen sets each one up and offers a Launch button per title;
    it does not start them all at once.
 
@@ -202,8 +210,8 @@ One box that takes whatever the friend sent:
 ### Continue
 
 Opens the game where it left off: starts its room again if pallago hosts it and it is not running,
-launches or offers to launch the title, and opens the tracker. If the room is hosted elsewhere and
-cannot be reached, it says so and offers to retry.
+offers Launch game for the title (it never launches by itself), and opens the tracker. If the room
+is hosted elsewhere and cannot be reached, it says so and offers to retry.
 
 ### Words
 

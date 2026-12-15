@@ -78,9 +78,38 @@ test("the Play step says no machinery words while it runs, at the allow question
   await expectPlainWords(page);
 
   await page.getByRole("button", { name: "Allow and continue" }).click();
+  await expect(page.getByRole("button", { name: "Launch game" })).toBeVisible();
+  await expectPlainWords(page);
+  await page.getByRole("button", { name: "Launch game" }).click();
   await expect(page.getByRole("button", { name: "Open the tracker" })).toBeEnabled();
   await expectPlainWords(page);
   await expect(page.locator(".title-bar > span")).toHaveText("pallago");
+});
+
+test("Remove setup opens the PC game's setup screen", async ({ page }) => {
+  await open(page, "screen=solo");
+  await soloStart(page);
+  await page.getByRole("button", { name: "Allow and continue" }).click();
+  await expect(page.getByRole("button", { name: "Launch game" })).toBeVisible();
+  await page.getByText("Details (the Archipelago words for this)").click();
+  await page.getByRole("button", { name: "Remove setup…" }).click();
+  await expect(page.getByRole("heading", { name: "Stardew Valley", level: 1 })).toBeVisible();
+});
+
+test("a failed launch offers Try again once, not Launch game as well", async ({ page }) => {
+  await open(page, "screen=solo&scenario=startLaunchFails");
+  await soloStart(page);
+  await page.getByRole("button", { name: "Allow and continue" }).click();
+  await page.getByRole("button", { name: "Launch game" }).click();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Launch game" })).toHaveCount(0);
+});
+
+test("the tracker's title names the game, not the address", async ({ page }) => {
+  await open(page, "screen=tracker");
+  await expect(page.getByRole("heading", { name: /of 194 checks/ })).toBeVisible();
+  await expect(page.locator(".title-bar > span")).toHaveText("Pokemon Emerald");
+  await expect(page.locator(".title-bar > span")).not.toContainText(":");
 });
 
 test("Pokemon Emerald, picked to done, says no machinery words", async ({ page }) => {
@@ -89,6 +118,7 @@ test("Pokemon Emerald, picked to done, says no machinery words", async ({ page }
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByLabel("Your name in the game").fill("Ash");
   await page.getByRole("button", { name: "Start playing" }).click();
+  await page.getByRole("button", { name: "Launch game" }).click();
   await expect(page.getByRole("button", { name: "Open the tracker" })).toBeEnabled();
   await expectPlainWords(page);
   await expect(page.locator(".title-bar > span")).toHaveText("pallago");
@@ -109,6 +139,7 @@ test("a joined game asking for the friend's file says no machinery words", async
   await page.getByRole("radio", { name: /Mara/ }).check();
   await page.getByRole("button", { name: "Join" }).click();
   await page.getByRole("button", { name: "Choose the file…" }).click();
+  await page.getByRole("button", { name: "Launch game" }).click();
   await expect(page.getByRole("button", { name: "Open the tracker" })).toBeEnabled();
   await expectPlainWords(page);
 });

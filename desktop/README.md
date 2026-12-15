@@ -13,7 +13,7 @@ Run these from `desktop/`, using rustup's cargo. The toolchain is pinned in `rus
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
-cargo run --example pallago-probe -- 127.0.0.1:38281 <slot name> [password]
+cargo run --example pallago-probe -- 127.0.0.1:38300 <slot name> [password]
 ```
 
 - Tests that need the dev helper skip themselves and print the reason when it is missing. Build
