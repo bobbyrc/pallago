@@ -268,3 +268,39 @@ async fn a_recipe_for_another_world_version_is_not_offered() {
     assert!(app.recipe_open("nope".into()).await.is_err());
     fs::remove_dir_all(&dir).unwrap();
 }
+
+// runfix-setup:
+#[tokio::test]
+async fn setting_up_and_removing_send_their_stages() {
+    let dir = temp_dir("app-recipe-progress");
+    let game = fake_game(&dir);
+    let installer = Arc::new(FakeInstaller::new(false));
+    let (app, sink, _started) = recipe_app(&dir, "7.4.25", &installer);
+    app.recipe_choose_folder("fake".into(), game.to_string_lossy().into())
+        .await
+        .unwrap();
+    app.recipe_prepare("fake".into()).await.unwrap();
+    let view = app.recipe_install("fake".into()).await.unwrap();
+    assert!(!view.joined, "pallago isn't in a Fake Game game");
+    assert_eq!(view.progress, None, "nothing is running now");
+    let stages = |sink: &Recorder| -> Vec<(String, u64, u64)> {
+        lock(&sink.0)
+            .iter()
+            .filter_map(|e| match e {
+                Event::RecipeProgress { id, progress } if id == "fake" => {
+                    Some((progress.stage.clone(), progress.done, progress.total))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let sent = stages(&sink);
+    assert!(sent.iter().any(|(s, _, total)| s.starts_with("Downloading") && *total > 0), "{sent:?}");
+    assert!(sent.iter().any(|(s, _, total)| s == "Running the installer" && *total == 0));
+    // Only when the stage or its whole percent changes.
+    assert!(sent.windows(2).all(|w| w[0] != w[1]), "{sent:?}");
+    lock(&sink.0).clear();
+    app.recipe_remove("fake".into()).await.unwrap();
+    assert!(stages(&sink).iter().any(|(s, _, _)| s == "Running the uninstaller"));
+    fs::remove_dir_all(&dir).unwrap();
+}

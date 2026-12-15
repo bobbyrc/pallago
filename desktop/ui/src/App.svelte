@@ -188,7 +188,8 @@
         <Overlay {backend} {shell} onDone={back} backLabel={backLabel(status)} />
       <!-- recipes: -->
       {:else if destination.kind === "recipe"}
-        <Recipe {backend} {shell} id={destination.id} onDone={() => (destination = { kind: "library" })} />
+        <Recipe {backend} {shell} id={destination.id} onDone={() => (destination = { kind: "library" })}
+          onSolo={() => (destination = { kind: "solo" })} /><!-- runfix-setup: onSolo -->
       <!-- flows: -->
       {:else if destination.kind === "solo"}
         <PlayAlone {backend} {shell} onDone={back}

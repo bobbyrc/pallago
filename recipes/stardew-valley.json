@@ -71,6 +71,19 @@
     "windows": [],
     "linux": ["StardewValley", "steam_appid.txt"]
   },
+  "owns": {
+    "folders": {
+      "macos": [
+        "Contents/MacOS/Mods/ConsoleCommands",
+        "Contents/MacOS/Mods/SaveBackup",
+        "Contents/MacOS/Mods/StardewArchipelago",
+        "Contents/MacOS/save-backups"
+      ],
+      "windows": ["Mods/ConsoleCommands", "Mods/SaveBackup", "Mods/StardewArchipelago", "save-backups"],
+      "linux": ["Mods/ConsoleCommands", "Mods/SaveBackup", "Mods/StardewArchipelago", "save-backups"]
+    },
+    "note": "save-backups holds the copies of your saves that the mod loader makes as you play; they go too. Your saves themselves are kept elsewhere, and Remove setup doesn't touch them."
+  },
   "launch": {
     "program": {
       "macos": "game:Contents/MacOS/StardewModdingAPI",

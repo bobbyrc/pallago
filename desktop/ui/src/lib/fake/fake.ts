@@ -9,7 +9,7 @@ import type {
   // overlay:
   OverlayView,
   // recipes:
-  RecipeRemoval, RecipeRow, RecipeView,
+  RecipeProgress, RecipeRemoval, RecipeRow, RecipeView,
   // polish:
   Moment,
   // twitch:
@@ -632,6 +632,7 @@ export class Fake {
         fake.record("recipePrepare", [id]);
         known(id);
         fake.setRecipe({ busy: "Downloading…" });
+        fake.recipeProgress({ stage: "Downloading SMAPI-4.5.2-installer.zip", done: 17_301_504, total: 41_889_142 });
         await fake.wait(1, "prepare");
         fake.setRecipe({ busy: null });
         const loaderTooOld = fake.scenario === "recipeLoaderTooOld";
@@ -647,7 +648,10 @@ export class Fake {
         fake.record("recipeInstall", [id]);
         known(id);
         fake.setRecipe({ busy: "Setting up…" });
+        fake.recipeProgress({ stage: "Running the installer", done: 0, total: 0 });
         await fake.wait(1, "install");
+        fake.recipeProgress({ stage: "Copying files", done: 4, total: MOD_FILES.length });
+        await fake.wait(1, "installCopy");
         fake.setRecipe({ ...readyView(), folder: fake.recipeView.folder });
         return structuredClone(fake.recipeView);
       },
@@ -655,11 +659,13 @@ export class Fake {
         fake.record("recipeRemove", [id]);
         known(id);
         fake.setRecipe({ busy: "Removing…" });
+        fake.recipeProgress({ stage: "Removing pallago's files", done: 3, total: MOD_FILES.length });
         await fake.wait(1, "remove");
-        fake.setRecipe({ ...foundView(fake.recipeView.folder ?? FOLDER), leftovers: [...LEFTOVERS] });
+        fake.setRecipe({ ...foundView(fake.recipeView.folder ?? FOLDER) });
+        // runfix-setup: what the loader and the game added in the folders the recipe owns goes too.
         const removal: RecipeRemoval = {
-          removed: [...MOD_FILES], restored: ["Contents/MacOS/steam_appid.txt"],
-          left: LEFTOVERS.map((path) => ({ path, why: "left over from setup" })), problem: null, matches: false,
+          removed: [...MOD_FILES, ...OWNED_ADDED], restored: ["Contents/MacOS/steam_appid.txt"],
+          left: [], problem: null, matches: true,
         };
         return removal;
       },
@@ -683,7 +689,7 @@ export class Fake {
       async recipePlay(id, address, slot, password) {
         fake.record("recipePlay", [id, address, slot, password]);
         known(id);
-        if (address.trim() === "" || slot.trim() === "") throw new Error("Enter the room's address and your slot name first.");
+        if (address.trim() === "" || slot.trim() === "") throw new Error("Enter the address and your name first.");
         if (fake.recipeView.running) throw new Error("The game is already running.");
         fake.setRecipe({ running: true });
         return structuredClone(fake.recipeView);
@@ -1010,9 +1016,17 @@ export class Fake {
     for (const h of this.focusHandlers) h();
   }
 
+  // runfix-setup: the stage now, kept on the view and sent as the core sends it.
+  private recipeProgress(progress: RecipeProgress) {
+    this.recipeView = { ...this.recipeView, progress };
+    this.emit({ kind: "recipeProgress", value: { id: this.recipeView.id, progress } });
+  }
+
   // recipes:
   private setRecipe(change: Partial<RecipeView>) {
+    // runfix-setup: a stage only lasts while busy, as the core keeps it.
     this.recipeView = { ...this.recipeView, ...change };
+    if (this.recipeView.busy === null) this.recipeView.progress = null;
     this.emit({ kind: "recipe", value: this.recipeView });
   }
 
@@ -1480,24 +1494,32 @@ const MOD_FILES = [
   "Contents/MacOS/Mods/StardewArchipelago/i18n/default.json",
   "Contents/MacOS/Mods/StardewArchipelago/IdTables/stardew_valley_location_table.json",
 ];
-/** What SMAPI's uninstaller and the game left on the real run (2026-12-13). */
+/** runfix-setup: new since setup but outside the folders the recipe owns, so Remove asks: a mod the player added. */
 const LEFTOVERS = [
   "Contents/MacOS/Mods/",
-  "Contents/MacOS/Mods/ConsoleCommands/",
-  "Contents/MacOS/Mods/ConsoleCommands/ConsoleCommands.dll",
-  "Contents/MacOS/Mods/ConsoleCommands/manifest.json",
-  "Contents/MacOS/Mods/SaveBackup/",
-  "Contents/MacOS/Mods/SaveBackup/SaveBackup.dll",
-  "Contents/MacOS/Mods/SaveBackup/manifest.json",
-  "Contents/MacOS/Mods/StardewArchipelago/",
-  "Contents/MacOS/Mods/StardewArchipelago/config.json",
-  "Contents/MacOS/save-backups/",
-  "Contents/MacOS/save-backups/2026-12-13 - SMAPI 4.5.2 with Stardew Valley 1.6.15.zip",
+  "Contents/MacOS/Mods/ContentPatcher/",
+  "Contents/MacOS/Mods/ContentPatcher/ContentPatcher.dll",
+  "Contents/MacOS/Mods/ContentPatcher/manifest.json",
 ];
 const SMAPI_RUN = {
   program: "SMAPI.Installer", release: "SMAPI 4.5.2 (SMAPI-4.5.2-installer.zip)",
   args: ["--install", "--game-path", FOLDER + "/Contents/MacOS", "--no-prompt"],
 };
+
+// runfix-setup: on the real run (2026-12-13) these were left and needed a second prompt; the recipe owns their folders now.
+const OWNED_ADDED = [
+  "Contents/MacOS/Mods/ConsoleCommands/ConsoleCommands.dll",
+  "Contents/MacOS/Mods/ConsoleCommands/manifest.json",
+  "Contents/MacOS/Mods/SaveBackup/SaveBackup.dll",
+  "Contents/MacOS/Mods/SaveBackup/manifest.json",
+  "Contents/MacOS/Mods/StardewArchipelago/config.json",
+  "Contents/MacOS/save-backups/2026-12-13 - SMAPI 4.5.2 with Stardew Valley 1.6.15.zip",
+];
+const OWNS = [
+  "Contents/MacOS/Mods/ConsoleCommands", "Contents/MacOS/Mods/SaveBackup",
+  "Contents/MacOS/Mods/StardewArchipelago", "Contents/MacOS/save-backups",
+];
+const OWNS_NOTE = "save-backups holds the copies of your saves that the mod loader makes as you play; they go too. Your saves themselves are kept elsewhere, and Remove setup doesn't touch them.";
 
 const RECIPE_ID = "stardew-valley";
 const known = (id: string) => {
@@ -1508,6 +1530,8 @@ const baseRecipe = (): RecipeView => ({
   id: RECIPE_ID, game: "Stardew Valley", status: { kind: "found" }, folder: FOLDER, rows: [],
   address: "", slot: "", password: "", note: NOTE, manual: true, busy: null, error: null, running: false, setUp: false,
   leftovers: [],
+  // runfix-setup:
+  owns: OWNS, ownsNote: OWNS_NOTE, joined: false, progress: null,
 });
 
 /** Found, not set up: the default. `folder` is the game folder the player chose, if any. */
@@ -1533,9 +1557,9 @@ function readyView(): RecipeView {
 }
 
 /**
- * Scenarios: `recipeNotFound`, `recipeReady`, `recipeNoRoom` (ready, no room known), `recipeHosted` (ready, in a room
- * this computer hosts), `recipeLeftovers` (opened again after a Remove that left files), `recipeMismatch` and
- * `recipeLoaderTooOld`; otherwise found.
+ * Scenarios: `recipeNotFound`, `recipeReady` (set up, pallago in no game of it), `recipeJoined` (set up, and in a
+ * game of it), `recipeHosted` (set up, hosting a game of it but not in it), `recipeLeftovers` (opened again after a
+ * Remove that left files), `recipeMismatch` and `recipeLoaderTooOld`; otherwise found.
  */
 function initialRecipe(scenario: string): RecipeView {
   if (scenario === "recipeNotFound") {
@@ -1545,7 +1569,7 @@ function initialRecipe(scenario: string): RecipeView {
     };
   }
   if (scenario === "recipeReady") return readyView();
-  if (scenario === "recipeNoRoom") return { ...readyView(), address: "", slot: "" };
+  if (scenario === "recipeJoined") return { ...readyView(), joined: true };
   if (scenario === "recipeHosted") return { ...readyView(), address: "localhost:38281", slot: "Farmer", password: "turnip" };
   if (scenario === "recipeLeftovers") return { ...foundView(), leftovers: [...LEFTOVERS] };
   if (scenario === "recipeMismatch") {

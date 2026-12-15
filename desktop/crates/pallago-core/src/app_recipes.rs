@@ -5,7 +5,8 @@ use super::{App, Inner, lock};
 use crate::api::RecentRoom;
 use crate::api::{
     self, Backend, ConnectionStatus, Event, HostPhase, HostView, RecipeGame, RecipeLeft,
-    RecipePlan, RecipeRemoval, RecipeRow, RecipeRowKind, RecipeRunView, RecipeStatus, RecipeView,
+    RecipePlan, RecipeProgress, RecipeRemoval, RecipeRow, RecipeRowKind, RecipeRunView,
+    RecipeStatus, RecipeView,
 };
 use crate::recipe::{self, Recipe, RecipeError, world_matches};
 use crate::recipe_setup::{self, Folders, Loader, Room};
@@ -26,6 +27,9 @@ pub(super) struct RecipesState {
     world_versions: Option<BTreeMap<String, String>>,
     /// The password of the room last joined, so Play can fill it in. Kept in memory only.
     join_password: Option<String>,
+    // runfix-setup:
+    /// By recipe id: the stage last sent while busy.
+    progress: BTreeMap<String, RecipeProgress>,
 }
 
 const NO_ARCHIPELAGO: &str =
@@ -171,7 +175,7 @@ impl Inner {
             .and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok())
             .and_then(|v| v.get("game")?.as_str().map(str::to_string))
             .unwrap_or_default();
-        let (address, slot, password) = self.suggested_room(&game);
+        let (address, slot, password, joined) = self.suggested_room(&game);
         let leftovers = recipe_setup::pending_leftovers(&self.folders(id, PathBuf::new()).data)
             .map(|l| l.paths)
             .unwrap_or_default();
@@ -192,6 +196,15 @@ impl Inner {
             error: state.error.get(id).cloned(),
             running: state.running.contains(id),
             set_up: false,
+            // runfix-setup:
+            owns: Vec::new(),
+            owns_note: String::new(),
+            joined,
+            progress: state
+                .busy
+                .contains_key(id)
+                .then(|| state.progress.get(id).cloned())
+                .flatten(),
         };
         drop(state);
         if matches!(
@@ -214,6 +227,9 @@ impl Inner {
             return view;
         };
         view.note = recipe.note.clone();
+        // runfix-setup:
+        view.owns = recipe.owns.clone();
+        view.owns_note = recipe.owns_note.clone();
         view.manual = recipe.connect == recipe::Connect::Manual;
         view.folder = Some(folders.game.to_string_lossy().into_owned());
         view.set_up = check.journal.is_some();
@@ -281,8 +297,9 @@ impl Inner {
         view
     }
 
-    /// The room's address, slot and password for Play to fill in (see `suggest_room`).
-    fn suggested_room(&self, game: &str) -> (String, String, String) {
+    /// The room's address, slot and password for Play to fill in (see `suggest_room`), and
+    /// whether pallago is in a game of this title now.
+    fn suggested_room(&self, game: &str) -> (String, String, String, bool) {
         let session = session_view(&lock(&self.store), api::TrackerFilter::All);
         let joined = matches!(
             session.status,
@@ -292,9 +309,36 @@ impl Inner {
             .join_password
             .clone()
             .unwrap_or_default();
+        // runfix-setup:
+        let in_this_game = joined && session.game == game;
         let connected = joined.then_some((session.game, session.room, session.slot_name, password));
         let recent = lock(&self.settings).recent_rooms.clone();
-        suggest_room(game, connected, &self.host.view(), &recent)
+        let (address, slot, password) = suggest_room(game, connected, &self.host.view(), &recent);
+        (address, slot, password, in_this_game)
+    }
+
+    // runfix-setup:
+    /// Keeps each stage of the work on `id` and sends it, when the stage or its whole percent
+    /// changes: a download reports every chunk, which is far too often for the screens.
+    fn reporter(&self, id: &str) -> impl Fn(RecipeProgress) + Send + Sync + '_ {
+        let id = id.to_string();
+        move |p: RecipeProgress| {
+            let percent = |p: &RecipeProgress| (p.total > 0).then(|| p.done * 100 / p.total);
+            let mut state = lock(&self.recipes);
+            let same = state
+                .progress
+                .get(&id)
+                .is_some_and(|old| old.stage == p.stage && percent(old) == percent(&p));
+            if same {
+                return;
+            }
+            state.progress.insert(id.clone(), p.clone());
+            drop(state);
+            self.sink.emit(Event::RecipeProgress {
+                id: id.clone(),
+                progress: p,
+            });
+        }
     }
 
     async fn emit_recipe(&self, id: &str) {
@@ -336,8 +380,14 @@ impl Inner {
             Loader::Theirs { .. }
         );
         let names = recipe_setup::needed_downloads(recipe, theirs && !all);
-        recipe_setup::fetch_downloads(self.recipe_fetch.as_ref(), recipe, &names, &folders.cache)
-            .await
+        recipe_setup::fetch_downloads(
+            self.recipe_fetch.as_ref(),
+            recipe,
+            &names,
+            &folders.cache,
+            &self.reporter(&recipe.id),
+        )
+        .await
     }
 }
 
@@ -400,6 +450,7 @@ async fn busy<T>(
     inner.emit_recipe(id).await;
     let result = work.await;
     lock(&inner.recipes).busy.remove(id);
+    lock(&inner.recipes).progress.remove(id); // runfix-setup
     if let Err(error) = &result {
         inner.fail(id, error);
     }
@@ -517,6 +568,7 @@ impl App {
                 &folders,
                 &downloads,
                 inner.recipe_runner.as_ref(),
+                &inner.reporter(&id),
             )
             .await
             .map(|_| ())
@@ -543,9 +595,14 @@ impl App {
                 .recipe_downloads(&recipe, &folders, true)
                 .await
                 .unwrap_or_default();
-            let removal =
-                recipe_setup::remove(&recipe, &folders, &downloads, inner.recipe_runner.as_ref())
-                    .await;
+            let removal = recipe_setup::remove(
+                &recipe,
+                &folders,
+                &downloads,
+                inner.recipe_runner.as_ref(),
+                &inner.reporter(&id),
+            )
+            .await;
             Ok(removal_view(removal))
         })
         .await
@@ -583,7 +640,7 @@ impl App {
         busy(inner, &id, "Starting…", async {
             let (address, slot) = (address.trim().to_string(), slot.trim().to_string());
             if address.is_empty() || slot.is_empty() {
-                return Err("Enter the room's address and your slot name first.".to_string());
+                return Err("Enter the address and your name first.".to_string());
             }
             let (recipe, hash, folders) = inner.usable(&id).await?;
             let check = recipe_setup::check(&recipe, &hash, &folders);

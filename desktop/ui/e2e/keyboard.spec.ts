@@ -354,3 +354,16 @@ test("play with friends, a missing friend's file back to Invite and started agai
   await expect(files.getByText("The file for Mara")).toBeVisible();
   await tabTo(page, files.getByRole("button", { name: "Show in folder" }));
 });
+
+// runfix-setup: a PC game's setup screen with no game of it: Remove setup, then Play by myself, by keyboard alone.
+test("remove a PC game's setup, then play it by myself", async ({ page }) => {
+  await page.goto("/?screen=recipe&scenario=recipeReady&delay=20");
+  await tabTo(page, page.getByRole("button", { name: "Remove setup…" }));
+  await page.keyboard.press("Enter");
+  await tabTo(page, page.getByRole("button", { name: "Remove setup", exact: true }));
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("The game folder matches how it was before setup.")).toBeVisible();
+  await tabTo(page, page.getByRole("button", { name: "Play by myself" }));
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("radio", { name: "Stardew Valley" })).toBeVisible();
+});
