@@ -337,6 +337,19 @@ export const states: State[] = [
       await expect(p.getByRole("button", { name: "Remove setup…" })).toBeVisible();
       await p.getByRole("button", { name: "Remove setup…" }).scrollIntoViewIfNeeded();
     } },
+  // runfix-progress: the set-up step's stage, unmeasured while the installer runs, then measured.
+  { name: "starting-setup-installer", query: "screen=solo&hold=setUpInstall",
+    reach: async (p) => {
+      await soloStart(p);
+      await p.getByRole("button", { name: "Allow and continue" }).click();
+      await expect(p.getByRole("progressbar", { name: "Running the installer" })).toBeVisible();
+    } },
+  { name: "starting-setup-copying", query: "screen=solo&hold=setUpCopy",
+    reach: async (p) => {
+      await soloStart(p);
+      await p.getByRole("button", { name: "Allow and continue" }).click();
+      await expect(p.getByRole("progressbar", { name: "Copying files" })).toBeVisible();
+    } },
   { name: "starting-failed", query: "screen=solo&scenario=startFail",
     reach: async (p) => { await soloStart(p); await expect(p.getByRole("button", { name: "Try again" })).toBeVisible(); } },
   { name: "starting-folder", query: "screen=solo&scenario=startNotFound",
