@@ -714,6 +714,8 @@ describe("Starting set-up progress", () => {
     progress("stardew-valley", "Running the installer", 0, 0);
     release();
     expect(await screen.findByRole("progressbar", { name: "Running the installer" })).toBeTruthy();
+    // The step's own mark already turns: the stage line adds no second spinner.
+    expect(screen.getByText("Setting up Stardew Valley").closest("li")!.querySelectorAll(".spinner")).toHaveLength(1);
     progress("stardew-valley", "Copying files", 4, 10);
     expect(await screen.findByRole("progressbar", { name: "Copying files" })).toBeTruthy();
     expect(screen.getByText("· 40%")).toBeTruthy();
@@ -748,5 +750,18 @@ describe("Starting set-up progress", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(screen.queryByRole("progressbar")).toBeNull();
     expect(screen.queryByText("Copying files")).toBeNull();
+  });
+});
+
+// runfix-progress: the Recipe screen keeps the spinner beside an unmeasured stage.
+describe("Recipe set-up stage", () => {
+  it("shows a spinner beside an unmeasured stage", async () => {
+    const fake = new Fake({ scenario: "", delayMs: 0, now: () => 0, hold: "install" });
+    fakes.push(fake);
+    render(App, { connection: { backend: fake.backend, shell: fake.shell, fake }, screen: "recipe" });
+    await fireEvent.click(await button("Set up…"));
+    await fireEvent.click(await screen.findByRole("button", { name: "Set up" }));
+    expect(await screen.findByRole("progressbar", { name: "Running the installer" })).toBeTruthy();
+    expect(screen.getByRole("status", { name: "Running the installer" })).toBeTruthy();
   });
 });

@@ -210,7 +210,7 @@
                 {step.state.kind === "failed" ? step.state.message : step.detail}
               </div>
               <!-- runfix-progress: -->
-              {#if step.step === "setUp" && stage}<div class="stage"><SetupStage progress={stage} fallback={stage.stage} /></div>{/if}
+              {#if step.step === "setUp" && stage}<div class="stage"><SetupStage progress={stage} fallback={stage.stage} spinner={false} /></div>{/if}
             </div>
             {#if step.state.kind === "failed" && step.fix}
               <div class="fix">

@@ -47,7 +47,8 @@ the others; do not reuse a pair, so each place keeps its own colour.
   `progress` is the core's `RecipeProgress` (or null), `fallback` the line while none has arrived. A
   measured stage shows its percent and a ProgressBar with `flow` on, so a stage that sits at one
   percent still moves; an unmeasured one (`total` 0) shows a spinner and a sweeping bar. Reduce
-  motion stills both. Used by the Recipe and Starting screens.
+  motion stills both. `spinner={false}` drops the line's spinner where one already turns beside it,
+  as on Starting, whose set-up step has its own. Used by the Recipe and Starting screens.
 - **Pill**: pops once when its text changes, never on first render.
 - **Segmented**: a thumb slides to the chosen option. It falls back to the plain selected style
   until it can measure, so it never flashes in the wrong place.

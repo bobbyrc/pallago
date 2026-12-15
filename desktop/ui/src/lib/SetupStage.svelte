@@ -5,7 +5,8 @@
 
   // runfix-progress: a set-up stage's line over its bar, measured where the core can count, else an honest
   // unmeasured bar. `fallback` is the line while no stage has arrived. Used by Recipe and Starting.
-  let { progress, fallback }: { progress: RecipeProgress | null; fallback: string } = $props();
+  // runfix-progress: `spinner` false drops the line's spinner where something beside it already turns (Starting's step mark).
+  let { progress, fallback, spinner = true }: { progress: RecipeProgress | null; fallback: string; spinner?: boolean } = $props();
 
   // `total` 0 is a stage that can't be measured.
   const percent = $derived(progress && progress.total > 0 ? Math.min(100, Math.floor((100 * progress.done) / progress.total)) : null);
@@ -13,7 +14,7 @@
 
 <div class="stage">
   <p class="status" aria-live="polite">
-    {#if percent === null}<Spinner label={progress?.stage ?? fallback} />{/if}
+    {#if percent === null && spinner}<Spinner label={progress?.stage ?? fallback} />{/if}
     {progress?.stage ?? fallback}{#if percent !== null}<span aria-hidden="true">· {percent}%</span>{/if}
   </p>
   {#if progress}
