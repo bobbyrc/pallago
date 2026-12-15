@@ -5,6 +5,35 @@ use crate::testing::{FakeFetch, temp_dir};
 use std::sync::Mutex;
 use zip::write::SimpleFileOptions;
 
+// runfix-setup: most tests don't watch progress; these keep their calls as they were.
+async fn install(
+    recipe: &Recipe,
+    hash: &str,
+    folders: &Folders,
+    downloads: &BTreeMap<String, Vec<u8>>,
+    runner: &dyn Runner,
+) -> Result<Removal, String> {
+    super::install(recipe, hash, folders, downloads, runner, &|_| {}).await
+}
+
+async fn remove(
+    recipe: &Recipe,
+    folders: &Folders,
+    downloads: &BTreeMap<String, Vec<u8>>,
+    runner: &dyn Runner,
+) -> Removal {
+    super::remove(recipe, folders, downloads, runner, &|_| {}).await
+}
+
+async fn fetch_downloads(
+    fetch: &dyn Fetch,
+    recipe: &Recipe,
+    names: &BTreeSet<String>,
+    cache: &Path,
+) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    super::fetch_downloads(fetch, recipe, names, cache, &|_| {}).await
+}
+
 /// A zip of (name, bytes, unix mode).
 fn zip_of(entries: &[(&str, &[u8], u32)]) -> Vec<u8> {
     let mut out = zip::ZipWriter::new(io::Cursor::new(Vec::new()));
@@ -391,7 +420,7 @@ async fn the_journal_is_written_before_the_files_it_lists() {
             content: Content::Bytes(b"2".to_vec(), None),
         },
     ];
-    assert!(write_files(&files, Part::Mod, &folders, &mut journal).is_err());
+    assert!(write_files(&files, Part::Mod, &folders, &mut journal, &|_| {}).is_err());
     let saved = load_journal(&folders.data).unwrap();
     let listed: Vec<&str> = saved.files.iter().map(|f| f.path.as_str()).collect();
     assert_eq!(
@@ -1177,5 +1206,286 @@ async fn a_leftover_that_cant_be_deleted_stays_on_offer() {
     assert!(deleted.matches);
     assert_eq!(fingerprint(&folders.game), before);
     assert!(!folders.data.exists());
+    fs::remove_dir_all(&home).unwrap();
+}
+
+// runfix-setup:
+// ---------- Folders a recipe owns: what setup caused there goes with Remove ----------
+
+/// The sample recipe, owning the loader's bundled mods, the mod's folder and the save backups.
+fn owning_recipe() -> (Recipe, String) {
+    let text = recipe_text(|v| {
+        v["owns"] = serde_json::json!({
+            "folders": ["Mods/ConsoleCommands", "Mods/SaveBackup", "Mods/Archi", "save-backups"],
+            "note": "save-backups holds copies of your saves."
+        })
+    });
+    (
+        parse(&text, Os::Linux).unwrap(),
+        sha256_hex(text.as_bytes()),
+    )
+}
+
+#[tokio::test]
+async fn remove_deletes_what_setup_caused_in_owned_folders_without_asking() {
+    let (home, folders) = setup("recipe-owned-deleted");
+    let (recipe, hash) = owning_recipe();
+    let before = fingerprint(&folders.game);
+    let runner = FakeInstaller::new(false);
+    install(&recipe, &hash, &folders, &downloads(), &runner)
+        .await
+        .unwrap();
+    play_for_a_while(&folders.game);
+
+    let removal = remove(&recipe, &folders, &downloads(), &runner).await;
+    assert_eq!((removal.left, removal.problem), (vec![], None));
+    assert!(removal.matches);
+    for path in [
+        "Mods/Archi/settings.json",
+        "Mods/SaveBackup/x.dll",
+        "Mods/ConsoleCommands/x.dll",
+        "save-backups/2026-12-13 - SMAPI 4.5.2.zip",
+    ] {
+        assert!(removal.removed.iter().any(|r| r == path), "{path}");
+    }
+    assert_eq!(fingerprint(&folders.game), before);
+    assert!(
+        !folders.game.join("Mods").exists(),
+        "an emptied parent goes"
+    );
+    assert!(pending_leftovers(&folders.data).is_none());
+    assert!(!folders.data.exists());
+    fs::remove_dir_all(&home).unwrap();
+}
+
+#[tokio::test]
+async fn an_owned_path_there_before_setup_is_kept_and_so_is_its_folder() {
+    let (home, folders) = setup("recipe-owned-kept");
+    fs::create_dir_all(folders.game.join("save-backups")).unwrap();
+    fs::write(folders.game.join("save-backups/old.zip"), "older backups").unwrap();
+    fs::create_dir_all(folders.game.join("Mods/SaveBackup")).unwrap();
+    fs::write(
+        folders.game.join("Mods/SaveBackup/mine.json"),
+        "the player's",
+    )
+    .unwrap();
+    let (recipe, hash) = owning_recipe();
+    let before = fingerprint(&folders.game);
+    let runner = FakeInstaller::new(false);
+    install(&recipe, &hash, &folders, &downloads(), &runner)
+        .await
+        .unwrap();
+    play_for_a_while(&folders.game);
+
+    let removal = remove(&recipe, &folders, &downloads(), &runner).await;
+    assert!(removal.matches, "{:?}", removal.left);
+    assert_eq!(fingerprint(&folders.game), before);
+    assert_eq!(
+        fs::read_to_string(folders.game.join("save-backups/old.zip")).unwrap(),
+        "older backups"
+    );
+    assert!(folders.game.join("Mods/SaveBackup/mine.json").is_file());
+    assert!(!folders.game.join("Mods/SaveBackup/x.dll").exists());
+    fs::remove_dir_all(&home).unwrap();
+}
+
+#[tokio::test]
+async fn something_new_outside_owned_folders_still_waits_for_the_player() {
+    let (home, folders) = setup("recipe-owned-asks");
+    let (recipe, hash) = owning_recipe();
+    let runner = FakeInstaller::new(false);
+    install(&recipe, &hash, &folders, &downloads(), &runner)
+        .await
+        .unwrap();
+    play_for_a_while(&folders.game);
+    fs::create_dir_all(folders.game.join("Mods/Other")).unwrap();
+    fs::write(folders.game.join("Mods/Other/mod.dll"), "another mod").unwrap();
+    fs::write(folders.game.join("notes.txt"), "the player's").unwrap();
+
+    let removal = remove(&recipe, &folders, &downloads(), &runner).await;
+    assert!(!removal.matches);
+    let pending = pending_leftovers(&folders.data).unwrap();
+    assert_eq!(
+        pending.paths,
+        ["Mods/", "Mods/Other/", "Mods/Other/mod.dll", "notes.txt"]
+    );
+    assert!(folders.game.join("Mods/Other/mod.dll").is_file());
+    assert!(!folders.game.join("save-backups").exists());
+    fs::remove_dir_all(&home).unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_link_in_an_owned_folder_is_not_followed() {
+    let (home, folders) = setup("recipe-owned-link");
+    let elsewhere = home.join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    fs::write(elsewhere.join("keep.txt"), "not the game's").unwrap();
+    let (recipe, hash) = owning_recipe();
+    let runner = FakeInstaller::new(false);
+    install(&recipe, &hash, &folders, &downloads(), &runner)
+        .await
+        .unwrap();
+    play_for_a_while(&folders.game);
+    std::os::unix::fs::symlink(&elsewhere, folders.game.join("save-backups/link")).unwrap();
+
+    let removal = remove(&recipe, &folders, &downloads(), &runner).await;
+    assert!(!removal.matches);
+    assert_eq!(
+        fs::read_to_string(elsewhere.join("keep.txt")).unwrap(),
+        "not the game's"
+    );
+    let link = folders.game.join("save-backups/link");
+    assert!(
+        fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert!(
+        !folders
+            .game
+            .join("save-backups/2026-12-13 - SMAPI 4.5.2.zip")
+            .exists()
+    );
+    let pending = pending_leftovers(&folders.data).unwrap();
+    assert_eq!(pending.paths, ["save-backups/", "save-backups/link"]);
+    fs::remove_dir_all(&home).unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_owned_folder_that_is_a_link_is_not_followed() {
+    let (home, folders) = setup("recipe-owned-folder-link");
+    let elsewhere = home.join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    fs::write(elsewhere.join("keep.txt"), "not the game's").unwrap();
+    let (recipe, hash) = owning_recipe();
+    let runner = FakeInstaller::new(false);
+    install(&recipe, &hash, &folders, &downloads(), &runner)
+        .await
+        .unwrap();
+    std::os::unix::fs::symlink(&elsewhere, folders.game.join("save-backups")).unwrap();
+
+    remove(&recipe, &folders, &downloads(), &runner).await;
+    assert!(elsewhere.join("keep.txt").is_file());
+    let pending = pending_leftovers(&folders.data).unwrap();
+    assert!(
+        pending.paths.contains(&"save-backups".to_string()),
+        "{:?}",
+        pending.paths
+    );
+    fs::remove_dir_all(&home).unwrap();
+}
+
+// runfix-setup:
+// ---------- Progress ----------
+
+/// Every report, in order.
+fn heard() -> (
+    Arc<Mutex<Vec<RecipeProgress>>>,
+    impl Fn(RecipeProgress) + Send + Sync,
+) {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let sink = log.clone();
+    (log, move |p| sink.lock().unwrap().push(p))
+}
+
+/// Each stage once, in the order it first ran.
+fn stages(log: &[RecipeProgress]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for p in log {
+        if out.last() != Some(&p.stage) {
+            out.push(p.stage.clone());
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn setup_and_remove_report_each_stage_measured_where_they_can() {
+    let (home, folders) = setup("recipe-progress");
+    let (recipe, hash) = owning_recipe();
+    let runner = FakeInstaller::new(false);
+    let (log, report) = heard();
+    super::install(&recipe, &hash, &folders, &downloads(), &runner, &report)
+        .await
+        .unwrap();
+    let setup_log = log.lock().unwrap().clone();
+    assert_eq!(
+        stages(&setup_log),
+        [
+            "Checking the game folder",
+            "Copying files",
+            "Running the installer",
+            "Copying files"
+        ]
+    );
+    let copying: Vec<&RecipeProgress> = setup_log
+        .iter()
+        .filter(|p| p.stage == "Copying files")
+        .collect();
+    assert!(copying.iter().all(|p| p.total > 0 && p.done < p.total));
+    assert!(
+        setup_log
+            .iter()
+            .filter(|p| p.stage != "Copying files")
+            .all(|p| p.total == 0),
+        "a program running and a folder being checked aren't measured"
+    );
+
+    play_for_a_while(&folders.game);
+    log.lock().unwrap().clear();
+    super::remove(&recipe, &folders, &downloads(), &runner, &report).await;
+    let remove_log = log.lock().unwrap().clone();
+    assert_eq!(
+        stages(&remove_log),
+        [
+            "Removing pallago's files",
+            "Running the uninstaller",
+            "Checking the game folder",
+            "Removing what the game and mod loader added"
+        ]
+    );
+    let owned: Vec<u64> = remove_log
+        .iter()
+        .filter(|p| p.stage.starts_with("Removing what"))
+        .map(|p| p.done)
+        .collect();
+    assert_eq!(owned, (0..owned.len() as u64).collect::<Vec<_>>());
+    fs::remove_dir_all(&home).unwrap();
+}
+
+#[tokio::test]
+async fn a_download_reports_its_bytes_as_they_arrive() {
+    let (home, folders) = setup("recipe-progress-download");
+    let (recipe, _) = recipe();
+    let fetch = FakeFetch::new();
+    let tool = tool_zip();
+    fetch.answer(&recipe.downloads["tool"].url, 200, tool.clone());
+    fetch.in_chunks(100);
+    let (log, report) = heard();
+    let names = BTreeSet::from(["tool".to_string()]);
+    super::fetch_downloads(fetch.as_ref(), &recipe, &names, &folders.cache, &report)
+        .await
+        .unwrap();
+    let size = tool.len() as u64;
+    let done: Vec<u64> = log.lock().unwrap().iter().map(|p| p.done).collect();
+    let mut want = vec![0];
+    want.extend((100..size).step_by(100));
+    want.push(size);
+    assert_eq!(done, want);
+    assert!(
+        log.lock()
+            .unwrap()
+            .iter()
+            .all(|p| p.total == size && p.stage == "Downloading tool.zip")
+    );
+    // From the cache next time: nothing to show.
+    log.lock().unwrap().clear();
+    super::fetch_downloads(fetch.as_ref(), &recipe, &names, &folders.cache, &report)
+        .await
+        .unwrap();
+    assert!(log.lock().unwrap().is_empty());
     fs::remove_dir_all(&home).unwrap();
 }

@@ -93,6 +93,23 @@ pub enum FetchError {
 pub trait Fetch: Send + Sync {
     /// The status code and body of a GET, following redirects.
     fn get(&self, url: String) -> BoxFuture<'_, Result<(u16, Vec<u8>), FetchError>>;
+
+    // runfix-setup:
+    /// The same GET, calling `got` with the bytes received so far as the body arrives. By
+    /// default `got` hears once, when the whole body is in.
+    fn get_counting<'a>(
+        &'a self,
+        url: String,
+        got: &'a (dyn Fn(u64) + Send + Sync),
+    ) -> BoxFuture<'a, Result<(u16, Vec<u8>), FetchError>> {
+        Box::pin(async move {
+            let answer = self.get(url).await;
+            if let Ok((_, body)) = &answer {
+                got(body.len() as u64);
+            }
+            answer
+        })
+    }
 }
 
 // ---------- The OS ----------

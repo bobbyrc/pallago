@@ -77,6 +77,10 @@ struct RawRecipe {
     /// Game-folder files the official installer is known to replace or delete.
     #[serde(default)]
     protect: Option<PerOs<Vec<String>>>,
+    // runfix-setup:
+    /// Game-folder folders the loader and the game fill with files setup is known to cause.
+    #[serde(default)]
+    owns: Option<RawOwns>,
     launch: RawLaunch,
     connect: RawConnect,
 }
@@ -139,6 +143,16 @@ struct RawLaunch {
     program: PerOs<String>,
     #[serde(default)]
     args: Option<PerOs<Vec<String>>>,
+}
+
+// runfix-setup:
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawOwns {
+    folders: PerOs<Vec<String>>,
+    /// What Remove's confirmation says these folders hold, in plain words.
+    #[serde(default)]
+    note: String,
 }
 
 #[derive(Deserialize)]
@@ -285,6 +299,12 @@ pub struct Recipe {
     /// Files in the game folder, relative to it, that the recipe's runs are known to replace or
     /// delete: kept before the first run and put back exactly after `undo_run`.
     pub protect: Vec<String>,
+    // runfix-setup:
+    /// Folders in the game folder, relative to it, whose files that weren't there before setup
+    /// Remove deletes without asking: the loader's bundled mods, files the game made as it ran.
+    pub owns: Vec<String>,
+    /// What those folders hold, for Remove's confirmation.
+    pub owns_note: String,
     pub program: Place,
     pub args: Vec<String>,
     pub connect: Connect,
@@ -507,6 +527,10 @@ fn check(raw: &RawRecipe) -> Result<(), String> {
     for path in raw.protect.iter().flat_map(|p| p.values()).flatten() {
         check_rel(path, false).map_err(|e| format!("protect: {e}"))?;
     }
+    // runfix-setup:
+    for path in raw.owns.iter().flat_map(|o| o.folders.values()).flatten() {
+        check_rel(path, false).map_err(|e| format!("owns: {e}"))?;
+    }
     for program in raw.launch.program.values() {
         to_place(program, false).map_err(|e| format!("launch program: {e}"))?;
     }
@@ -663,6 +687,16 @@ fn resolve(raw: RawRecipe, os: Os) -> Result<Recipe, RecipeError> {
             None => Vec::new(),
             Some(p) => p.get(os).ok_or_else(unsupported)?,
         },
+        // runfix-setup:
+        owns: match &raw.owns {
+            None => Vec::new(),
+            Some(o) => o.folders.get(os).ok_or_else(unsupported)?,
+        },
+        owns_note: raw
+            .owns
+            .as_ref()
+            .map(|o| o.note.clone())
+            .unwrap_or_default(),
         program: place(&raw.launch.program, false)?,
         args: args(&raw.launch.args)?,
         connect: match raw.connect.how.as_str() {
@@ -1072,6 +1106,17 @@ pub(crate) mod tests {
                 "Contents/MacOS/steam_appid.txt"
             ]
         );
+        // runfix-setup: measured on the real macOS run: what Remove left that setup caused.
+        assert_eq!(
+            mac.owns,
+            [
+                "Contents/MacOS/Mods/ConsoleCommands",
+                "Contents/MacOS/Mods/SaveBackup",
+                "Contents/MacOS/Mods/StardewArchipelago",
+                "Contents/MacOS/save-backups"
+            ]
+        );
+        assert!(mac.owns_note.contains("save"));
         let windows = bundled("stardew-valley", Os::Windows).unwrap().unwrap();
         assert_eq!(windows.program.show(), "game:StardewModdingAPI.exe");
         assert_eq!(
@@ -1131,6 +1176,23 @@ pub(crate) mod tests {
             Os::Linux,
         );
         assert_eq!(r.unwrap().protect, ["a/launcher"]);
+        // runfix-setup:
+        for bad in ["../x", "/etc/passwd", "", "game:x", "a\\b", "a/../b"] {
+            let m = invalid(|v| v["owns"] = serde_json::json!({ "folders": [bad] }));
+            assert!(m.contains("owns"), "{bad}: {m}");
+        }
+        let r = parse(
+            &sample(|v| {
+                v["owns"] = serde_json::json!({ "folders": ["Mods/Bundled"], "note": "n" })
+            }),
+            Os::Linux,
+        )
+        .unwrap();
+        assert_eq!(
+            (r.owns, r.owns_note),
+            (vec!["Mods/Bundled".to_string()], "n".to_string())
+        );
+        assert!(parse(&sample(|_| {}), Os::Linux).unwrap().owns.is_empty());
     }
 
     #[test]

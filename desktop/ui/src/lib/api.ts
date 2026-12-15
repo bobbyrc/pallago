@@ -27,7 +27,9 @@ export type PallagoEvent =
   // twitch:
   | { kind: "twitch"; value: TwitchView }
   // flows:
-  | { kind: "start"; value: StartView };
+  | { kind: "start"; value: StartView }
+  // runfix-setup: setting a PC game up or removing it moved on.
+  | { kind: "recipeProgress"; value: { id: string; progress: RecipeProgress } };
 
 // ---------- Session and tracker ----------
 
@@ -662,7 +664,20 @@ export interface RecipeView {
   setUp: boolean;
   /** What the last Remove left that wasn't there before setup, until the player decides; folders end with "/". */
   leftovers: string[];
+  // runfix-setup:
+  /** Folders, relative to the game folder, whose files that weren't there before setup Remove setup deletes too. */
+  owns: string[];
+  /** What those folders hold, in plain words, for Remove setup's confirmation. */
+  ownsNote: string;
+  /** pallago is in a game of this title now, so Play can start it with that game's details. */
+  joined: boolean;
+  /** The stage running while `busy`; also sent as the "recipeProgress" event. */
+  progress: RecipeProgress | null;
 }
+
+// runfix-setup:
+/** What setting up or removing is doing. `total` is 0 when the stage can't be measured (an installer running). */
+export interface RecipeProgress { stage: string; done: number; total: number }
 
 export interface RecipeRunView { program: string; release: string; args: string[] }
 

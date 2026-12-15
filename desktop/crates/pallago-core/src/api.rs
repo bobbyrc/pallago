@@ -31,6 +31,8 @@ pub enum Event {
     Twitch(TwitchView),
     // flows:
     Start(StartView),
+    // runfix-setup: setting a PC game up or removing it moved on; often, so it is small.
+    RecipeProgress { id: String, progress: RecipeProgress },
 }
 
 pub trait EventSink: Send + Sync + 'static {
@@ -836,6 +838,27 @@ pub struct RecipeView {
     /// What the last Remove left that wasn't there before setup, while the player hasn't said
     /// whether Pallago deletes it; folders end with '/'.
     pub leftovers: Vec<String>,
+    // runfix-setup:
+    /// Folders, relative to the game folder, whose files that weren't there before setup Remove
+    /// setup deletes too.
+    pub owns: Vec<String>,
+    /// What those folders hold, in plain words, for Remove setup's confirmation.
+    pub owns_note: String,
+    /// pallago is in a game of this title now, so Play can start it with that game's details.
+    pub joined: bool,
+    /// The stage running while `busy`, also sent as `Event::RecipeProgress`.
+    pub progress: Option<RecipeProgress>,
+}
+
+// runfix-setup:
+/// What setting up or removing is doing: a stage in plain words and how far it is. `total` is 0
+/// when the stage can't be measured (an installer program running), and the bar says so.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecipeProgress {
+    pub stage: String,
+    pub done: u64,
+    pub total: u64,
 }
 
 /// A program setup will run, as the confirmation shows it.

@@ -439,18 +439,44 @@ export const states: State[] = [
     reach: async (p) => {
       await p.getByRole("button", { name: "Set up…" }).click();
       await p.getByRole("button", { name: "Set up", exact: true }).click();
-      await expect(p.getByText("Setting up…")).toBeVisible();
+      // runfix-setup: the installer program runs: its stage and an unmeasured bar.
+      await expect(p.getByText("Running the installer")).toBeVisible();
+    } },
+  // runfix-setup: a measured stage, and the download behind Set up….
+  { name: "recipe-copying-files", query: "screen=recipe&hold=installCopy",
+    reach: async (p) => {
+      await p.getByRole("button", { name: "Set up…" }).click();
+      await p.getByRole("button", { name: "Set up", exact: true }).click();
+      await expect(p.getByRole("progressbar", { name: "Copying files" })).toHaveAttribute("aria-valuenow", "66");
+    } },
+  { name: "recipe-downloading", query: "screen=recipe&hold=prepare",
+    reach: async (p) => {
+      await p.getByRole("button", { name: "Set up…" }).click();
+      await expect(p.getByRole("progressbar", { name: /^Downloading SMAPI/ })).toHaveAttribute("aria-valuenow", "41");
+    } },
+  { name: "recipe-removing", query: "screen=recipe&scenario=recipeReady&hold=remove",
+    reach: async (p) => {
+      await p.getByRole("button", { name: "Remove setup…" }).click();
+      await p.getByRole("button", { name: "Remove setup", exact: true }).click();
+      await expect(p.getByRole("progressbar", { name: "Removing pallago's files" })).toBeVisible();
     } },
   { name: "recipe-loader-too-old", query: "screen=recipe&scenario=recipeLoaderTooOld",
     reach: (p) => expect(p.getByText(/too old for the Archipelago mod/)).toBeVisible() },
   { name: "recipe-mismatch", query: "screen=recipe&scenario=recipeMismatch",
     reach: (p) => expect(p.getByRole("alert")).toBeVisible() },
+  // runfix-setup: set up but in no game of it: no Play and no room details, only the way to start a game.
   { name: "recipe-ready", query: "screen=recipe&scenario=recipeReady",
+    reach: async (p) => {
+      await expect(p.getByRole("button", { name: "Play by myself" })).toBeVisible();
+      await expect(p.getByRole("button", { name: "Play", exact: true })).toHaveCount(0);
+      await expect(p.getByLabel("Address", { exact: true })).toHaveCount(0);
+    } },
+  { name: "recipe-joined", query: "screen=recipe&scenario=recipeJoined",
     reach: async (p) => {
       await expect(p.getByRole("button", { name: "Play", exact: true })).toBeEnabled();
       await expect(p.getByLabel("Address", { exact: true })).toHaveValue("archipelago.gg:38281");
     } },
-  { name: "recipe-running", query: "screen=recipe&scenario=recipeReady",
+  { name: "recipe-running", query: "screen=recipe&scenario=recipeJoined",
     reach: async (p) => {
       await p.getByRole("button", { name: "Play", exact: true }).click();
       await expect(p.getByText(/is running/)).toBeVisible();
@@ -459,26 +485,26 @@ export const states: State[] = [
     reach: async (p) => {
       await p.getByRole("button", { name: "Remove setup…" }).click();
       await expect(p.getByRole("heading", { name: "Remove setup?" })).toBeVisible();
+      // runfix-setup: says up front what goes without a second question.
+      await expect(p.getByLabel("Folders whose new files go too")).toContainText("save-backups");
     } },
   { name: "recipe-removed", query: "screen=recipe&scenario=recipeReady",
     reach: async (p) => {
       await p.getByRole("button", { name: "Remove setup…" }).click();
       await p.getByRole("button", { name: "Remove setup", exact: true }).click();
       await expect(p.getByRole("heading", { name: "Setup removed" })).toBeVisible();
-      await expect(p.getByRole("button", { name: "Delete these too…" })).toBeVisible();
+      // runfix-setup: what the loader and the game added in the recipe's folders went too, with no second prompt.
+      await expect(p.getByText("The game folder matches how it was before setup.")).toBeVisible();
     } },
-  { name: "recipe-delete-leftovers-confirm", query: "screen=recipe&scenario=recipeReady",
+  // runfix-setup: something new outside the recipe's folders (a mod the player added) still waits for the player.
+  { name: "recipe-delete-leftovers-confirm", query: "screen=recipe&scenario=recipeLeftovers",
     reach: async (p) => {
-      await p.getByRole("button", { name: "Remove setup…" }).click();
-      await p.getByRole("button", { name: "Remove setup", exact: true }).click();
       await p.getByRole("button", { name: "Delete these too…" }).click();
       await expect(p.getByRole("heading", { name: "Delete these too?" })).toBeVisible();
-      await expect(p.getByLabel("Files and folders to delete")).toContainText("save-backups/");
+      await expect(p.getByLabel("Files and folders to delete")).toContainText("ContentPatcher/");
     } },
-  { name: "recipe-leftovers-deleted", query: "screen=recipe&scenario=recipeReady",
+  { name: "recipe-leftovers-deleted", query: "screen=recipe&scenario=recipeLeftovers",
     reach: async (p) => {
-      await p.getByRole("button", { name: "Remove setup…" }).click();
-      await p.getByRole("button", { name: "Remove setup", exact: true }).click();
       await p.getByRole("button", { name: "Delete these too…" }).click();
       await p.getByRole("button", { name: "Delete", exact: true }).click();
       await expect(p.getByText("The game folder matches how it was before setup.")).toBeVisible();
@@ -488,16 +514,19 @@ export const states: State[] = [
       await expect(p.getByRole("heading", { name: "Left over from setup" })).toBeVisible();
       await expect(p.getByRole("button", { name: "Keep them" })).toBeVisible();
     } },
-  { name: "recipe-play-needs-room", query: "screen=recipe&scenario=recipeNoRoom",
+  // runfix-setup: in a game of it, with the address cleared by hand.
+  { name: "recipe-play-needs-room", query: "screen=recipe&scenario=recipeJoined",
     reach: async (p) => {
+      await p.getByLabel("Address", { exact: true }).fill("");
       await expect(p.getByRole("button", { name: "Play", exact: true })).toBeDisabled();
       await p.getByRole("button", { name: "Play", exact: true }).scrollIntoViewIfNeeded();
-      await expect(p.getByText("Enter the room's address and slot name first.")).toBeVisible();
+      await expect(p.getByText("Enter the address and your name first.")).toBeVisible();
     } },
+  // runfix-setup: hosting a game of it isn't being in it: no pre-filled room and no Play (the owner was misled twice).
   { name: "recipe-hosted-room", query: "screen=recipe&scenario=recipeHosted",
     reach: async (p) => {
-      await expect(p.getByLabel("Address", { exact: true })).toHaveValue("localhost:38281");
-      await expect(p.getByLabel("Password", { exact: true })).toHaveValue("turnip");
+      await expect(p.getByRole("button", { name: "Play by myself" })).toBeVisible();
+      await expect(p.getByLabel("Address", { exact: true })).toHaveCount(0);
     } },
   // polish-library: the longest names these screens show, for the geometry check at the smallest window.
   { name: "library-long-names", query: "screen=library&scenario=longNames",

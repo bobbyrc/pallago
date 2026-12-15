@@ -6,16 +6,19 @@
   import { cubicOut } from "svelte/easing";
   // polish-library: the timing token, switched off under reduce motion.
   import { BASE, ms } from "../lib/motion";
-  import type { Backend, RecipePlan, RecipeRemoval, RecipeView, Shell } from "../lib/api";
+  import type { Backend, RecipePlan, RecipeProgress, RecipeRemoval, RecipeView, Shell } from "../lib/api";
+  // runfix-setup: a measured stage's bar.
+  import ProgressBar from "../lib/ProgressBar.svelte";
   import Icon from "../lib/Icon.svelte";
   import Spinner from "../lib/Spinner.svelte";
   import Tile from "../lib/Tile.svelte";
 
   // A PC game's set-up checklist: find its folder, set it up after the player confirms, play it, then remove the setup.
-  let { backend, shell, id, onDone }: {
+  let { backend, shell, id, onDone, onSolo }: {
     backend: Backend; shell: Shell;
     id: string;
     onDone: () => void;   // back to the Library
+    onSolo: () => void;   // runfix-setup: Play by myself, which starts a game of it
   } = $props();
 
   let view = $state<RecipeView | null>(null);
@@ -33,9 +36,15 @@
   let slot = $state("");
   let password = $state("");
   let prefilled = false;   // the room's details were copied into the fields once, so typing isn't overwritten
+  // runfix-setup: the stage running now; the core sends it far more often than the whole view.
+  let stage = $state<RecipeProgress | null>(null);
 
   onMount(() => {
-    const stop = backend.onEvent((e) => { if (e.kind === "recipe" && e.value.id === id) { seen = true; view = e.value; } });
+    const stop = backend.onEvent((e) => {
+      if (e.kind === "recipe" && e.value.id === id) { seen = true; view = e.value; stage = e.value.progress; }
+      // runfix-setup:
+      if (e.kind === "recipeProgress" && e.value.id === id) stage = e.value.progress;
+    });
     backend.recipeOpen(id).then((v) => { if (!seen) view = v; }, (e) => { error = message(e); });
     return stop;
   });
@@ -51,12 +60,15 @@
 
   const message = (e: unknown) => String(e instanceof Error ? e.message : e);
   const busy = $derived(view?.busy ?? null);
+  // runfix-setup: a stage shows only while busy; `total` 0 is a stage that can't be measured.
+  const progress = $derived(busy === null ? null : stage);
+  const percent = $derived(progress && progress.total > 0 ? Math.min(100, Math.floor((100 * progress.done) / progress.total)) : null);
   const canPlay = $derived(address.trim() !== "" && slot.trim() !== "" && !(view?.running) && busy === null);
   /** Why Play is off; the running game already says so in its own line. */
   const playWhyNot = $derived(
     view?.running ? "" :
     busy !== null ? "Play is off while pallago is busy with this game." :
-    address.trim() === "" || slot.trim() === "" ? "Enter the room's address and slot name first." : "",
+    address.trim() === "" || slot.trim() === "" ? "Enter the address and your name first." : "",
   );
   const leftovers = $derived(view?.leftovers ?? []);
 
@@ -118,7 +130,7 @@
         <Tile size={40}><Icon name="play" size={20} /></Tile>
         <div>
           <h1 class="rounded">{view.game}</h1>
-          <p class="subtitle">Set up once, then Play. pallago records every file it changes, and Remove setup puts the game folder back.</p>
+          <p class="subtitle">pallago records every file it changes, and Remove setup puts the game folder back.</p>
         </div>
       </div>
 
@@ -148,7 +160,23 @@
         </div>
 
         {#if busy}
-          <p class="status" aria-live="polite" in:fly={{ y: 6, duration: ms(BASE), easing: cubicOut }}><Spinner label={busy} /> {busy}</p>
+          <!-- runfix-setup: the stage and its bar: measured where the core can count, else an honest unmeasured bar. -->
+          <div class="progress" in:fly={{ y: 6, duration: ms(BASE), easing: cubicOut }}>
+            <p class="status" aria-live="polite">
+              {#if percent === null}<Spinner label={progress?.stage ?? busy} />{/if}
+              {progress?.stage ?? busy}{#if percent !== null}<span aria-hidden="true">· {percent}%</span>{/if}
+            </p>
+            {#if progress}
+              <div class="bar-row" role="progressbar" aria-label={progress.stage}
+                aria-valuemin={percent === null ? undefined : 0} aria-valuemax={percent === null ? undefined : 100} aria-valuenow={percent ?? undefined}>
+                {#if percent !== null}
+                  <ProgressBar done={progress.done} total={progress.total} />
+                {:else}
+                  <div class="unmeasured" aria-hidden="true"><span class="sweep"></span></div>
+                {/if}
+              </div>
+            {/if}
+          </div>
         {/if}
         {#if view.error ?? error}
           <p class="note hint" role="alert">{view.error ?? error}</p>
@@ -159,7 +187,8 @@
           <button class="accent-button" onclick={prepare}>Set up…</button>
         {/if}
 
-        {#if plan}
+        <!-- runfix-setup: the confirmation closes once its answer is running, so only the progress shows. -->
+        {#if plan && busy === null}
           <section class="panel" in:fly={{ y: 6, duration: ms(BASE), easing: cubicOut }}>
             <h2 class="rounded">Set up {view.game}?</h2>
             <p class="muted path" title={plan.folder}>In {plan.folder}</p>
@@ -198,9 +227,17 @@
           </section>
         {/if}
 
-        {#if view.status.kind === "ready"}
+        <!-- runfix-setup: Play is only for a game pallago is in; otherwise the way to play is to start one. -->
+        {#if !view.joined}
+          <div class="actions solo">
+            <p class="note muted">To play, start a game. pallago sets it up first if it needs to.</p>
+            <button class="plain link" onclick={onSolo}>Play by myself</button>
+          </div>
+        {/if}
+
+        {#if view.status.kind === "ready" && view.joined}
           <div class="stack">
-            <h2 class="label caps">ROOM</h2>
+            <h2 class="label caps">YOUR GAME</h2>
             <div class="block">
               <label class="small muted" for="recipe-address">Address</label>
               <div class="entry">
@@ -209,10 +246,10 @@
               </div>
             </div>
             <div class="block">
-              <label class="small muted" for="recipe-slot">Slot name</label>
+              <label class="small muted" for="recipe-slot">Your name</label>
               <div class="entry">
                 <input id="recipe-slot" class="field" bind:value={slot} autocomplete="off" spellcheck="false" />
-                {#if view.manual}<button class="plain" onclick={() => shell.copyText(slot)} aria-label="Copy slot name">Copy</button>{/if}
+                {#if view.manual}<button class="plain" onclick={() => shell.copyText(slot)} aria-label="Copy your name">Copy</button>{/if}
               </div>
             </div>
             <div class="block">
@@ -225,7 +262,7 @@
             {#if view.manual}<p class="note muted">{view.note}</p>{/if}
           </div>
           <div class="actions">
-            {#if view.running}<p class="note muted">{view.game} is running. pallago's tracker follows your slot.</p>{/if}
+            {#if view.running}<p class="note muted">{view.game} is running. pallago's tracker follows your progress.</p>{/if}
             {#if playWhyNot}<p class="note muted" id="recipe-play-why">{playWhyNot}</p>{/if}
             <button class="accent-button" onclick={play} disabled={!canPlay}
               aria-describedby={playWhyNot ? "recipe-play-why" : undefined}>Play</button>
@@ -298,6 +335,15 @@
             <section class="panel" in:fly={{ y: 6, duration: ms(BASE), easing: cubicOut }}>
               <h2 class="rounded">Remove setup?</h2>
               <p class="note">pallago deletes the files it added, puts back the ones it replaced, runs the mod loader's uninstaller, then checks the game folder against how it was before setup.</p>
+              <!-- runfix-setup: what goes without a second question, said before it goes. -->
+              {#if view.owns.length}
+                <p class="note">It also deletes what the mod loader and the game added since setup in these folders:</p>
+                <ul class="files" aria-label="Folders whose new files go too">
+                  {#each view.owns as folder}<li>{folder}</li>{/each}
+                </ul>
+                {#if view.ownsNote}<p class="note">{view.ownsNote}</p>{/if}
+                <p class="note muted">If anything else new is in the game folder, pallago asks before deleting it.</p>
+              {/if}
               <div class="actions">
                 <button class="plain" onclick={() => (confirmingRemove = false)}>Cancel</button>
                 <button class="accent-button" onclick={remove}>Remove setup</button>
@@ -327,6 +373,20 @@
   .panel { padding: 16px; border: 1px solid color-mix(in srgb, var(--c) 30%, var(--separator)); border-radius: 12px; background: var(--window); box-shadow: var(--shadow-rest); }
   .note { font-size: 12px; }
   .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+  /* runfix-setup: the stage line over its bar; the unmeasured bar is ProgressBar's track with a sweep that, like the
+     spinner, only says work is happening. Reduce motion hides the sweep: the spinner beside the stage still says so. */
+  .progress { display: flex; flex-direction: column; gap: 6px; }
+  .bar-row { display: flex; }
+  .unmeasured { flex: 1; height: 10px; border-radius: 5px; background: var(--track); overflow: hidden; }
+  .sweep {
+    display: block; width: 30%; height: 100%; border-radius: 5px;
+    background: linear-gradient(90deg, var(--green), var(--cyan));
+    animation: sweep calc(var(--dur-slow) * 4) var(--ease-out) infinite;
+  }
+  @keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+  @media (prefers-reduced-motion: reduce) { .sweep { display: none; } }
+  .solo { justify-content: space-between; }
+  .link { flex: none; white-space: nowrap; font-weight: 600; color: var(--accent-text); }
   .path, .detail { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .path { font-size: 12px; }
   .actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }

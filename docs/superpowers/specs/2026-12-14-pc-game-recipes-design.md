@@ -122,6 +122,11 @@ Meaning:
     every other path) that the official installer or uninstaller is known to replace or delete.
     The list comes from a real before-and-after checksum run of the installer, never from
     reading its source alone.
+  - A top-level `owns` (decided 2026-12-14, after the first real run) has `folders`, per OS, the
+    game-folder folders (relative paths, same rules as `protect`) that the loader and the game
+    fill with files setup is known to cause: the loader's bundled mods, the mod's own folder, the
+    game's backup copies of saves. Its `note` says in plain words what they hold, for Remove's
+    confirmation. Like `protect`, the list comes from a real run.
   Per-OS values are objects keyed `macos`, `windows`, `linux`; a missing key means the recipe does
   not support that OS.
 - `loader` names the mod loader's version file and the minimum version the mod needs, so a loader
@@ -162,6 +167,15 @@ Meaning:
   didn't exist, in the journal. After `undo_run`, and equally after a failed setup, each is put
   back exactly: restored when missing or different, deleted when it didn't exist before. The
   fingerprint comparison stays as the safety net for anything not listed.
+- Before that comparison, Remove deletes every path the fingerprint from before setup doesn't
+  have (in any letter case) that is inside an `owns` folder: never through a link (a link stays
+  and is asked about), and never a path that was there before setup. Then each owned folder,
+  and each folder above it such as `Mods`, goes when it is empty and wasn't there before setup.
+  Remove's confirmation lists the owned folders and the recipe's note before anything goes.
+  Everything else new still waits for the player, below: pallago never deletes a mod or file it
+  can't attribute to its setup without asking. (On the first real run Remove left 11 such
+  paths, all in what are now Stardew's owned folders, and the folder was byte-identical only
+  after a second prompt.)
 - When the comparison finds paths that weren't there before setup, Remove keeps the fingerprint
   and that list as `data:leftovers.json` (everything else in the data folder goes), so the offer
   survives an app restart. The result lists them and offers **Delete these too**, behind a
@@ -236,7 +250,8 @@ after Remove.
   was hosting the room. Play now fills in the room Pallago hosts or has joined
   (`localhost:<port>` when this computer hosts it) and says why when it is off.
 - Still unmeasured: Windows and Linux (the Linux `protect` list mirrors macOS's; Windows lists
-  none), and whether SMAPI's installer on those OSes changes anything else.
+  none; both `owns` lists are macOS's folders without `Contents/MacOS/`), and whether SMAPI's
+  installer on those OSes changes anything else.
 
 ## Screens
 
@@ -247,8 +262,18 @@ after Remove.
   Archipelago mod (downloaded and checked); the room (taken from the room you joined or opened
   from, else asked). **Play** starts the game, shows the room details with copy buttons and the
   recipe's note, and joins Pallago's tracker to the same slot.
+- The room details and **Play** show only while pallago is in a game of this title (decided
+  2026-12-14: a pre-filled `localhost:38281` and a Play that started the game with no game to
+  join misled the owner twice). Otherwise the screen is the setup part and **Play by myself**,
+  which starts a game; that start sets the game up if it needs to.
 - **Remove setup** on the checklist, with a confirmation, then the result (what was restored,
   what was left and why).
+- **Progress** (decided 2026-12-14): while setting up or removing, the screen shows the stage
+  running and a bar. The core sends each stage as an event (`Event::RecipeProgress`, and the
+  view's `progress`): downloads count bytes as they arrive, copying and removing count files,
+  and a stage that can't be measured (an installer program running, the folder being checked)
+  has `total` 0 and shows an unmeasured bar with its name. The start's set-up step can use the
+  same event.
 
 ## Constraints
 

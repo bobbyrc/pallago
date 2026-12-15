@@ -205,6 +205,7 @@ pub async fn download(fetch: &dyn Fetch, release: &Release) -> Result<Vec<u8>, S
         &release.sha256,
         MAX_WORLD_SIZE,
         &release.game,
+        &|_| {}, // runfix-setup: nothing shows a community game's download progress.
     )
     .await
     .map_err(|e| match e {
@@ -244,6 +245,8 @@ pub async fn download_checked(
     sha256: &str,
     limit: u64,
     what: &str,
+    // runfix-setup: hears the bytes received so far.
+    got: &(dyn Fn(u64) + Send + Sync),
 ) -> Result<Vec<u8>, DownloadError> {
     let refused = |m: String| Err(DownloadError::Refused(m));
     if release_repo(url).is_none() {
@@ -258,7 +261,7 @@ pub async fn download_checked(
             limit >> 20
         ));
     }
-    let body = match fetch.get(url.to_string()).await {
+    let body = match fetch.get_counting(url.to_string(), got).await {
         Ok((200, body)) => body,
         Ok(_) | Err(FetchError::BadResponse) => {
             return refused(format!("The download of {what} failed. Try again later."));
@@ -318,6 +321,16 @@ impl Default for CommunityFetch {
 
 impl Fetch for CommunityFetch {
     fn get(&self, url: String) -> BoxFuture<'_, Result<(u16, Vec<u8>), FetchError>> {
+        // runfix-setup: one reader, which counts.
+        Box::pin(async move { self.get_counting(url, &|_| {}).await })
+    }
+
+    // runfix-setup: counts each chunk as it arrives.
+    fn get_counting<'a>(
+        &'a self,
+        url: String,
+        got: &'a (dyn Fn(u64) + Send + Sync),
+    ) -> BoxFuture<'a, Result<(u16, Vec<u8>), FetchError>> {
         Box::pin(async move {
             let failed = |e: reqwest::Error| {
                 if e.is_connect() || e.is_timeout() {
@@ -337,6 +350,7 @@ impl Fetch for CommunityFetch {
                     return Err(FetchError::BadResponse);
                 }
                 body.extend_from_slice(&chunk);
+                got(body.len() as u64);
             }
             Ok((status, body))
         })

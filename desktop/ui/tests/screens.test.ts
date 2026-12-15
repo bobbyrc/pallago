@@ -477,7 +477,11 @@ describe("PC game recipes", () => {
     expect(await screen.findByText("PC GAMES")).toBeTruthy();
     await fireEvent.click(await button("Play Stardew Valley"));
     expect(await screen.findByRole("heading", { name: "Stardew Valley" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "ROOM" })).toBeTruthy();
+    // runfix-setup: in no game of it, so no room and no Play: Play by myself starts one.
+    expect(screen.queryByRole("heading", { name: "YOUR GAME" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Play" })).toBeNull();
+    await fireEvent.click(await button("Play by myself"));
+    expect(await screen.findByRole("heading", { name: "Which game do you want to play?" })).toBeTruthy();
   });
 
   it("shows the set-up program, its release and arguments, and sets up on Set up", async () => {
@@ -492,22 +496,32 @@ describe("PC game recipes", () => {
   });
 
   it("disables Play until both the address and the slot are filled", async () => {
-    start("recipeReady", "recipe");
+    start("recipeJoined", "recipe");   // runfix-setup: Play shows only in a game of it
     expect((await button("Play")).hasAttribute("disabled")).toBe(false);
     await fireEvent.input(screen.getByLabelText("Address"), { target: { value: "" } });
     expect((await button("Play")).hasAttribute("disabled")).toBe(true);
     await fireEvent.input(screen.getByLabelText("Address"), { target: { value: "archipelago.gg:38281" } });
-    await fireEvent.input(screen.getByLabelText("Slot name"), { target: { value: " " } });
+    await fireEvent.input(screen.getByLabelText("Your name"), { target: { value: " " } });
     expect((await button("Play")).hasAttribute("disabled")).toBe(true);
   });
 
-  it("lists each left-over path with its reason after Remove setup", async () => {
+  // runfix-setup: the confirmation names the recipe's folders; what setup caused there goes without a second prompt.
+  it("removes what setup caused in the recipe's folders with no second prompt", async () => {
     start("recipeReady", "recipe");
     await fireEvent.click(await button("Remove setup…"));
+    expect(screen.getByLabelText("Folders whose new files go too").textContent).toContain("Contents/MacOS/save-backups");
+    expect(screen.getByText(/copies of your saves/)).toBeTruthy();
     await fireEvent.click(await button("Remove setup"));
     expect(await screen.findByRole("heading", { name: "Setup removed" })).toBeTruthy();
-    expect(screen.getByText("Contents/MacOS/Mods/ — left over from setup")).toBeTruthy();
-    expect(screen.getByText("STILL DIFFERENT FROM BEFORE SETUP")).toBeTruthy();
+    expect(screen.getByText("The game folder matches how it was before setup.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Delete these too…" })).toBeNull();
+  });
+
+  it("still asks about what's new outside the recipe's folders", async () => {
+    start("recipeLeftovers", "recipe");
+    expect(await screen.findByRole("heading", { name: "Left over from setup" })).toBeTruthy();
+    expect(screen.getByText("Contents/MacOS/Mods/ContentPatcher/manifest.json")).toBeTruthy();
+    expect(await button("Delete these too…")).toBeTruthy();
   });
 });
 

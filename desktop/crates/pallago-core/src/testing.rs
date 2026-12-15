@@ -315,6 +315,9 @@ type Answer = Result<(u16, Vec<u8>), FetchError>;
 pub struct FakeFetch {
     answers: Mutex<BTreeMap<String, Answer>>,
     asked: Mutex<Vec<String>>,
+    // runfix-setup:
+    /// When set, `get_counting` reports a body this many bytes at a time.
+    chunk: Mutex<Option<usize>>,
 }
 
 impl FakeFetch {
@@ -339,6 +342,12 @@ impl FakeFetch {
     pub fn asked(&self) -> Vec<String> {
         self.asked.lock().unwrap().clone()
     }
+
+    // runfix-setup:
+    /// Bodies arrive `bytes` at a time, each counted, instead of all at once.
+    pub fn in_chunks(&self, bytes: usize) {
+        *self.chunk.lock().unwrap() = Some(bytes);
+    }
 }
 
 impl Fetch for FakeFetch {
@@ -352,6 +361,26 @@ impl Fetch for FakeFetch {
             .cloned()
             .unwrap_or(Ok((404, Vec::new())));
         Box::pin(async move { answer })
+    }
+
+    // runfix-setup: counts the body in the chunks the test chose, in order.
+    fn get_counting<'a>(
+        &'a self,
+        url: String,
+        got: &'a (dyn Fn(u64) + Send + Sync),
+    ) -> BoxFuture<'a, Result<(u16, Vec<u8>), FetchError>> {
+        let chunk = *self.chunk.lock().unwrap();
+        Box::pin(async move {
+            let answer = self.get(url).await;
+            if let Ok((_, body)) = &answer {
+                let len = body.len();
+                let step = chunk.unwrap_or(len).max(1);
+                for end in (step..len).step_by(step).chain([len]) {
+                    got(end as u64);
+                }
+            }
+            answer
+        })
     }
 }
 

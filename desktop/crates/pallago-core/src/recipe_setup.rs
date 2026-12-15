@@ -10,6 +10,7 @@
 //! exactly after the undo program. What is still left over is kept on record until the player
 //! decides whether Pallago deletes it too.
 
+use crate::api::RecipeProgress;
 use crate::community::{DownloadError, download_checked, sha256_hex, version_key};
 use crate::recipe::{
     Action, MAX_RECIPE_DOWNLOAD, Part, Place, Recipe, Root, Run, check_rel, fill, uses_room,
@@ -31,6 +32,21 @@ const LEFTOVERS: &str = "leftovers.json";
 const MAX_UNPACKED: u64 = 1024 * 1024 * 1024;
 /// The most of a program's output kept in its log.
 const MAX_LOG: usize = 1024 * 1024;
+
+// runfix-setup:
+/// Hears each stage of setting up or removing, and how far it is (`RecipeProgress`).
+pub type Report<'a> = &'a (dyn Fn(RecipeProgress) + Send + Sync);
+
+const CHECKING: &str = "Checking the game folder";
+const OWNED: &str = "Removing what the game and mod loader added";
+
+fn tell(report: Report, stage: &str, done: u64, total: u64) {
+    report(RecipeProgress {
+        stage: stage.to_string(),
+        done,
+        total,
+    });
+}
 
 /// Where a recipe works.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -198,6 +214,7 @@ pub async fn fetch_downloads(
     recipe: &Recipe,
     names: &BTreeSet<String>,
     cache: &Path,
+    report: Report<'_>, // runfix-setup
 ) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let mut out = BTreeMap::new();
     for name in names {
@@ -209,6 +226,9 @@ pub async fn fetch_downloads(
             Ok(bytes) if bytes.len() as u64 == d.size && sha256_hex(&bytes) == d.sha256 => bytes,
             _ => {
                 let file = d.url.rsplit('/').next().unwrap_or(name);
+                // runfix-setup:
+                let stage = format!("Downloading {file}");
+                tell(report, &stage, 0, d.size);
                 let bytes = download_checked(
                     fetch,
                     &d.url,
@@ -216,6 +236,7 @@ pub async fn fetch_downloads(
                     &d.sha256,
                     MAX_RECIPE_DOWNLOAD,
                     file,
+                    &|got| tell(report, &stage, got.min(d.size), d.size),
                 )
                 .await
                 .map_err(|e| match e {
@@ -798,6 +819,7 @@ pub async fn install(
     folders: &Folders,
     downloads: &BTreeMap<String, Vec<u8>>,
     runner: &dyn Runner,
+    report: Report<'_>, // runfix-setup
 ) -> Result<Removal, String> {
     if journal_unreadable(&folders.data) {
         return Err(UNREADABLE.into());
@@ -807,7 +829,7 @@ pub async fn install(
     keep_leftovers(&folders.data);
     if let Some(old) = load_journal(&folders.data) {
         let ours = old.ran && old.existing_loader.is_none();
-        removal = remove(recipe, folders, downloads, runner).await;
+        removal = remove(recipe, folders, downloads, runner, report).await;
         // Setting up over what's left would take the old loader for the player's own, and never
         // remove it.
         let loader_stayed = ours && loader_state(recipe, folders, None) != Loader::Missing;
@@ -824,10 +846,10 @@ pub async fn install(
         }
     }
     keep_leftovers(&folders.data);
-    match install_steps(recipe, recipe_hash, folders, downloads, runner).await {
+    match install_steps(recipe, recipe_hash, folders, downloads, runner, report).await {
         Ok(()) => Ok(removal),
         Err(error) => {
-            let undo = remove(recipe, folders, downloads, runner).await;
+            let undo = remove(recipe, folders, downloads, runner, report).await;
             let suffix = if undo.left.is_empty() && undo.problem.is_none() {
                 " pallago put the game folder back as it was.".to_string()
             } else {
@@ -852,6 +874,7 @@ async fn install_steps(
     folders: &Folders,
     downloads: &BTreeMap<String, Vec<u8>>,
     runner: &dyn Runner,
+    report: Report<'_>, // runfix-setup
 ) -> Result<(), String> {
     let loader = loader_state(recipe, folders, None);
     let skip_loader = matches!(loader, Loader::Theirs { .. });
@@ -871,6 +894,7 @@ async fn install_steps(
         .any(|s| matches!(s.action, Action::Run(_)) && !(skip_loader && s.part == Part::Loader));
     if will_run {
         // Before anything changes, so Remove can compare the whole folder with it.
+        tell(report, CHECKING, 0, 0); // runfix-setup
         save_record(&folders.data, FINGERPRINT, &fingerprint(&folders.game))?;
         // Saved with `ran`, below, before the first run starts.
         journal.protected = keep_protected(recipe, folders)?;
@@ -885,6 +909,7 @@ async fn install_steps(
                 journal.ran = true;
                 save_journal(&folders.data, &journal)?;
             }
+            tell(report, "Running the installer", 0, 0); // runfix-setup
             run_program(run, folders, &journal, runner, &format!("step-{}", n + 1)).await?;
             if step.part == Part::Loader
                 && loader_state(recipe, folders, Some(&journal)) != Loader::Ours
@@ -906,7 +931,7 @@ async fn install_steps(
             &ours,
             &mut journal.kept,
         )?;
-        write_files(&files, step.part, folders, &mut journal)?;
+        write_files(&files, step.part, folders, &mut journal, report)?;
         planned.extend(files);
     }
     journal.complete = true;
@@ -959,6 +984,7 @@ fn write_files(
     part: Part,
     folders: &Folders,
     journal: &mut Journal,
+    report: Report<'_>, // runfix-setup
 ) -> Result<(), String> {
     let failed =
         |path: &Path, e: io::Error| format!("pallago couldn't write {}: {e}", path.display());
@@ -1012,7 +1038,8 @@ fn write_files(
     }
     save_journal(&folders.data, journal)?;
     // 2. The files.
-    for file in files {
+    for (n, file) in files.iter().enumerate() {
+        tell(report, "Copying files", n as u64, files.len() as u64); // runfix-setup
         let Content::Bytes(bytes, mode) = &file.content else {
             continue;
         };
@@ -1153,6 +1180,7 @@ pub async fn remove(
     folders: &Folders,
     downloads: &BTreeMap<String, Vec<u8>>,
     runner: &dyn Runner,
+    report: Report<'_>, // runfix-setup
 ) -> Removal {
     let mut out = Removal::default();
     if journal_unreadable(&folders.data) {
@@ -1171,8 +1199,9 @@ pub async fn remove(
         game: journal.game.clone(),
         ..folders.clone()
     };
-    undo_files(&journal, &folders, &mut out);
+    undo_files(&journal, &folders, &mut out, report);
     if journal.ran {
+        tell(report, "Running the uninstaller", 0, 0); // runfix-setup
         if let Some(undo) = &recipe.undo_run
             && let Err(e) = undo_program(recipe, undo, &folders, &journal, downloads, runner).await
         {
@@ -1191,6 +1220,8 @@ pub async fn remove(
             );
         }
         if let Some(before) = before {
+            // runfix-setup:
+            remove_owned(&recipe.owns, &before, &folders.game, &mut out, report);
             let after = fingerprint(&folders.game);
             compare(&before, &after, &mut out);
             let paths: Vec<String> = after
@@ -1219,6 +1250,72 @@ pub async fn remove(
     }
     let _ = fs::remove_dir_all(&folders.data);
     out
+}
+
+// runfix-setup:
+/// Deletes what wasn't in the folder before setup inside the folders the recipe owns, never
+/// through a link and never a name `before` has in any case; then each owned folder, and each
+/// folder above it, that setup made and that is empty now.
+fn remove_owned(
+    owns: &[String],
+    before: &BTreeMap<String, String>,
+    game: &Path,
+    out: &mut Removal,
+    report: Report<'_>,
+) {
+    let before_names: BTreeSet<String> = before
+        .keys()
+        .map(|p| p.trim_end_matches('/').to_lowercase())
+        .collect();
+    let new = |rel: &str| !before_names.contains(&rel.to_lowercase());
+    let owned = |rel: &str| {
+        owns.iter().any(|o| {
+            rel == o
+                || rel
+                    .strip_prefix(o.as_str())
+                    .is_some_and(|r| r.starts_with('/'))
+        })
+    };
+    tell(report, CHECKING, 0, 0);
+    // Deepest first, so a folder's files go before it does.
+    let mut paths: Vec<String> = fingerprint(game)
+        .into_keys()
+        .filter(|p| {
+            let rel = p.trim_end_matches('/');
+            owned(rel) && new(rel)
+        })
+        .collect();
+    paths.sort_by(|a, b| b.cmp(a));
+    for (n, path) in paths.iter().enumerate() {
+        tell(report, OWNED, n as u64, paths.len() as u64);
+        let rel = path.trim_end_matches('/');
+        let Ok(on_disk) = safe_path(game, rel) else {
+            continue;
+        };
+        let Ok(meta) = fs::symlink_metadata(&on_disk) else {
+            continue;
+        };
+        // A link stays, so the player is asked about it; nothing behind it is touched.
+        let gone = if meta.is_dir() {
+            fs::remove_dir(&on_disk).is_ok()
+        } else {
+            meta.is_file() && fs::remove_file(&on_disk).is_ok()
+        };
+        if gone {
+            out.removed.push(path.clone());
+        }
+    }
+    let mut above: Vec<String> = owns.iter().flat_map(|o| parents(o)).collect();
+    above.sort_by(|a, b| b.cmp(a));
+    above.dedup();
+    for rel in above.iter().filter(|rel| new(rel)) {
+        if let Ok(on_disk) = safe_path(game, rel)
+            && fs::symlink_metadata(&on_disk).is_ok_and(|m| m.is_dir())
+            && fs::remove_dir(&on_disk).is_ok()
+        {
+            out.removed.push(format!("{rel}/"));
+        }
+    }
 }
 
 /// Adds every path that differs from the fingerprint to `out.left`, once each, and sets
@@ -1359,14 +1456,20 @@ pub fn delete_leftovers(data: &Path) -> Result<Removal, String> {
     Ok(out)
 }
 
-fn undo_files(journal: &Journal, folders: &Folders, out: &mut Removal) {
+fn undo_files(journal: &Journal, folders: &Folders, out: &mut Removal, report: Report<'_>) {
     let left = |out: &mut Removal, path: &str, why: &str| {
         out.left.push(Left {
             path: path.to_string(),
             why: why.to_string(),
         })
     };
-    for file in journal.files.iter().rev() {
+    for (n, file) in journal.files.iter().rev().enumerate() {
+        tell(
+            report,
+            "Removing pallago's files",
+            n as u64,
+            journal.files.len() as u64,
+        ); // runfix-setup
         let Ok(path) = safe_path(&folders.game, &file.path) else {
             left(out, &file.path, "now inside a link");
             continue;
@@ -1506,7 +1609,7 @@ async fn undo_program(
                     &BTreeSet::new(),
                     &mut kept,
                 )?;
-                write_files(&files, step.part, folders, &mut journal)?;
+                write_files(&files, step.part, folders, &mut journal, &|_| {})?;
             }
         }
     }
@@ -1593,7 +1696,7 @@ pub fn prepare_launch(
             place: to.clone(),
             content: Content::Bytes(fill(text, &values).into_bytes(), None),
         };
-        write_files(&[file], step.part, folders, &mut journal)?;
+        write_files(&[file], step.part, folders, &mut journal, &|_| {})?;
     }
     let program = folders.path(&recipe.program)?;
     if !program.is_file() {
