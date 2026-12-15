@@ -2,6 +2,8 @@
 // "reduce motion" never creates a particle element.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
+// runfix-progress:
+import { soloStart } from "./states";
 
 const play = (page: Page, name: string) => page.evaluate((n) => (globalThis as any).pallagoFake.playMoment(n), name);
 
@@ -61,3 +63,16 @@ test("moments show while the Twitch screen is open over the tracker", async ({ p
   await page.keyboard.press("Enter");
   await expect(page.getByText("4 of 10 checks, no key item yet")).toBeVisible();
 });
+
+// runfix-progress: the set-up stage's measured bar flows with motion on and is still under "reduce motion".
+for (const reducedMotion of ["reduce", "no-preference"] as const) {
+  test(`set-up bar with motion ${reducedMotion === "reduce" ? "off" : "on"}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion });
+    await page.goto("/?screen=solo&hold=setUpCopy");
+    await soloStart(page);
+    await page.getByRole("button", { name: "Allow and continue" }).click();
+    const fill = page.getByRole("progressbar", { name: "Copying files" }).locator(".fill.flow");
+    const animation = await fill.evaluate((el) => getComputedStyle(el).animationName);
+    expect(animation).toEqual(reducedMotion === "reduce" ? "none" : expect.stringContaining("flow"));
+  });
+}

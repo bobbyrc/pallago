@@ -717,6 +717,8 @@ describe("Starting set-up progress", () => {
     progress("stardew-valley", "Copying files", 4, 10);
     expect(await screen.findByRole("progressbar", { name: "Copying files" })).toBeTruthy();
     expect(screen.getByText("· 40%")).toBeTruthy();
+    // runfix-progress: the measured bar's gradient moves, so a stage stuck at one percent doesn't look frozen.
+    expect(document.querySelector('[role="progressbar"] .fill.flow')).toBeTruthy();
     emit({ kind: "start", value: stepView("done") });
     await waitFor(() => expect(screen.queryByRole("progressbar")).toBeNull());
     expect(screen.queryByText("Copying files")).toBeNull();

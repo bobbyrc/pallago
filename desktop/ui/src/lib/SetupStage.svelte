@@ -20,7 +20,7 @@
     <div class="bar-row" role="progressbar" aria-label={progress.stage}
       aria-valuemin={percent === null ? undefined : 0} aria-valuemax={percent === null ? undefined : 100} aria-valuenow={percent ?? undefined}>
       {#if percent !== null}
-        <ProgressBar done={progress.done} total={progress.total} />
+        <ProgressBar done={progress.done} total={progress.total} flow />
       {:else}
         <div class="unmeasured" aria-hidden="true"><span class="sweep"></span></div>
       {/if}
