@@ -1254,8 +1254,8 @@ pub async fn remove(
 
 // runfix-setup:
 /// Deletes what wasn't in the folder before setup inside the folders the recipe owns, never
-/// through a link and never a name `before` has in any case; then each owned folder, and each
-/// folder above it, that setup made and that is empty now.
+/// through a link, never a name `before` has in any case and never a file Remove left; then
+/// each owned folder, and each folder above it, that setup made and that is empty now.
 fn remove_owned(
     owns: &[String],
     before: &BTreeMap<String, String>,
@@ -1267,7 +1267,12 @@ fn remove_owned(
         .keys()
         .map(|p| p.trim_end_matches('/').to_lowercase())
         .collect();
-    let new = |rel: &str| !before_names.contains(&rel.to_lowercase());
+    // What Remove already left alone (a file pallago wrote that the player changed) stays too.
+    let kept: BTreeSet<String> = out.left.iter().map(|l| l.path.to_lowercase()).collect();
+    let new = |rel: &str| {
+        let rel = rel.to_lowercase();
+        !before_names.contains(&rel) && !kept.contains(&rel)
+    };
     let owned = |rel: &str| {
         owns.iter().any(|o| {
             rel == o

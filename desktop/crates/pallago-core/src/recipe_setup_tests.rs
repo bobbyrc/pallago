@@ -1489,3 +1489,37 @@ async fn a_download_reports_its_bytes_as_they_arrive() {
     assert!(log.lock().unwrap().is_empty());
     fs::remove_dir_all(&home).unwrap();
 }
+
+// runfix-setup: from the defect review.
+#[tokio::test]
+async fn a_file_pallago_wrote_and_the_player_changed_stays_even_in_an_owned_folder() {
+    let (home, folders) = setup("recipe-owned-changed");
+    let (recipe, hash) = owning_recipe();
+    let runner = FakeInstaller::new(false);
+    install(&recipe, &hash, &folders, &downloads(), &runner)
+        .await
+        .unwrap();
+    fs::write(
+        folders.game.join("Mods/Archi/config.json"),
+        "the player's edit",
+    )
+    .unwrap();
+
+    let removal = remove(&recipe, &folders, &downloads(), &runner).await;
+    assert_eq!(
+        fs::read_to_string(folders.game.join("Mods/Archi/config.json")).unwrap(),
+        "the player's edit"
+    );
+    assert!(
+        !removal
+            .removed
+            .iter()
+            .any(|r| r == "Mods/Archi/config.json")
+    );
+    assert!(
+        removal.left.iter().any(
+            |l| l.path == "Mods/Archi/config.json" && l.why == "changed since pallago added it"
+        )
+    );
+    fs::remove_dir_all(&home).unwrap();
+}
