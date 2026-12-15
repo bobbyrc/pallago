@@ -172,6 +172,9 @@ Meaning:
   and is asked about), and never a path that was there before setup. Then each owned folder,
   and each folder above it such as `Mods`, goes when it is empty and wasn't there before setup.
   Remove's confirmation lists the owned folders and the recipe's note before anything goes.
+  This happens only when the walk that made the fingerprint read every folder and entry
+  (recorded beside it as `data:fingerprint-complete.json`); a walk that couldn't read something,
+  or a record from an earlier pallago, sends everything new to the question below.
   Everything else new still waits for the player, below: pallago never deletes a mod or file it
   can't attribute to its setup without asking. (On the first real run Remove left 11 such
   paths, all in what are now Stardew's owned folders, and the folder was byte-identical only

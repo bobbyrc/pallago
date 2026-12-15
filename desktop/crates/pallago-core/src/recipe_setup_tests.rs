@@ -1523,3 +1523,81 @@ async fn a_file_pallago_wrote_and_the_player_changed_stays_even_in_an_owned_fold
     );
     fs::remove_dir_all(&home).unwrap();
 }
+
+// runfix-setup: silent deletion never rests on an incomplete record of the folder before setup.
+/// The owned, new paths Remove left for the player in `owning_recipe`'s run with play.
+const OWNED_NEW: [&str; 2] = [
+    "Mods/SaveBackup/x.dll",
+    "save-backups/2026-12-13 - SMAPI 4.5.2.zip",
+];
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_folder_setup_couldnt_read_means_nothing_new_goes_without_asking() {
+    use std::os::unix::fs::PermissionsExt;
+    let (home, folders) = setup("recipe-owned-unreadable");
+    let locked = folders.game.join("save-backups/locked");
+    fs::create_dir_all(&locked).unwrap();
+    fs::write(locked.join("old.zip"), "the player's backup").unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read_dir(&locked).is_ok() {
+        // Running as root: permissions don't stop the walk, so there is nothing to test.
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::remove_dir_all(&home).unwrap();
+        return;
+    }
+    let (recipe, hash) = owning_recipe();
+    let runner = FakeInstaller::new(false);
+    let installed = install(&recipe, &hash, &folders, &downloads(), &runner).await;
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    installed.unwrap();
+    play_for_a_while(&folders.game);
+
+    remove(&recipe, &folders, &downloads(), &runner).await;
+    assert_eq!(
+        fs::read_to_string(locked.join("old.zip")).unwrap(),
+        "the player's backup"
+    );
+    let pending = pending_leftovers(&folders.data).unwrap();
+    assert!(
+        pending
+            .paths
+            .contains(&"save-backups/locked/old.zip".to_string()),
+        "{:?}",
+        pending.paths
+    );
+    for path in OWNED_NEW {
+        assert!(folders.game.join(path).is_file(), "{path}");
+        assert!(pending.paths.contains(&path.to_string()), "{path}");
+    }
+    fs::remove_dir_all(&home).unwrap();
+}
+
+#[tokio::test]
+async fn a_record_from_before_the_completeness_marker_asks_about_everything_new() {
+    let (home, folders) = setup("recipe-owned-old-record");
+    let (recipe, hash) = owning_recipe();
+    let runner = FakeInstaller::new(false);
+    install(&recipe, &hash, &folders, &downloads(), &runner)
+        .await
+        .unwrap();
+    play_for_a_while(&folders.game);
+    // A setup made by an earlier pallago has fingerprint.json alone.
+    let names: Vec<String> = fs::read_dir(&folders.data)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("fingerprint") && n != "fingerprint.json")
+        .collect();
+    assert!(!names.is_empty(), "a complete walk is marked");
+    for name in names {
+        fs::remove_file(folders.data.join(name)).unwrap();
+    }
+
+    remove(&recipe, &folders, &downloads(), &runner).await;
+    let pending = pending_leftovers(&folders.data).unwrap();
+    for path in OWNED_NEW {
+        assert!(folders.game.join(path).is_file(), "{path}");
+        assert!(pending.paths.contains(&path.to_string()), "{path}");
+    }
+    fs::remove_dir_all(&home).unwrap();
+}

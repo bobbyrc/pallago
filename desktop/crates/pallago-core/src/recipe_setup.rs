@@ -26,6 +26,10 @@ use std::time::Duration;
 
 const JOURNAL: &str = "journal.json";
 const FINGERPRINT: &str = "fingerprint.json";
+// runfix-setup:
+/// Written beside the fingerprint only when its walk read every folder; without it (a walk that
+/// failed somewhere, or a record from an earlier pallago) Remove deletes nothing new unasked.
+const FINGERPRINT_COMPLETE: &str = "fingerprint-complete.json";
 /// What Remove found left over, kept after Remove until the player decides.
 const LEFTOVERS: &str = "leftovers.json";
 /// The most an archive may unpack to: SMAPI's installer is 200 MB unpacked, the mod 37 MB.
@@ -448,13 +452,26 @@ fn save_record(data: &Path, name: &str, value: &impl Serialize) -> Result<(), St
 /// Each path in the folder (folders end with '/') -> "size sha256", "dir" or "link". Never
 /// follows a link.
 pub fn fingerprint(folder: &Path) -> BTreeMap<String, String> {
+    walk(folder, true).0
+}
+
+// runfix-setup:
+/// The fingerprint, with files' values "file" unless `hash`, and whether the walk read every
+/// folder and entry: a walk that read nothing of a folder that has the game counts as failed.
+fn walk(folder: &Path, hash: bool) -> (BTreeMap<String, String>, bool) {
     let mut out = BTreeMap::new();
+    let mut complete = true;
     let mut stack = vec![(folder.to_path_buf(), String::new())];
     while let Some((dir, rel)) = stack.pop() {
         let Ok(entries) = fs::read_dir(&dir) else {
+            complete = false;
             continue;
         };
-        for entry in entries.flatten() {
+        for entry in entries {
+            let Ok(entry) = entry else {
+                complete = false;
+                continue;
+            };
             let name = entry.file_name().to_string_lossy().into_owned();
             let path = entry.path();
             let rel = if rel.is_empty() {
@@ -463,6 +480,7 @@ pub fn fingerprint(folder: &Path) -> BTreeMap<String, String> {
                 format!("{rel}/{name}")
             };
             let Ok(kind) = entry.file_type() else {
+                complete = false;
                 continue;
             };
             if kind.is_symlink() {
@@ -470,6 +488,8 @@ pub fn fingerprint(folder: &Path) -> BTreeMap<String, String> {
             } else if kind.is_dir() {
                 out.insert(format!("{rel}/"), "dir".into());
                 stack.push((path, rel));
+            } else if !hash {
+                out.insert(rel, "file".into());
             } else {
                 let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
                 let sha = sha_file(&path).unwrap_or_default();
@@ -477,7 +497,8 @@ pub fn fingerprint(folder: &Path) -> BTreeMap<String, String> {
             }
         }
     }
-    out
+    let complete = complete && !out.is_empty();
+    (out, complete)
 }
 
 // ---------- Mods already there, and the player's own loader ----------
@@ -895,7 +916,13 @@ async fn install_steps(
     if will_run {
         // Before anything changes, so Remove can compare the whole folder with it.
         tell(report, CHECKING, 0, 0); // runfix-setup
-        save_record(&folders.data, FINGERPRINT, &fingerprint(&folders.game))?;
+        // runfix-setup: the marker goes first and comes back only for a complete walk.
+        let _ = fs::remove_file(folders.data.join(FINGERPRINT_COMPLETE));
+        let (before, complete) = walk(&folders.game, true);
+        save_record(&folders.data, FINGERPRINT, &before)?;
+        if complete {
+            save_record(&folders.data, FINGERPRINT_COMPLETE, &true)?;
+        }
         // Saved with `ran`, below, before the first run starts.
         journal.protected = keep_protected(recipe, folders)?;
     }
@@ -1221,7 +1248,10 @@ pub async fn remove(
         }
         if let Some(before) = before {
             // runfix-setup:
-            remove_owned(&recipe.owns, &before, &folders.game, &mut out, report);
+            // runfix-setup: only on a record that saw the whole folder; else everything new asks.
+            if folders.data.join(FINGERPRINT_COMPLETE).is_file() {
+                remove_owned(&recipe.owns, &before, &folders.game, &mut out, report);
+            }
             let after = fingerprint(&folders.game);
             compare(&before, &after, &mut out);
             let paths: Vec<String> = after
@@ -1283,7 +1313,9 @@ fn remove_owned(
     };
     tell(report, CHECKING, 0, 0);
     // Deepest first, so a folder's files go before it does.
-    let mut paths: Vec<String> = fingerprint(game)
+    // Names and kinds only: Remove hashes the folder once, after this.
+    let mut paths: Vec<String> = walk(game, false)
+        .0
         .into_keys()
         .filter(|p| {
             let rel = p.trim_end_matches('/');
