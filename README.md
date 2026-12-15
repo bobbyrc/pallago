@@ -116,7 +116,7 @@ mise run dev       # the app plus a fresh local Pokémon Emerald room
 mise run test      # everything CI runs
 ```
 
-`mise run dev` doesn't fill in the join form. Join `127.0.0.1:38281` as **Bridge**. The terminal
+`mise run dev` doesn't fill in the join form. Join `127.0.0.1:38300` as **Bridge**. The terminal
 becomes the room's server console:
 
 ```
@@ -128,8 +128,8 @@ becomes the room's server console:
 |---|---|
 | `mise run setup` | Clones Archipelago and Universal Tracker into `helper/.dev` and builds a venv. Once per checkout |
 | `mise run app` | The app in dev, with the dev helper |
-| `mise run dev` | The app plus a fresh local room on `127.0.0.1:38281` |
-| `mise run room [player]` | Only the local room, on `127.0.0.1:38281` |
+| `mise run dev` | The app plus a fresh local room on `127.0.0.1:38300` |
+| `mise run room [player]` | Only the local room, on `127.0.0.1:38300` |
 | `mise run test` | Rust fmt, clippy and tests; the screens' type check, component tests and Playwright; helper and packaging tests |
 | `mise run screenshots` | Rewrites the committed screenshots in `desktop/ui/screenshots/` |
 | `mise run installer` | Builds this OS's installer into `build/installers/` |
