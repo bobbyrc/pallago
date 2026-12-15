@@ -7,10 +7,9 @@
   // polish-library: the timing token, switched off under reduce motion.
   import { BASE, ms } from "../lib/motion";
   import type { Backend, RecipePlan, RecipeProgress, RecipeRemoval, RecipeView, Shell } from "../lib/api";
-  // runfix-setup: a measured stage's bar.
-  import ProgressBar from "../lib/ProgressBar.svelte";
+  // runfix-progress: the stage and its bar.
+  import SetupStage from "../lib/SetupStage.svelte";
   import Icon from "../lib/Icon.svelte";
-  import Spinner from "../lib/Spinner.svelte";
   import Tile from "../lib/Tile.svelte";
 
   // A PC game's set-up checklist: find its folder, set it up after the player confirms, play it, then remove the setup.
@@ -60,9 +59,8 @@
 
   const message = (e: unknown) => String(e instanceof Error ? e.message : e);
   const busy = $derived(view?.busy ?? null);
-  // runfix-setup: a stage shows only while busy; `total` 0 is a stage that can't be measured.
+  // runfix-setup: a stage shows only while busy.
   const progress = $derived(busy === null ? null : stage);
-  const percent = $derived(progress && progress.total > 0 ? Math.min(100, Math.floor((100 * progress.done) / progress.total)) : null);
   const canPlay = $derived(address.trim() !== "" && slot.trim() !== "" && !(view?.running) && busy === null);
   /** Why Play is off; the running game already says so in its own line. */
   const playWhyNot = $derived(
@@ -161,21 +159,9 @@
 
         {#if busy}
           <!-- runfix-setup: the stage and its bar: measured where the core can count, else an honest unmeasured bar. -->
-          <div class="progress" in:fly={{ y: 6, duration: ms(BASE), easing: cubicOut }}>
-            <p class="status" aria-live="polite">
-              {#if percent === null}<Spinner label={progress?.stage ?? busy} />{/if}
-              {progress?.stage ?? busy}{#if percent !== null}<span aria-hidden="true">· {percent}%</span>{/if}
-            </p>
-            {#if progress}
-              <div class="bar-row" role="progressbar" aria-label={progress.stage}
-                aria-valuemin={percent === null ? undefined : 0} aria-valuemax={percent === null ? undefined : 100} aria-valuenow={percent ?? undefined}>
-                {#if percent !== null}
-                  <ProgressBar done={progress.done} total={progress.total} />
-                {:else}
-                  <div class="unmeasured" aria-hidden="true"><span class="sweep"></span></div>
-                {/if}
-              </div>
-            {/if}
+          <div in:fly={{ y: 6, duration: ms(BASE), easing: cubicOut }}>
+            <!-- runfix-progress: the stage line and bar are shared with the Starting screen. -->
+            <SetupStage {progress} fallback={busy} />
           </div>
         {/if}
         {#if view.error ?? error}
@@ -372,19 +358,6 @@
   /* polish-library: the confirmation panels carry the screen's colour on their border and rest on the depth token. */
   .panel { padding: 16px; border: 1px solid color-mix(in srgb, var(--c) 30%, var(--separator)); border-radius: 12px; background: var(--window); box-shadow: var(--shadow-rest); }
   .note { font-size: 12px; }
-  .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
-  /* runfix-setup: the stage line over its bar; the unmeasured bar is ProgressBar's track with a sweep that, like the
-     spinner, only says work is happening. Reduce motion hides the sweep: the spinner beside the stage still says so. */
-  .progress { display: flex; flex-direction: column; gap: 6px; }
-  .bar-row { display: flex; }
-  .unmeasured { flex: 1; height: 10px; border-radius: 5px; background: var(--track); overflow: hidden; }
-  .sweep {
-    display: block; width: 30%; height: 100%; border-radius: 5px;
-    background: linear-gradient(90deg, var(--green), var(--cyan));
-    animation: sweep calc(var(--dur-slow) * 4) var(--ease-out) infinite;
-  }
-  @keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
-  @media (prefers-reduced-motion: reduce) { .sweep { display: none; } }
   .solo { justify-content: space-between; }
   .link { flex: none; white-space: nowrap; font-weight: 600; color: var(--accent-text); }
   .path, .detail { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

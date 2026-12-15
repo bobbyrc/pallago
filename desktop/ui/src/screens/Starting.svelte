@@ -1,9 +1,11 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import type { Backend, ChecklistItem, PlayView, Shell, StartView, StepState } from "../lib/api";
+  import type { Backend, ChecklistItem, PlayView, RecipeProgress, Shell, StartView, StepState } from "../lib/api";
   import FlowSteps from "../lib/FlowSteps.svelte";
   import Icon from "../lib/Icon.svelte";
   import Spinner from "../lib/Spinner.svelte";
+  // runfix-progress: the set-up step's stage and bar, as the Recipe screen shows them.
+  import SetupStage from "../lib/SetupStage.svelte";
 
   // flows: the Play step. It starts a remembered game (or watches one that is starting) and shows its steps.
   // friends: `labels` is the four-step list of Play with friends; the Play step is the fourth.
@@ -28,6 +30,8 @@
   // invited: a game a friend runs keeps no settings file here, and may ask for a password or the friend's file.
   let joined = $state(false);
   let password = $state("");
+  // runfix-progress: the latest stage of each recipe, kept by id, so one sent before `recipeId` is known is not lost.
+  let stages = $state<Record<string, RecipeProgress>>({});
 
   const game = $derived(view?.game ?? "");
   const running = $derived(view?.running ?? false);
@@ -39,11 +43,18 @@
   // The address is filled in by the start itself, so only the game's own checks are shown.
   const checks = $derived(
     (playView?.checklist ?? []).filter((c: ChecklistItem) => !c.done && c.row !== "roomAddress" && c.row !== "unsupported"));
+  // runfix-progress: a stage shows only while the set-up step runs and no question is open; the download
+  // before "Allow and continue" would otherwise stay on screen while pallago waits for the answer.
+  const settingUp = $derived(view?.steps.some((s) => s.step === "setUp" && s.state.kind === "running") === true && !view?.ask);
+  const stage = $derived(settingUp && recipeId ? stages[recipeId] ?? null : null);
+  $effect(() => { if (!settingUp) stages = {}; });
 
   onMount(() => {
     const stop = backend.onEvent((e) => {
       if (e.kind === "start" && e.value.gameId === id) view = e.value;
       if (e.kind === "play") playView = e.value;
+      // runfix-progress: a stage sent while not setting up (late, or during a question) would show stale on the next run.
+      if (e.kind === "recipeProgress" && settingUp) stages[e.value.id] = e.value.progress;
     });
     void load();
     return stop;
@@ -198,6 +209,8 @@
               <div class="detail" class:hint={step.state.kind === "failed"}>
                 {step.state.kind === "failed" ? step.state.message : step.detail}
               </div>
+              <!-- runfix-progress: -->
+              {#if step.step === "setUp" && stage}<div class="stage"><SetupStage progress={stage} fallback={stage.stage} /></div>{/if}
             </div>
             {#if step.state.kind === "failed" && step.fix}
               <div class="fix">
@@ -429,4 +442,6 @@
   .details > p, .details > .link { margin: 0; }
   /* runfix-flow: the quiet tracker link and Launch game, side by side. */
   .launch-group { display: flex; gap: 10px; align-items: center; }
+  /* runfix-progress: the set-up stage sits under its step's detail. */
+  .stage { margin-top: 6px; }
 </style>

@@ -43,6 +43,10 @@ the others; do not reuse a pair, so each place keeps its own colour.
   on itself or a parent.
 - **ProgressBar**: green-to-cyan fill that eases to its new width and shines once when it grows.
   `flow` turns on a slowly moving gradient; it is off by default.
+- **SetupStage** (`SetupStage.svelte`): runfix-progress: a PC game's set-up stage line over its bar.
+  `progress` is the core's `RecipeProgress` (or null), `fallback` the line while none has arrived. A
+  measured stage shows its percent and a ProgressBar; an unmeasured one (`total` 0) shows a spinner and
+  a sweeping bar, which reduce motion hides. Used by the Recipe and Starting screens.
 - **Pill**: pops once when its text changes, never on first render.
 - **Segmented**: a thumb slides to the chosen option. It falls back to the plain selected style
   until it can measure, so it never flashes in the wrong place.

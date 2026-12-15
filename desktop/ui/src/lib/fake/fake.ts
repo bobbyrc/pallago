@@ -1217,6 +1217,13 @@ export class Fake {
         if (!live()) return;
         if (!yes) return this.stopStart();
         this.setStart({ ask: null });
+        // runfix-progress: setting up reports its stages as the core does; hold=setUpInstall or setUpCopy stops on one.
+        this.recipeProgress({ stage: "Running the installer", done: 0, total: 0 });
+        await this.wait(1, "setUpInstall");
+        if (!live()) return;
+        this.recipeProgress({ stage: "Copying files", done: 4, total: MOD_FILES.length });
+        await this.wait(1, "setUpCopy");
+        if (!live()) return;
         this.setRecipe({ ...readyView(), folder: this.recipeView.folder });
         await this.wait(1, "setUp");
         if (!live()) return;

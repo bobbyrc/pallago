@@ -3,6 +3,9 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import App from "../src/App.svelte";
 import KeysOption from "../src/lib/KeysOption.svelte";
 import { Fake } from "../src/lib/fake/fake";
+// runfix-progress:
+import Starting from "../src/screens/Starting.svelte";
+import type { Backend, PallagoEvent, SavedGame, Shell, StartView, StepState } from "../src/lib/api";
 
 // polish: "reduce motion" on, as the screenshots run.
 import "./jsdom-motion";
@@ -676,5 +679,72 @@ describe("Play with friends", () => {
     start("friendsCollecting");
     await fireEvent.click(await button("Continue Stardew Valley"));
     expect(await screen.findByRole("heading", { name: "Invite your friends" })).toBeTruthy();
+  });
+});
+
+// runfix-progress: the Starting screen draws the set-up step's stage and bar, for its own recipe only.
+describe("Starting set-up progress", () => {
+  const stepView = (setUp: StepState["kind"]): StartView => ({
+    gameId: "g1", game: "Stardew Valley", running: true, done: false, ask: null, details: null, inGame: null,
+    invite: null, friendFiles: [], ready: false,
+    steps: [{ step: "setUp", title: "Setting up Stardew Valley", detail: "", state: { kind: setUp } as StepState, fix: null }],
+  });
+  function mount() {
+    const handlers: ((e: PallagoEvent) => void)[] = [];
+    let release = () => {};
+    const games = new Promise<SavedGame[]>((r) => {
+      release = () => r([{ id: "g1", game: "Stardew Valley", start: { kind: "recipe", id: "stardew-valley" } } as SavedGame]);
+    });
+    const backend = {
+      onEvent: (h: (e: PallagoEvent) => void) => { handlers.push(h); return () => {}; },
+      games: () => games,
+      gameStartView: async () => null,
+    } as unknown as Backend;
+    render(Starting, { backend, shell: {} as Shell, id: "g1", fromSolo: true, onDone: () => {}, onTracker: () => {} });
+    const emit = (e: PallagoEvent) => handlers.forEach((h) => h(e));
+    const progress = (id: string, stage: string, done: number, total: number) =>
+      emit({ kind: "recipeProgress", value: { id, progress: { stage, done, total } } });
+    return { emit, progress, release };
+  }
+
+  it("shows its own recipe's stage and bar while setting up, and clears them after", async () => {
+    const { emit, progress, release } = mount();
+    emit({ kind: "start", value: stepView("running") });
+    // Sent before the screen knows which recipe it is setting up: still shown once it does.
+    progress("stardew-valley", "Running the installer", 0, 0);
+    release();
+    expect(await screen.findByRole("progressbar", { name: "Running the installer" })).toBeTruthy();
+    progress("stardew-valley", "Copying files", 4, 10);
+    expect(await screen.findByRole("progressbar", { name: "Copying files" })).toBeTruthy();
+    expect(screen.getByText("· 40%")).toBeTruthy();
+    emit({ kind: "start", value: stepView("done") });
+    await waitFor(() => expect(screen.queryByRole("progressbar")).toBeNull());
+    expect(screen.queryByText("Copying files")).toBeNull();
+  });
+
+  it("hides the stage during a question and never shows one sent while not setting up", async () => {
+    const { emit, progress, release } = mount();
+    release();
+    emit({ kind: "start", value: stepView("running") });
+    progress("stardew-valley", "Downloading SMAPI-4.5.2-installer.zip", 10, 10);
+    expect(await screen.findByRole("progressbar")).toBeTruthy();
+    const plan = { folder: "/games/Stardew Valley", add: [], replace: [], runs: [], notes: [] };
+    emit({ kind: "start", value: { ...stepView("running"), ask: { kind: "allow", plan } } });
+    await waitFor(() => expect(screen.queryByRole("progressbar")).toBeNull());
+    progress("stardew-valley", "Downloading SMAPI-4.5.2-installer.zip", 10, 10);   // late, while the question is open
+    emit({ kind: "start", value: stepView("running") });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("ignores another recipe's stages", async () => {
+    const { emit, progress, release } = mount();
+    release();
+    emit({ kind: "start", value: stepView("running") });
+    progress("another-game", "Copying files", 4, 10);
+    await screen.findByText("Setting up Stardew Valley");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.queryByText("Copying files")).toBeNull();
   });
 });
