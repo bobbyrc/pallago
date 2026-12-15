@@ -724,6 +724,10 @@ pub trait Backend {
     async fn friends_remove(&self, id: String, name: String) -> Result<SavedGame, String>;
     /// Keeps where the game runs (true: archipelago.gg), then starts it as `game_start` does.
     async fn friends_start(&self, id: String, website: bool) -> Result<(), String>;
+    // runfix-flow:
+    /// Starts the game of a ready start (`StartView::ready`) and returns at once; progress arrives as
+    /// `Event::Start`. Joins the tracker only if it has left the game's room. Refused unless that game's start is ready, not running and not yet launched.
+    async fn game_launch(&self, id: String) -> Result<(), String>;
 }
 
 // overlay:
@@ -973,6 +977,9 @@ pub enum StartFix {
     // friends:
     /// A friend's file is missing: back to Invite, where they can be added again or removed.
     Invite,
+    // runfix-flow:
+    /// `game_launch` again.
+    Launch,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1042,6 +1049,9 @@ pub struct StartView {
     pub invite: Option<String>,
     /// On this computer: the files to send the friends whose games need one.
     pub friend_files: Vec<FriendFile>,
+    // runfix-flow:
+    /// Online, set up and the tracker is in the game: `game_launch` starts it. Stays true after launch.
+    pub ready: bool,
 }
 
 #[cfg(test)]

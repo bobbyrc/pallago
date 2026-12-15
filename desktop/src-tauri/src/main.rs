@@ -542,6 +542,12 @@ async fn game_start(app: State<'_, App>, id: String) -> Result<(), String> {
     app.game_start(id).await
 }
 
+// runfix-flow: the game starts once the start is ready.
+#[tauri::command]
+async fn game_launch(app: State<'_, App>, id: String) -> Result<(), String> {
+    app.game_launch(id).await
+}
+
 #[tauri::command]
 async fn game_answer(app: State<'_, App>, yes: bool) -> Result<(), String> {
     app.game_answer(yes).await;
@@ -799,6 +805,8 @@ fn main() {
             game_join_file,
             game_set_password,
             game_add_file,
+            // runfix-flow:
+            game_launch,
             // friends:
             friends_new,
             friends_add,

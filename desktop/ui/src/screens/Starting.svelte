@@ -8,9 +8,12 @@
   // flows: the Play step. It starts a remembered game (or watches one that is starting) and shows its steps.
   // friends: `labels` is the four-step list of Play with friends; the Play step is the fourth.
   // friends: `onInvite` goes back to Invite, where a friend whose file is missing is shown.
-  let { backend, shell, id, fromSolo, onDone, onTracker, labels, onInvite }: {
+  // runfix-flow: the game is online and set up, and Launch game starts it; the tracker can open before that.
+  let { backend, shell, id, fromSolo, onDone, onTracker, labels, onInvite, onRecipe }: {
     backend: Backend; shell: Shell; id: string; fromSolo: boolean; onDone: () => void; onTracker: () => void;
     labels?: string[]; onInvite?: (id: string) => void;
+    // runfix-flow: opens the PC game's own setup screen, where Remove setup is.
+    onRecipe?: (recipe: string) => void;
   } = $props();
 
   let view = $state<StartView | null>(null);
@@ -29,6 +32,8 @@
   const game = $derived(view?.game ?? "");
   const running = $derived(view?.running ?? false);
   const done = $derived(view?.done ?? false);
+  // runfix-flow: online, set up and waiting for Launch game.
+  const ready = $derived(view?.ready ?? false);
   const failed = $derived(view?.steps.some((s) => s.state.kind === "failed") ?? false);
   const fixByChecklist = $derived(view?.steps.some((s) => s.fix === "checklist") ?? false);
   // The address is filled in by the start itself, so only the game's own checks are shown.
@@ -65,6 +70,12 @@
   async function retry() {
     error = "";
     try { await backend.gameStart(id); } catch (e) { error = (e as Error).message; }
+  }
+
+  // runfix-flow: starts the game of a ready start; its Launch step's fix is this too.
+  async function launch() {
+    error = "";
+    try { await backend.gameLaunch(id); } catch (e) { error = (e as Error).message; }
   }
 
   async function chooseFolder() {
@@ -142,11 +153,12 @@
   }
 
   const heading = $derived(
-    done ? `${game} is running` : failed ? "Something needs your attention" : "Getting everything ready…");
+    done ? `${game} is running` : failed ? "Something needs your attention" : ready ? `${game} is ready` : "Getting everything ready…");
   const subline = $derived(
     done ? (view?.inGame ? "One step in the game, then you're in." : "The tracker is following your game.")
       : failed ? "Fix the step below, then try again."
-        : "This takes about a minute the first time.");
+        : ready ? (view?.inGame ? "Launch it, then one step in the game." : "Launch it when you're ready. The tracker is already following your game.")
+          : "This takes about a minute the first time.");
 </script>
 
 <svelte:window onkeydown={(e) => { if (e.key === "Escape" && !running) onDone(); }} />
@@ -204,6 +216,9 @@
                 <!-- friends: -->
                 {:else if step.fix === "invite" && onInvite}
                   <button class="accent-button" onclick={() => onInvite(id)}>Back to your friends</button>
+                <!-- runfix-flow: the launch step failed. -->
+                {:else if step.fix === "launch"}
+                  <button class="accent-button" onclick={launch}>Try again</button>
                 {:else}
                   <button class="accent-button" onclick={retry}>Try again</button>
                 {/if}
@@ -301,7 +316,7 @@
     {/if}
   {/if}
 
-  {#if done && view?.inGame}
+  {#if (ready || done) && view?.inGame}
     {@const g = view.inGame}
     <div class="card in-game">
       <p class="small">One step in the game: {g.note}</p>
@@ -310,6 +325,25 @@
       {#if g.password}{@render copyRow("Password", g.password)}{/if}
     </div>
   {/if}
+
+  {#if error}<p class="hint" role="alert">{error}</p>{/if}
+
+  <div class="foot">
+    {#if running && !ready}
+      <button class="plain small muted" onclick={() => backend.gameCancel()}>Stop</button>
+    {:else}
+      <button class="plain back" onclick={onDone}><Icon name="chevronLeft" size={12} /> Home</button>
+    {/if}
+    <!-- runfix-flow: before launch the tracker is a quiet link beside Launch game. -->
+    {#if ready && !done}
+      <div class="launch-group">
+        <button class="plain small muted" disabled={running} onclick={onTracker}>Open the tracker</button>
+        {#if !failed}<button class="accent-button" disabled={running} onclick={launch}>Launch game</button>{/if}
+      </div>
+    {:else}
+      <button class="accent-button" disabled={!done} onclick={onTracker}>Open the tracker</button>
+    {/if}
+  </div>
 
   <details class="details">
     <summary>Details (the Archipelago words for this)</summary>
@@ -331,19 +365,15 @@
     {:else}
       <p>The Archipelago details appear once your game is online.</p>
     {/if}
-    <button class="plain strong" disabled={running} onclick={forget}>Forget this game</button>
+    <!-- runfix-flow: Remove setup opens the PC game's own setup screen. -->
+    <div class="row">
+      {#if recipeId && onRecipe}
+        {@const rid = recipeId}
+        <button class="plain strong" disabled={running} onclick={() => onRecipe?.(rid)}>Remove setup…</button>
+      {/if}
+      <button class="plain strong" disabled={running} onclick={forget}>Forget this game</button>
+    </div>
   </details>
-
-  {#if error}<p class="hint" role="alert">{error}</p>{/if}
-
-  <div class="foot">
-    {#if running}
-      <button class="plain small muted" onclick={() => backend.gameCancel()}>Stop</button>
-    {:else}
-      <button class="plain back" onclick={onDone}><Icon name="chevronLeft" size={12} /> Home</button>
-    {/if}
-    <button class="accent-button" disabled={!done} onclick={onTracker}>Open the tracker</button>
-  </div>
 </div>
 
 <style>
@@ -397,4 +427,6 @@
   /* The allow question's list is a plain disclosure line, not a field. */
   .files summary { font-size: 12px; color: var(--accent-text); cursor: pointer; border: none; background: none; padding: 0; }
   .details > p, .details > .link { margin: 0; }
+  /* runfix-flow: the quiet tracker link and Launch game, side by side. */
+  .launch-group { display: flex; gap: 10px; align-items: center; }
 </style>

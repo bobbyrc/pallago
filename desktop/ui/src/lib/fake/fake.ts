@@ -813,6 +813,8 @@ export class Fake {
       },
       async gameStartView() { return fake.startView ? structuredClone(fake.startView) : null; },
       async gameSaveSettings(id, path) { fake.record("gameSaveSettings", [id, path]); },
+      // runfix-flow:
+      async gameLaunch(id) { await fake.launchGame(id); },
       // invited: a link lists Bridge (Stardew Valley, a PC game) and Mara (Pokemon Emerald, which needs the friend's file).
       async inviteLookUp(input) {
         fake.record("inviteLookUp", [input]);
@@ -1215,14 +1217,28 @@ export class Fake {
     }
     this.setStep("setUp", { state: { kind: "done" } });
 
+    // runfix-flow: the start ends here, ready; Launch game starts the game (launchGame).
+    const server = game.joined || game.website ? "archipelago.gg:38281" : "127.0.0.1:38281";
+    if (recipe) this.setStart({ inGame: { server, name: player, password: this.passwords.get(id) ?? "", note: NOTE } });
+    this.savedGames = this.savedGames.map((g) => (g.id === id ? { ...g, playedMs: this.now() } : g));
+    this.setStart({ ready: true, running: false });
+  }
+
+  // runfix-flow: the Launch step of a ready start. In startLaunchFails its first try fails; Try again goes on.
+  private async launchGame(id: string) {
+    this.record("gameLaunch", [id]);
+    const view = this.startView;
+    if (!view || view.gameId !== id || !view.ready) throw new Error("Start the game first.");
+    if (view.running) throw new Error("pallago is already starting a game.");
+    const run = this.startRun;
+    const live = () => this.startRun === run;
+    this.setStart({ running: true });
     this.setStep("launch", { state: { kind: "running" } });
     await this.wait(2, "launch");
     if (!live()) return;
+    if (this.firstTime("startLaunchFails")) return this.failStep("launch", `${view.game} couldn't start.`, "launch");
     this.setStep("launch", { state: { kind: "done" } });
-    const server = game.joined || game.website ? "archipelago.gg:38281" : "127.0.0.1:38281";
-    if (recipe) this.setStart({ inGame: { server, name: player, password: this.passwords.get(id) ?? "", note: NOTE } });
     this.setStart({ done: true, running: false });
-    this.savedGames = this.savedGames.map((g) => (g.id === id ? { ...g, playedMs: this.now() } : g));
   }
 }
 
@@ -1725,9 +1741,9 @@ function freshStart(game: SavedGame): StartView {
     step("setUp", `Setting up ${title}`, recipe
       ? `Adding what ${title} needs to connect. Remove setup puts it all back.`
       : game.game ? "Checking RetroArch, its core and your ROM" : "pallago checks what it needs."),
-    step("launch", `Launching ${title}`, "pallago opens it for you."),
+    step("launch", `Launching ${title}`, "Starts when you press Launch game."),
   ];
   // invited: a joined game has no shuffle, and its first step joins the friend's game.
   if (game.joined) steps.splice(0, 2, step("room", "Joining your friend's game", `pallago connects you as ${game.name}.`));
-  return { gameId: game.id, game: game.game, running: true, done: false, ask: null, details: null, inGame: null, steps, invite: null, friendFiles: [] };
+  return { gameId: game.id, game: game.game, running: true, done: false, ask: null, details: null, inGame: null, steps, invite: null, friendFiles: [], ready: false };
 }

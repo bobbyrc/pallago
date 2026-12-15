@@ -112,9 +112,9 @@
   });
 
   const status = $derived(session?.status ?? { kind: "idle" as const });
-  // The room name in a room, else "Pallago": the strip shows it, and so does the native window title.
+  // The game's name in a room, else "pallago"; the address is under Details. The strip shows it, and so does the native window title.
   // flows: while Starting is open, the bar stays "pallago" so the session address does not show there.
-  const title = $derived(inRoom(status) && session?.room && destination?.kind !== "starting" ? session.room : "pallago");
+  const title = $derived(inRoom(status) && session?.game && destination?.kind !== "starting" ? session.game : "pallago");
   $effect(() => { void shell.setWindowTitle(title); });
   const which = $derived(screenFor(destination, status));
   const back = () => { destination = null; };
@@ -204,7 +204,7 @@
           onStarted={() => {}} onLibrary={() => (destination = { kind: "library" })} />
       {:else if destination.kind === "starting"}
         <Starting {backend} {shell} id={destination.id} fromSolo={destination.fromSolo} onDone={back} onTracker={() => (destination = null)} labels={destination.labels}
-          onInvite={(id) => (destination = { kind: "inviting", id })} /><!-- friends: onInvite -->
+          onInvite={(id) => (destination = { kind: "inviting", id })} onRecipe={(r) => (destination = { kind: "recipe", id: r })} /><!-- friends: onInvite --><!-- runfix-flow: onRecipe -->
       <!-- friends: -->
       {:else if destination.kind === "friends"}
         <FriendsFork onDone={back} onSetUp={() => (destination = { kind: "friendsPick" })}

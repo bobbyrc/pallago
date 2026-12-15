@@ -130,6 +130,8 @@ function tauriBackend(): Backend {
     gameForget: (id) => c("gameForget", { id }),
     gameStartView: () => c("gameStartView"),
     gameSaveSettings: (id, path) => c("gameSaveSettings", { id, path }),
+    // runfix-flow:
+    gameLaunch: (id) => c("gameLaunch", { id }),
     // invited:
     inviteLookUp: (input) => c("inviteLookUp", { input }),
     gameJoin: (target, name, game) => c("gameJoin", { target, name, game }),

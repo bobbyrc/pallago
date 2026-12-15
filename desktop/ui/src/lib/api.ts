@@ -548,6 +548,9 @@ export interface Backend {
   gameStartView(): Promise<StartView | null>;
   /** Writes a copy of the game's settings file to `path`. */
   gameSaveSettings(id: string, path: string): Promise<void>;
+  // runfix-flow: a ready start (the game is online and set up) is launched here; progress arrives as "start" events.
+  /** Starts the game of a ready start. Rejected unless that start is ready and not running. */
+  gameLaunch(id: string): Promise<void>;
   // invited: a game in a room someone else runs. State also arrives as the "start" event.
   /** "I was invited"'s look-up of a pasted link or address; its refusals are plain words. */
   inviteLookUp(input: string): Promise<RoomLookup>;
@@ -817,7 +820,8 @@ export type StartFix = "retry" | "chooseFolder" | "checklist" | "forget"
   // invited:
   | "password" | "chooseFile"
   // friends: a friend's file is missing; back to Invite, where they are shown.
-  | "invite";
+  // runfix-flow: the game's Launch step failed; fixed by gameLaunch.
+  | "invite" | "launch";
 
 export interface StartStepView {
   step: StartStep;
@@ -867,4 +871,7 @@ export interface StartView {
   invite: string | null;
   /** On this computer: the files to send the friends whose games need one. */
   friendFiles: FriendFile[];
+  // runfix-flow:
+  /** Online, set up and the tracker is in the game; gameLaunch starts it. Stays true after launch. */
+  ready: boolean;
 }

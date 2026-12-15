@@ -1460,6 +1460,10 @@ impl Backend for App {
     async fn friends_start(&self, id: String, website: bool) -> Result<(), String> {
         self.flows_friends_start(id, website).await
     }
+    // runfix-flow:
+    async fn game_launch(&self, id: String) -> Result<(), String> {
+        self.flows_game_launch(id).await
+    }
 }
 
 // recipes:

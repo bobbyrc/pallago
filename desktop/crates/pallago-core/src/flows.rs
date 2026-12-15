@@ -264,7 +264,7 @@ fn new_view(record: &GameRecord) -> StartView {
         step(
             StartStep::Launch,
             format!("Launching {game}"),
-            "pallago opens it for you.",
+            "Starts when you press Launch game.",
         ),
     ];
     // invited: someone else shuffled and runs the game, so the start only joins it.
@@ -288,6 +288,8 @@ fn new_view(record: &GameRecord) -> StartView {
         // friends:
         invite: None,
         friend_files: Vec::new(),
+        // runfix-flow:
+        ready: false,
     }
 }
 
@@ -560,6 +562,10 @@ impl App {
         let (view, stop_host, disconnect) = {
             let mut flows = lock(&self.inner.flows);
             if !flows.view.as_ref().is_some_and(|v| v.running) {
+                return;
+            }
+            // A launch can't be taken back, so stopping during one changes nothing.
+            if flows.view.as_ref().is_some_and(|v| v.ready) {
                 return;
             }
             flows.run += 1;
@@ -1227,9 +1233,52 @@ impl App {
             set_step(v, StartStep::SetUp, StepState::Done, None)
         });
 
+        // The game starts only when the player presses Launch game (`flows_game_launch`). Before
+        // that they see what to type, so the Recipe's room details are shown now.
+        if let GameStart::Recipe { id: recipe } = record.start.clone() {
+            let opened = self.recipe_open_view(recipe).await;
+            self.inner.flows_live(mine)?;
+            if let Ok(view) = opened
+                && view.manual
+            {
+                let in_game = InGameStep {
+                    server: address.clone(),
+                    name: record.name.clone(),
+                    password: password.clone(),
+                    note: view.note,
+                };
+                self.inner.flows_view(mine, |v| v.in_game = Some(in_game));
+            }
+        }
+
+        if let Err(e) = self.inner.edit_game(id, |g| g.played_ms = Some(now_ms())) {
+            eprintln!("pallago: couldn't record that the game was played: {e}");
+        }
         self.inner.flows_view(mine, |v| {
-            set_step(v, StartStep::Launch, StepState::Running, None)
+            v.ready = true;
+            v.running = false;
         });
+        Ok(())
+    }
+
+    /// The launch of game `id` as run `mine`, after `game_launch`: starts the game and marks the
+    /// start done. Joins the tracker only if it has left the game's room.
+    async fn flows_launch(&self, id: &str, mine: u64) -> Result<(), Halt> {
+        let Some(record) = self.inner.load_games().into_iter().find(|g| g.id == id) else {
+            let message = "pallago doesn't remember that game.".to_string();
+            return Err(self.flows_fail(mine, StartStep::Launch, message, StartFix::Retry));
+        };
+        let details = lock(&self.inner.flows)
+            .view
+            .as_ref()
+            .and_then(|v| v.details.clone());
+        let Some(details) = details else {
+            let message =
+                "pallago lost where your game is online. Start the game again.".to_string();
+            return Err(self.flows_fail(mine, StartStep::Launch, message, StartFix::Retry));
+        };
+        let (address, password) = (details.address, details.password);
+
         match record.start.clone() {
             GameStart::Rom => {
                 self.inner.start_play().await;
@@ -1240,56 +1289,70 @@ impl App {
                     _ => None,
                 });
                 if let Some(message) = failed {
-                    return Err(self.flows_fail(mine, StartStep::Launch, message, StartFix::Retry));
+                    return Err(self.flows_fail(
+                        mine,
+                        StartStep::Launch,
+                        message,
+                        StartFix::Launch,
+                    ));
                 }
                 if !steps.iter().take(3).any(|s| *s == StepState::Done) {
                     let message = format!("{} couldn't start.", record.game);
-                    return Err(self.flows_fail(mine, StartStep::Launch, message, StartFix::Retry));
+                    return Err(self.flows_fail(
+                        mine,
+                        StartStep::Launch,
+                        message,
+                        StartFix::Launch,
+                    ));
                 }
             }
             GameStart::Recipe { id: recipe } => {
                 let started = self
-                    .recipe_start(
-                        recipe,
-                        address.clone(),
-                        record.name.clone(),
-                        password.clone(),
-                    )
+                    .recipe_start(recipe, address, record.name.clone(), password)
                     .await;
-                match started {
-                    Err(message) => {
-                        return Err(self.flows_fail(
-                            mine,
-                            StartStep::Launch,
-                            message,
-                            StartFix::Retry,
-                        ));
-                    }
-                    Ok(view) => {
-                        self.inner.flows_live(mine)?;
-                        if view.manual {
-                            let in_game = InGameStep {
-                                server: address.clone(),
-                                name: record.name.clone(),
-                                password: password.clone(),
-                                note: view.note,
-                            };
-                            self.inner.flows_view(mine, |v| v.in_game = Some(in_game));
-                        }
-                    }
+                if let Err(message) = started {
+                    return Err(self.flows_fail(
+                        mine,
+                        StartStep::Launch,
+                        message,
+                        StartFix::Launch,
+                    ));
                 }
+                self.inner.flows_live(mine)?;
             }
         }
         self.inner.flows_view(mine, |v| {
-            set_step(v, StartStep::Launch, StepState::Done, None)
-        });
-
-        if let Err(e) = self.inner.edit_game(id, |g| g.played_ms = Some(now_ms())) {
-            eprintln!("pallago: couldn't record that the game was played: {e}");
-        }
-        self.inner.flows_view(mine, |v| {
+            set_step(v, StartStep::Launch, StepState::Done, None);
             v.done = true;
             v.running = false;
+        });
+        Ok(())
+    }
+
+    /// Starts the game of a ready start, as run `mine`'s launch. Returns at once; the launch
+    /// reports through `Event::Start`.
+    pub(super) async fn flows_game_launch(&self, id: String) -> Result<(), String> {
+        let (mine, view) = {
+            let mut guard = lock(&self.inner.flows);
+            let FlowState { view, run, .. } = &mut *guard;
+            let Some(view) = view.as_mut().filter(|v| v.game_id == id && v.ready) else {
+                return Err("Start the game first.".into());
+            };
+            if view.done {
+                return Err("The game is already running.".into());
+            }
+            if view.running {
+                return Err("pallago is already starting a game.".into());
+            }
+            *run += 1;
+            view.running = true;
+            set_step(view, StartStep::Launch, StepState::Running, None);
+            (*run, view.clone())
+        };
+        self.inner.sink.emit(Event::Start(view));
+        let app = self.clone();
+        tokio::spawn(async move {
+            let _ = app.flows_launch(&id, mine).await;
         });
         Ok(())
     }
