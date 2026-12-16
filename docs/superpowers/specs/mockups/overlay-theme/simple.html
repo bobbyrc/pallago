@@ -1,8 +1,8 @@
 <!doctype html>
 <!--
-  Mockup for docs/superpowers/specs/2026-12-16-overlay-theme.md: three directions for a quiet overlay
+  Mockup for docs/superpowers/specs/2026-12-16-overlay-theme.md: two variants of the "Simple" overlay
   theme, all four widgets at their real canvas size on a 1920x1080 frame, over a busy or a dark game
-  scene. Open with ?dir=pills|line|panel&bg=busy|dark (defaults: pills, busy). The game scenes are
+  scene. Open with ?dir=cards|rows&bg=busy|dark (defaults: cards, busy). The game scenes are
   drawn here from random tiles; they stand in for gameplay and copy no real game.
 -->
 <html lang="en">
@@ -14,10 +14,10 @@
   #frame { position: relative; width: 1920px; height: 1080px; overflow: hidden; font-family: system-ui, sans-serif; }
   #scene { position: absolute; inset: 0; }
   .widget { position: absolute; }
-  .w-stuck { left: 40px; top: 40px; width: 380px; height: 160px; }
+  .w-stuck { left: 40px; top: 40px; width: 380px; }
   .w-map { right: 40px; top: 40px; width: 640px; height: 400px; }
-  .w-cards { left: 40px; bottom: 40px; width: 440px; height: 420px; display: flex; flex-direction: column; justify-content: flex-end; }
-  .w-recap { right: 40px; bottom: 40px; width: 480px; height: 400px; display: flex; flex-direction: column; justify-content: flex-end; }
+  .w-cards { left: 40px; bottom: 40px; width: 440px; height: 420px; outline: 1px dashed rgb(255 255 255 / 0.5); display: flex; flex-direction: column; justify-content: flex-end; }
+  .w-recap { right: 40px; bottom: 40px; width: 480px; height: 560px; display: flex; flex-direction: column; justify-content: flex-end; }
   .label { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); padding: 4px 10px; border-radius: 6px;
     background: #fff; color: #111; font: 600 14px system-ui, sans-serif; }
   svg.sym { flex: none; }
@@ -32,68 +32,42 @@
     --line: rgb(236 238 241 / 0.45);
   }
 
-  /* ---------- A: pills ---------- */
-  .pills .cards { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-  .pills .card { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; box-sizing: border-box;
-    padding: 6px 14px 6px 10px; border-radius: 999px; background: var(--surface); color: var(--text); font-size: 15px; white-space: nowrap; }
-  .pills .card .item { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
-  .pills .card .who { color: var(--dim); font-size: 13px; }
-  .pills .card .sym { color: var(--dim); }
-  .pills .card.progression { font-size: 17px; padding: 7px 16px 7px 11px; }
-  .pills .card.progression .sym, .pills .card.progression .item { color: var(--gold); }
-  .pills .card.trap .sym { color: var(--coral); }
-  .pills .card.filler { font-size: 13px; padding: 3px 12px 3px 9px; }
-  .pills .card.filler .item { font-weight: 500; }
-  .pills .meter { display: inline-flex; flex-direction: column; gap: 2px; padding: 8px 14px; border-radius: 12px;
-    background: var(--surface); color: var(--text); max-width: 100%; box-sizing: border-box; }
-  .pills .meter .big { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .pills .meter .small { font-size: 13px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .pills .meter .small b { color: var(--text); font-weight: 600; }
-  .pills .recap { padding: 14px 18px; border-radius: 12px; background: var(--surface); color: var(--text); }
-  .pills .recap h1 { margin: 0 0 8px; font-size: 16px; font-weight: 600; color: var(--dim); }
-  .pills .recap dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; font-size: 15px; }
-  .pills .recap dt { color: var(--dim); }
-  .pills .recap dd { margin: 0; font-weight: 600; }
+  /* ---------- Cards: every card the same size, two lines ---------- */
+  .cards { display: flex; flex-direction: column; gap: 6px; width: 440px; }
+  .card { display: grid; grid-template-columns: 22px minmax(0, 1fr); column-gap: 10px; align-items: center;
+    box-sizing: border-box; width: 440px; height: 52px; padding: 0 14px; background: var(--surface); color: var(--text); border-radius: 10px; }
+  .card .sym { grid-row: 1 / 3; justify-self: center; color: var(--dim); }
+  .card .top, .card .where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card .top { display: flex; gap: 5px; font-size: 15px; line-height: 19px; }
+  .card .item { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .card .who { flex: none; }
+  .card .item { font-weight: 600; }
+  .card .who { color: var(--dim); }
+  .card .where { font-size: 13px; line-height: 17px; color: var(--dim); }
+  .card.progression .sym, .card.progression .item { color: var(--gold); }
+  .card.trap .sym { color: var(--coral); }
+  .card.filler .item { font-weight: 400; }
+  /* Variant: rows of one shared panel */
+  .v-rows .cards { gap: 0; background: var(--surface); border-radius: 10px; overflow: hidden; }
+  .v-rows .card { background: none; border-radius: 0; }
+  .v-rows .card + .card { border-top: 1px solid rgb(236 238 241 / 0.12); }
 
-  /* ---------- B: line (text only, no surfaces) ---------- */
-  .line .cards { display: flex; flex-direction: column; gap: 4px; }
-  .line .card, .line .meter div, .line .recap * {
-    color: var(--text); text-shadow: 0 0 2px #000, 0 0 2px #000, 0 1px 3px #000, 0 0 6px rgb(0 0 0 / 0.8);
-  }
-  .line .card { display: flex; align-items: center; gap: 8px; font-size: 16px; white-space: nowrap; }
-  .line .card .item { font-weight: 600; }
-  .line .card .who { color: var(--dim); font-size: 14px; }
-  .line .card .sym { color: var(--dim); filter: drop-shadow(0 0 2px #000); }
-  .line .card.progression .sym, .line .card.progression .item { color: var(--gold); }
-  .line .card.trap .sym { color: var(--coral); }
-  .line .card.filler { font-size: 14px; }
-  .line .meter .big { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .line .meter .small { font-size: 14px; color: var(--dim); }
-  .line .meter .small b { color: var(--text); }
-  .line .recap h1 { margin: 0 0 6px; font-size: 16px; color: var(--dim); }
-  .line .recap dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 15px; }
-  .line .recap dt { color: var(--dim); }
-  .line .recap dd { margin: 0; font-weight: 600; }
+  /* ---------- Stuck meter: fixed 380 x 56, two lines in every state ---------- */
+  .meter { display: flex; flex-direction: column; justify-content: center; box-sizing: border-box; width: 380px; height: 56px;
+    padding: 0 14px; border-radius: 10px; background: var(--surface); color: var(--text); }
+  .meter > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .meter .big { font-size: 15px; line-height: 19px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .meter .small { font-size: 13px; line-height: 17px; color: var(--dim); }
+  .meter .small b { color: var(--text); font-weight: 600; }
+  .states { display: flex; flex-direction: column; gap: 8px; }
+  .states .note { font: 12px system-ui; color: #fff; text-shadow: 0 0 3px #000; }
 
-  /* ---------- C: one panel (cards are rows in a single surface) ---------- */
-  .panel .cards { background: var(--surface); border-radius: 10px; padding: 4px 0; color: var(--text); }
-  .panel .card { display: flex; align-items: center; gap: 10px; padding: 7px 14px; font-size: 15px; white-space: nowrap; }
-  .panel .card + .card { border-top: 1px solid rgb(236 238 241 / 0.12); }
-  .panel .card .item { font-weight: 600; }
-  .panel .card .who { color: var(--dim); font-size: 13px; margin-left: auto; }
-  .panel .card .sym { color: var(--dim); }
-  .panel .card.progression .sym, .panel .card.progression .item { color: var(--gold); }
-  .panel .card.trap .sym { color: var(--coral); }
-  .panel .card.filler { font-size: 13px; padding: 4px 14px; }
-  .panel .meter { display: inline-block; background: var(--surface); border-radius: 10px; padding: 10px 14px; color: var(--text); }
-  .panel .meter .big { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .panel .meter .small { font-size: 13px; color: var(--dim); }
-  .panel .meter .small b { color: var(--text); }
-  .panel .recap { padding: 14px 18px; border-radius: 10px; background: var(--surface); color: var(--text); }
-  .panel .recap h1 { margin: 0 0 8px; font-size: 16px; font-weight: 600; color: var(--dim); }
-  .panel .recap dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; font-size: 15px; }
-  .panel .recap dt { color: var(--dim); }
-  .panel .recap dd { margin: 0; font-weight: 600; }
+  /* ---------- Recap: fixed width, rows of fixed height ---------- */
+  .recap { box-sizing: border-box; width: 480px; padding: 12px 16px; border-radius: 10px; background: var(--surface); color: var(--text); }
+  .recap h1 { margin: 0 0 4px; font-size: 13px; line-height: 24px; font-weight: 600; color: var(--dim); }
+  .recap dl { margin: 0; display: grid; grid-template-columns: 150px minmax(0, 1fr); grid-auto-rows: 26px; align-items: center; font-size: 15px; }
+  .recap dt { color: var(--dim); }
+  .recap dd { margin: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   /* Map text */
   .map text { font-family: system-ui, sans-serif; }
@@ -101,8 +75,7 @@
   .map .game { fill: var(--dim); font-size: 12px; }
   .map .latest { fill: var(--gold); font-size: 14px; font-weight: 600; }
   .map .more { fill: var(--dim); font-size: 13px; }
-  .pills .map text, .panel .map text { paint-order: stroke; stroke: rgb(24 26 31); stroke-width: 4px; stroke-linejoin: round; }
-  .line .map text { paint-order: stroke; stroke: rgb(0 0 0 / 0.85); stroke-width: 3px; stroke-linejoin: round; }
+  .map text { paint-order: stroke; stroke: rgb(24 26 31); stroke-width: 4px; stroke-linejoin: round; }
 </style>
 </head>
 <body>
@@ -116,11 +89,11 @@
 </div>
 <script>
 const q = new URLSearchParams(location.search);
-const dir = q.get("dir") || "pills";
+const dir = q.get("dir") || "cards";
 const bg = q.get("bg") || "busy";
-document.getElementById("frame").className = dir;
+document.getElementById("frame").className = "v-" + dir;
 document.getElementById("label").textContent =
-  { pills: "A · Pills (recommended)", line: "B · Line, text only", panel: "C · One panel" }[dir] + " — " + (bg === "busy" ? "busy scene" : "dark scene");
+  { cards: "1 · Equal cards with a gap (recommended)", rows: "2 · Equal rows in one panel" }[dir] + " — " + (bg === "busy" ? "busy scene" : "dark scene");
 
 // ---------- Game scene stand-ins ----------
 let seed = bg === "busy" ? 7 : 11;
@@ -178,21 +151,28 @@ const SYM = {
 };
 const sym = (k, s) => `<svg class="sym" viewBox="0 0 24 24" width="${s}" height="${s}"><path d="${SYM[k][0]}" fill="${SYM[k][1] ? "currentColor" : "none"}" stroke="currentColor" stroke-width="${SYM[k][1] ? 0 : 2}" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
 const cards = [
-  ["Hookshot", "progression", "from Mara"],
-  ["Bomb Bag", "useful", "to Alex"],
-  ["Rupees (5)", "filler", "from Sam"],
-  ["Ice Trap", "trap", "from Alex"],
+  ["Hookshot", "progression", "from Mara", "A Link to the Past · Kakariko Well"],
+  ["Bomb Bag", "useful", "to Alex", "Pokemon Emerald · Deku Tree - Slingshot Chest"],
+  ["Rupees (5)", "filler", "from Sam", "Super Metroid · Brinstar - Missile"],
+  ["Ice Trap", "trap", "from Alex", "Pokemon Emerald · Petalburg Woods - Item"],
+  ["Progressive Hookshot Upgrade (Longshot)", "useful", "from Bartholomew", "The Legend of the Long Game Name · Gerudo Training Ground - Hidden Ice Poe Chest"],
 ];
-const size = { progression: 18, useful: 16, filler: 12, trap: 16 };
-document.getElementById("cards").innerHTML = `<div class="cards">${cards.map(([item, kind, who]) =>
-  `<div class="card ${kind}">${sym(kind, size[kind])}<span class="item">${item}</span><span class="who">${who}</span></div>`).join("")}</div>`;
+const size = { progression: 18, useful: 16, filler: 10, trap: 16 };
+document.getElementById("cards").innerHTML = `<div class="cards">${cards.map(([item, kind, who, where]) =>
+  `<div class="card ${kind}">${sym(kind, size[kind])}<div class="top"><span class="item">${item}</span> <span class="who">${who}</span></div><div class="where">${where}</div></div>`).join("")}</div>`;
 
-document.getElementById("stuck").innerHTML = `<div class="meter"><div class="big">Stuck 4:12</div>
-  <div class="small">Waiting on <b>Hookshot</b> (Mara) · <b>Bow</b> (Alex)</div></div>`;
+document.getElementById("stuck").innerHTML = `<div class="states">
+  <div class="meter"><div class="big">Stuck for 4:12</div><div class="small">Waiting on <b>Hookshot</b> (Mara) · <b>Bow</b> (Alex)</div></div>
+  <div class="note">The same meter in its other states:</div>
+  <div class="meter"><div class="big">12 checks in logic</div></div>
+  <div class="meter"><div class="big">112 of 273 checks done</div></div>
+  <div class="meter"><div class="big">Goal reached</div></div></div>`;
 
 document.getElementById("recap").innerHTML = `<section class="recap"><h1>Session recap</h1><dl>
   <dt>Checks</dt><dd>48 → 112 of 273</dd><dt>Best gift</dt><dd>Hookshot from Mara</dd>
-  <dt>Longest stuck</dt><dd>23:00</dd><dt>Most items from</dt><dd>Mara (14)</dd><dt>Items sent out</dt><dd>12</dd></dl></section>`;
+  <dt>Longest stuck</dt><dd>23:00</dd><dt>Most items from</dt><dd>Mara (14)</dd><dt>Items sent out</dt><dd>12</dd></dl></section>
+  <section class="recap" style="margin-top: 10px"><h1>Session recap, with lines left out</h1><dl>
+  <dt>Checks</dt><dd>0 → 3 of 273</dd><dt>Items sent out</dt><dd>2</dd></dl></section>`;
 
 // Map: a small ring; voyages are thin straight lines (gold for progression), no travelling dots.
 const nodes = [["You", "Ocarina of Time", "41% · sent 12", true, false], ["Mara", "A Link to the Past", "sent 9"], ["Alex", "Pokemon Emerald", "sent 15"],
@@ -200,7 +180,7 @@ const nodes = [["You", "Ocarina of Time", "41% · sent 12", true, false], ["Mara
 const CX = 320, CY = 200, RX = 215, RY = 120;
 const at = nodes.map((_, i) => { const a = Math.PI / 2 + (i * 2 * Math.PI) / nodes.length; return [CX + RX * Math.cos(a), CY + RY * Math.sin(a)]; });
 const voy = [[1, 0, "progression"], [0, 2, "useful"], [3, 0, "filler"], [4, 3, "progression"]];
-const panel = dir === "line" ? "" : `<rect x="0" y="0" width="640" height="400" rx="14" fill="rgb(16 18 22 / 0.78)"/>`;
+const panel = `<rect x="0" y="0" width="640" height="400" rx="14" fill="rgb(16 18 22 / 0.78)"/>`;
 document.getElementById("map").innerHTML = `<svg class="map" viewBox="0 0 640 400" width="640" height="400">${panel}
   <text x="${CX}" y="28" text-anchor="middle" class="latest">★ Jun → Sam · Morph Ball</text>
   ${voy.map(([a, b, k]) => `<line x1="${at[a][0]}" y1="${at[a][1]}" x2="${at[b][0]}" y2="${at[b][1]}" stroke="${k === "progression" ? "var(--gold)" : "var(--line)"}" stroke-width="1.5"/>
