@@ -111,11 +111,12 @@ Per widget, with every state the other themes cover:
   the bottom with a larger white dot, others with small grey dots; finished players get "✓" before
   the name and a faded dot; name over "game · 41% · sent 12" in small dim type, with a halo in the
   surface colour so lines never cut through text. A voyage is a 1.5 px straight line (gold for
-  progression, grey otherwise) with the kind's `ItemSymbol` on it, nearer the receiver. Motion on:
+  progression, grey otherwise) with the kind's `ItemSymbol` on it, nearer the receiver. The
+  symbol is gold for progression, coral for a trap and light grey otherwise. Motion on:
   voyages fade in and out; motion off: they appear and disappear. No travelling dots. A pulse (the
   streamer found their own item) turns the streamer's dot ring gold for its duration, without
   scaling. "+N more" bottom right in dim type. The latest progression item is the one line at the
-  top, in gold. Labels have a fixed width, centred on the node and cut with an ellipsis: 150 px for
+  top, in gold. Labels have a fixed width, centred on the node and cut with an ellipsis: 200 px for
   up to 6 players, 96 px for more, so the default 12 players do not overlap.
 - **Stuck.** Always 380x56, text vertically centred. Stuck: "Stuck for 4:12" (tabular figures)
   over "Waiting on **Hookshot** (Mara) · **Bow** (Alex)", dim, the locations left out so it stays

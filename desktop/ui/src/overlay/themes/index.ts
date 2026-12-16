@@ -4,6 +4,7 @@ import type { CardsProps, MapProps, RecapProps, StuckProps } from "../types";
 import archipelago from "./archipelago";
 import plain from "./plain";
 import ribbons from "./ribbons";
+import simple from "./simple";
 
 export interface Theme {
   /** Shown in the Overlay screen's theme picker. */
@@ -18,6 +19,7 @@ export const themes: Record<string, Theme> = {
   archipelago,
   plain,
   ribbons,
+  simple,
 };
 
 /** The theme a widget starts with. */
