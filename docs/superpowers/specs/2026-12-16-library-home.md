@@ -1,9 +1,10 @@
 # The Library as pallago's first screen
 
-Status: draft for the owner's approval, 2026-12-16. Stream: library-home.
+Status: approved 2026-12-15, with the owner's decisions recorded at the end. Stream: library-home.
 
 Mockups (screenshots of a throwaway prototype on the fake backend, light and dark):
-`docs/superpowers/specs/mockups/library-home/`. They show the shape, not final pixels.
+`docs/superpowers/specs/mockups/library-home/`. They show the shape, not final pixels. `a-shelf-*` and `b-home-*` show
+alternatives the owner rejected; do not build from them.
 
 ## Intent
 
@@ -195,9 +196,11 @@ Not owned, needs the coordinator's agreement: `desktop/ui/src/lib/AdvancedMenu.s
 - No live run: nothing here touches RetroArch, ROM files or the data folder beyond what the fake
   covers.
 
-## Decisions for the owner (recommendation first)
+## Decisions (approved by the owner)
 
-1. First screen: **A, the Library is the whole first screen** / B, a Home that leads with it.
-2. Recent games: **strip** / shelf.
-3. Several linked games: **drop for now, "Add another game" on Settings later** / a "Pick several"
-   mode on the grid.
+1. First screen: **A, the Library is the whole first screen.** B (`b-home-*`) is rejected.
+2. Recent games: **the strip** of wide cards with progress. The shelf (`a-shelf-*`) is rejected.
+3. Several linked games: **dropped for now**, one game per start. No "Pick several" mode.
+4. The coordinator agreed to the one-line change in `AdvancedMenu.svelte` (the "Library" entry).
+5. Implementation detail: "rescan once per run" means once per backend connection (a `WeakSet` of
+   backends), so each test's fresh fake backend still rescans.
