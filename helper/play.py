@@ -15,6 +15,7 @@ A <rom> is the game file itself or a .zip holding exactly one game file.
                                         runs Archipelago's own client for <game> headless against the room at <address>
                                         (slot <player>, patched <rom>); prints "Running handler for <game>" once the
                                         client has reached the game; runs until stopped
+  play.py sni-client <address>          runs Archipelago's SNI Client headless against the room at <address>, talking to the game through pallago's SNI; runs until stopped
 
 Every failure prints {"error": "<plain words>"} as the last line of stdout and exits 1.
 """
@@ -29,6 +30,8 @@ import tempfile
 import threading
 import urllib.parse
 import zipfile
+
+SNI_ADDRESS = "ws://127.0.0.1:23074"  # pallago's own SNI, started bound to loopback
 
 
 class PlayError(Exception):
@@ -101,6 +104,14 @@ def use_rom_file(game: str, path: str):
     return group, previous
 
 
+def restore_rom_file(group, previous) -> None:
+    """Undoes use_rom_file: restores what host.yaml had, so a player's own rom_file survives too."""
+    if previous is _UNSET:
+        vars(group).pop("rom_file", None)
+    else:
+        vars(group)["rom_file"] = previous
+
+
 def patch(patch_file: str, rom: str, output: str) -> None:
     manifest = read_manifest(patch_file)
     rom_bytes = read_rom(manifest, rom)
@@ -124,11 +135,7 @@ def patch(patch_file: str, rom: str, output: str) -> None:
                 container.patch(output)
             finally:
                 # The override must not outlive the temp file, or Archipelago's autosave can write a dead path into host.yaml.
-                # Restore what host.yaml had, so a player's own rom_file survives too.
-                if previous is _UNSET:
-                    vars(group).pop("rom_file", None)
-                else:
-                    vars(group)["rom_file"] = previous
+                restore_rom_file(group, previous)
         return
     # Feed the player's ROM in directly instead of through host.yaml's rom_file setting.
     handler.source_data = rom_bytes
@@ -167,6 +174,15 @@ def own_args(game: str, address: str, player: str, environ: dict[str, str]) -> l
     args = ["--nogui", "--connect", address]
     if game == "Links Awakening DX":
         args.append("--no-magpie")  # Magpie listens on every interface; pallago keeps listeners on 127.0.0.1
+    if password := environ.get("PALLAGO_ROOM_PASSWORD"):
+        args += ["--password", password]
+    return args
+
+
+def sni_client_args(address: str, environ: dict[str, str]) -> list[str]:
+    """The SNI client's arguments. The room's password comes from the environment, so it never
+    shows on a command line."""
+    args = ["--nogui", "--snes", SNI_ADDRESS, "--connect", address]
     if password := environ.get("PALLAGO_ROOM_PASSWORD"):
         args += ["--password", password]
     return args
@@ -273,6 +289,36 @@ def own(game: str, address: str, player: str, rom: str) -> None:
     start(own_args(game, address, player, dict(os.environ)), rom)
 
 
+def announce_handlers() -> None:
+    """Prints the line the supervisor waits for (the BizHawk client logs the same one) each time a game is recognised."""
+    from worlds.AutoSNIClient import AutoSNIClientRegister
+    original = AutoSNIClientRegister.get_handler
+
+    async def get_handler(ctx):
+        handler = await original(ctx)
+        if handler is not None:
+            print(f"Running handler for {getattr(handler, 'game', 'the game')}", flush=True)
+        return handler
+
+    AutoSNIClientRegister.get_handler = staticmethod(get_handler)
+
+
+def sni_client(address: str) -> None:
+    sys.argv = [sys.argv[0], *sni_client_args(address, dict(os.environ))]  # Utils reads --nogui from argv when first imported
+    use_user_dir()
+    import worlds  # noqa: F401  every world's SNI handler registers on import
+    announce_handlers()
+    import asyncio
+    import colorama
+    import SNIClient
+    # The same steps as SNIClient's own __main__ block.
+    import Utils
+    Utils.init_logging("SNIClient", exception_logger="Client")
+    colorama.just_fix_windows_console()
+    asyncio.run(SNIClient.main())
+    colorama.deinit()
+
+
 def main(argv: list[str]) -> int:
     try:
         match argv:
@@ -288,8 +334,10 @@ def main(argv: list[str]) -> int:
                 client(address)
             case ["own", game, address, player, rom]:
                 own(game, address, player, rom)
+            case ["sni-client", address]:
+                sni_client(address)
             case _:
-                raise PlayError("usage: play.py info|rom|patch|client|own ...")
+                raise PlayError("usage: play.py info|rom|patch|client|own|sni-client ...")
     except PlayError as e:
         print(json.dumps({"error": str(e)}), flush=True)
         return 1

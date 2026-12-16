@@ -94,13 +94,14 @@ type Script = Box<dyn Fn(&HelperConfig) -> Option<Vec<String>> + Send + Sync>;
 
 /// Records every launch's config. Hands out queued channels first; after that a fresh
 /// `FakeChannel` each time, which `script` may answer at once (its lines pushed, then finished)
-/// when it returns `Some`. `fail_on(n)` makes the n-th launch (0-based) fail.
+/// when it returns `Some`. `fail_on(n)` makes the n-th launch (0-based) fail; `missing_on(n)` makes
+/// it fail as a program that isn't there would.
 #[derive(Default)]
 pub struct FakeLauncher {
     configs: Mutex<Vec<HelperConfig>>,
     channels: Mutex<Vec<Arc<FakeChannel>>>,
     queued: Mutex<VecDeque<Launched>>,
-    fail_on: Mutex<Option<usize>>,
+    fail_on: Mutex<Option<(usize, io::ErrorKind)>>,
     script: Mutex<Option<Script>>,
 }
 
@@ -118,7 +119,12 @@ impl FakeLauncher {
     }
 
     pub fn fail_on(&self, n: usize) {
-        *self.fail_on.lock().unwrap() = Some(n);
+        *self.fail_on.lock().unwrap() = Some((n, io::ErrorKind::Other));
+    }
+
+    // snes-sni:
+    pub fn missing_on(&self, n: usize) {
+        *self.fail_on.lock().unwrap() = Some((n, io::ErrorKind::NotFound));
     }
 
     pub fn script(&self, f: impl Fn(&HelperConfig) -> Option<Vec<String>> + Send + Sync + 'static) {
@@ -142,8 +148,10 @@ impl FakeLauncher {
 impl Launcher for FakeLauncher {
     fn launch(&self, config: &HelperConfig) -> io::Result<Launched> {
         let n = self.configs.lock().unwrap().len();
-        if *self.fail_on.lock().unwrap() == Some(n) {
-            return Err(io::Error::other("launch failed"));
+        if let Some((at, kind)) = *self.fail_on.lock().unwrap()
+            && at == n
+        {
+            return Err(io::Error::new(kind, "launch failed"));
         }
         self.configs.lock().unwrap().push(config.clone());
         if let Some(launched) = self.queued.lock().unwrap().pop_front() {

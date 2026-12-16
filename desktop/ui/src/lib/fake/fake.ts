@@ -96,6 +96,8 @@ export class Fake {
     if (this.scenario === "startChecklist") Object.assign(this.libraryView.games.find((g) => g.name === "Pokemon Emerald")!, { playReady: true, rom: { path: "/home/player/ROMs/GBA/Pokemon - Emerald Version (USA, Europe).gba", entry: null, note: null } });
     // rom-onboarding: the ROM set-up scenarios pick Pokemon Emerald the same way; its ROM is found.
     if (["romNoRetroArch", "romDownloadFails", "romPatch"].includes(this.scenario)) Object.assign(this.libraryView.games.find((g) => g.name === "Pokemon Emerald")!, { playReady: true, rom: { path: "/home/player/ROMs/GBA/Pokemon - Emerald Version (USA, Europe).gba", entry: null, note: null } });
+    // snes-sni: the SNI scenarios pick Super Metroid, playable with its ROM found, the same way.
+    if (SNI_SCENARIOS.includes(this.scenario)) Object.assign(this.libraryView.games.find((g) => g.name === "Super Metroid")!, { playSupported: true, playReady: true, rom: { path: "/home/player/ROMs/SNES/Super Metroid (Japan, USA) (En,Ja).smc", entry: null, note: null } });
     this.communityView = initialCommunity(this.scenario);
     this.overlayView = initialOverlay(this.scenario);
     this.recipeView = initialRecipe(this.scenario);
@@ -1252,23 +1254,44 @@ export class Fake {
     // rom-onboarding: a ROM game's set-up stages. romNoRetroArch asks to download RetroArch first;
     // romDownloadFails fails that download. hold=raDownload, coreInstall or romPatch stops on a stage.
     if (!recipe && !game.joined) {
-      if (this.scenario === "romNoRetroArch" || this.scenario === "romDownloadFails") {
-        const yes = await this.ask({ kind: "installRetroArch", version: "1.22.2", size: 232_801_022, folder: "/home/player/.local/share/pallago/retroarch" });
+      // snes-sni: the SNI scenarios ask for SNI (romNoRetroArchNoSni also for RetroArch, in one question).
+      const sniScenario = SNI_SCENARIOS.includes(this.scenario);
+      const raScenario = this.scenario === "romNoRetroArch" || this.scenario === "romDownloadFails" || this.scenario === "romNoRetroArchNoSni";
+      if (raScenario || sniScenario) {
+        const retroarch = { version: "1.22.2", size: 232_801_022, folder: "/home/player/.local/share/pallago/retroarch" };
+        const yes = await this.ask(sniScenario
+          ? { kind: "installSni", version: "0.0.100", size: 17_314_935, folder: "/home/player/.local/share/pallago/sni", retroarch: raScenario ? retroarch : null }
+          : { kind: "installRetroArch", ...retroarch });
         if (!live()) return;
         if (!yes) return this.stopStart();
-        this.setStart({ ask: null, setup: { stage: "Downloading RetroArch 1.22.2", done: 97_517_568, total: 232_801_022 } });
-        await this.wait(1, "raDownload");
-        if (!live()) return;
-        if (this.firstTime("romDownloadFails")) {
-          this.setStart({ setup: null });
-          return this.failStep("setUp", "pallago couldn't download RetroArch. Check your connection and try again.", "retry");
+        if (raScenario) {
+          this.setStart({ ask: null, setup: { stage: "Downloading RetroArch 1.22.2", done: 97_517_568, total: 232_801_022 } });
+          await this.wait(1, "raDownload");
+          if (!live()) return;
+          if (this.firstTime("romDownloadFails")) {
+            this.setStart({ setup: null });
+            return this.failStep("setUp", "pallago couldn't download RetroArch. Check your connection and try again.", "retry");
+          }
+          this.setStart({ setup: { stage: "Unpacking RetroArch", done: 0, total: 0 } });
+          await this.wait(1, "raUnpack");
+          if (!live()) return;
+          // snes-sni: the SNES core is bsnes-mercury.
+          this.setStart({ setup: { stage: sniScenario ? "Installing bsnes-mercury" : "Installing mGBA", done: 0, total: 0 } });
+          await this.wait(1, "coreInstall");
+          if (!live()) return;
         }
-        this.setStart({ setup: { stage: "Unpacking RetroArch", done: 0, total: 0 } });
-        await this.wait(1, "raUnpack");
-        if (!live()) return;
-        this.setStart({ setup: { stage: "Installing mGBA", done: 0, total: 0 } });
-        await this.wait(1, "coreInstall");
-        if (!live()) return;
+        if (sniScenario) {
+          this.setStart({ ask: null, setup: { stage: "Downloading SNI 0.0.100", done: 6_291_456, total: 17_314_935 } });
+          await this.wait(1, "sniDownload");
+          if (!live()) return;
+          if (this.firstTime("romSniDownloadFails")) {
+            this.setStart({ setup: null });
+            return this.failStep("setUp", "pallago couldn't download SNI. Check your connection and try again.", "retry");
+          }
+          this.setStart({ setup: { stage: "Unpacking SNI", done: 0, total: 0 } });
+          await this.wait(1, "sniUnpack");
+          if (!live()) return;
+        }
       }
       this.setStart({ setup: { stage: "Patching your ROM", done: 0, total: 0 } });
       await this.wait(1, "romPatch");
@@ -1490,6 +1513,8 @@ function longGames(): LibraryGame[] {
 // rom-onboarding: mirrors GAMES in desktop/crates/pallago-core/src/play_checklist.rs.
 const ROM_GAMES = new Set(["Pokemon Emerald", "Castlevania - Circle of the Moon", "Mario & Luigi Superstar Saga",
   "Yu-Gi-Oh! 2006", "Pokemon Red and Blue"]);
+// snes-sni: the scenarios whose SNES start (Super Metroid) asks to download SNI; romNoRetroArchNoSni also asks for RetroArch.
+const SNI_SCENARIOS = ["romNoSni", "romSniDownloadFails", "romNoRetroArchNoSni"];
 
 /** Scenarios: none (no folders), `libraryMixed`, `libraryPlay` (Emerald's patch remembered), `libraryUnrecognised`,
  *  `libraryArtFail` (libraryMixed, with no cover art), `libraryLong` (libraryMixed plus 379 more games, 400 in all). */

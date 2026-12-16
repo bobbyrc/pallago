@@ -4,7 +4,7 @@ Usage (one command per run; every line on stdout is one JSON object, the last on
 
   host.py inspect FILE...
       {"event": "players", "players": [{"file", "name", "game"}], "problems": [{"file", "message", "game"?}]}
-  host.py generate --out DIR FILE...
+  host.py generate --out DIR [--rom GAME PATH]... FILE...
       {"event": "progress", "message"}*  then  {"event": "generated", "path": "DIR/AP_....zip"}
   host.py upload ZIP [--site https://archipelago.gg]
       {"event": "progress", "message"}*  then  {"event": "room", "url": ".../room/<id>", "address": "host:port"}
@@ -95,11 +95,32 @@ def inspect(files: list[str], games: set[str]) -> dict:
 
 # --- generating ---
 
-def generate(files: list[str], out: str, emit: Emit) -> str:
-    """Generates into out (made fresh) and returns the multiworld .zip path."""
-    names = []
+NEEDS_ROM = "To shuffle {what}, pallago needs its ROM on this computer. Add the folder with the ROM, then try again."
+
+
+def needs_rom(text: str, players: list[tuple[str, str]]) -> HostError | None:
+    """snes-sni: the plain error when a world asked for a base ROM pallago doesn't have (settings raise
+    "<Group>.rom_file is required" under no_gui), naming the player when there are several."""
+    import settings
+    from worlds.AutoWorld import AutoWorldRegister
+    for game in dict.fromkeys(g for _, g in players):
+        world = AutoWorldRegister.world_types.get(game)
+        group = getattr(settings.get_settings(), world.settings_key, None) if world else None
+        if group is None or f"{type(group).__name__}.rom_file is required" not in text:
+            continue
+        owners = [n for n, g in players if g == game]
+        what = game if len(players) == 1 else f"{' and '.join(owners)}'s {game}"
+        return HostError(NEEDS_ROM.format(what=what), owners[0])
+    return None
+
+
+def generate(files: list[str], out: str, emit: Emit, roms: dict[str, str] | None = None) -> str:
+    """Generates into out (made fresh) and returns the multiworld .zip path. roms maps a game to the
+    base ROM pallago found for it, for worlds that read theirs while generating."""
+    players = []
     for path in files:
-        names += [name for name, _ in read_players(path)]
+        players += read_players(path)
+    names = [name for name, _ in players]
     for name in names:
         if [n.lower() for n in names].count(name.lower()) > 1:
             raise HostError(f"Two players are called {name}. Each player needs their own name.", name)
@@ -110,17 +131,31 @@ def generate(files: list[str], out: str, emit: Emit) -> str:
     emit({"event": "progress", "message": "Creating the game…"})
     import Generate
     import Main
+    import settings
+    import play
+    # snes-sni: a world missing its base ROM raises instead of opening Archipelago's file dialog.
+    settings.no_gui = True
     args = Generate.mystery_argparse([])  # defaults, then point it at our folders
     args.player_files_path, args.outputpath = players_dir, out
     args.weights_file_path, args.meta_file_path = "", ""
+    overrides = []
     try:
+        # snes-sni: each player's world reads the ROM pallago found, through its own rom_file setting.
+        for game in dict.fromkeys(g for _, g in players):
+            if game in (roms or {}):
+                overrides.append(play.use_rom_file(game, roms[game]))
         erargs, seed = Generate.main(args)
         Main.main(erargs, seed)
     except Exception as e:
         logging.error(traceback.format_exc())
         text = "".join(traceback.format_exception_only(e)).strip()
+        if missing := needs_rom(text, players):
+            raise missing
         player = next((n for n in names if re.search(rf"\b{re.escape(n)}\b", text)), None)
         raise HostError(f"Couldn't create the game: {plain_error(text)}", player)
+    finally:
+        for group, previous in overrides:
+            play.restore_rom_file(group, previous)
     zips = [f for f in os.listdir(out) if f.startswith("AP_") and f.endswith(".zip")]
     if not zips:
         raise HostError("Couldn't create the game: the generator made no game file.")
@@ -277,6 +312,8 @@ def main(argv: list[str], out: TextIO, watch: TextIO) -> int:
     sub.add_parser("inspect").add_argument("files", nargs="+")
     g = sub.add_parser("generate")
     g.add_argument("--out", required=True)
+    # snes-sni: --rom GAME PATH, once per game whose world reads its base ROM while generating.
+    g.add_argument("--rom", nargs=2, action="append", default=[], metavar=("GAME", "PATH"))
     g.add_argument("files", nargs="+")
     u = sub.add_parser("upload")
     u.add_argument("zip")
@@ -291,7 +328,7 @@ def main(argv: list[str], out: TextIO, watch: TextIO) -> int:
         if args.cmd == "inspect":
             emit(inspect(args.files, known_games()))
         elif args.cmd == "generate":
-            emit({"event": "generated", "path": generate(args.files, args.out, emit)})
+            emit({"event": "generated", "path": generate(args.files, args.out, emit, dict(args.rom))})
         elif args.cmd == "upload":
             emit(upload(args.zip, args.site, emit))
         elif args.cmd == "serve":

@@ -308,29 +308,80 @@ fn safe_entry_name(name: &str) -> bool {
         && !name.split(['/', '\\']).any(|part| part == "..")
 }
 
-/// The config file a pallago-installed RetroArch always starts with (`--config`).
-/// Folders `config_text` names; RetroArch ignores a save or state folder that doesn't exist yet and
-/// falls back to ~/Documents/RetroArch, so they are made before it starts.
-const CONFIG_DIRS: &[&str] = &[
-    "cores",
-    "info",
-    "system",
-    "saves",
-    "states",
-    "playlists",
-    "config",
-    "config/remaps",
-    "cache",
-    "logs",
-    "thumbnails",
-    "downloads",
-    "screenshots",
+/// The folders and files pallago's RetroArch is pointed at, relative to its own folder, in the
+/// order the config names them. A relative name with an extension is a file; its folder is made.
+/// RetroArch ignores a save or state folder that doesn't exist yet and falls back to
+/// ~/Documents/RetroArch, so `write_config` makes every one of them before RetroArch starts.
+const FOLDER_KEYS: &[(&str, &str)] = &[
+    ("libretro_directory", "cores"),
+    ("libretro_info_path", "info"),
+    ("system_directory", "system"),
+    ("savefile_directory", "saves"),
+    ("savestate_directory", "states"),
+    ("playlist_directory", "playlists"),
+    ("rgui_config_directory", "config"),
+    ("input_remapping_directory", "config/remaps"),
+    ("cache_directory", "cache"),
+    ("log_dir", "logs"),
+    ("thumbnails_directory", "thumbnails"),
+    ("core_assets_directory", "downloads"),
+    ("screenshot_directory", "screenshots"),
+    ("content_history_path", "content_history.lpl"),
+    ("content_favorites_path", "content_favorites.lpl"),
+    // snes-sni: the other folders and files RetroArch 1.22.2 may create or write into.
+    // Deliberately not redirected: joypad_autoconfig_dir, which RetroArch reads for the player's
+    // controller profiles while a game runs; pointing it here would hide them.
+    // RetroArch also creates its default `config` folder before any --config is read, so no key
+    // can stop that one.
+    ("cheat_database_path", "cheats"),
+    ("content_database_path", "database/rdb"),
+    ("audio_filter_dir", "filters/audio"),
+    ("video_filter_dir", "filters/video"),
+    ("video_shader_dir", "shaders"),
+    ("overlay_directory", "overlays"),
+    ("osk_overlay_directory", "overlays/keyboards"),
+    ("dynamic_wallpapers_directory", "wallpapers"),
+    ("recording_output_directory", "recordings"),
+    ("recording_config_directory", "records_config"),
+    ("runtime_log_directory", "logs/runtime"),
+    ("content_history_directory", "playlists"),
+    ("content_favorites_directory", "playlists"),
+    ("content_image_history_directory", "playlists"),
+    ("content_music_history_directory", "playlists"),
+    ("content_video_directory", "playlists"),
+    ("content_image_history_path", "content_image_history.lpl"),
+    ("content_music_history_path", "content_music_history.lpl"),
+    ("content_video_history_path", "content_video_history.lpl"),
+    ("core_options_path", "config/retroarch-core-options.cfg"),
+    ("bottom_assets_directory", "assets/bottom"),
+    ("rgui_browser_directory", "downloads"),
+    ("bundle_assets_dst_path", "assets"),
+    ("assets_directory", "assets"),
 ];
+
+/// The keys `config_text` writes for `os`. Linux sets `assets_directory` itself, inside the
+/// AppImage's home folder, so the shared entry is left out there.
+fn folder_keys(os: Os) -> impl Iterator<Item = (&'static str, &'static str)> {
+    FOLDER_KEYS
+        .iter()
+        .copied()
+        .filter(move |(key, _)| !(os == Os::Linux && *key == "assets_directory"))
+}
+
+/// The folder `write_config` makes for `rel` under `own_dir`: the path itself, or its parent for a file.
+fn folder_of(own_dir: &Path, rel: &str) -> PathBuf {
+    let target = own_dir.join(rel);
+    if Path::new(rel).extension().is_some() {
+        target.parent().unwrap_or(own_dir).to_path_buf()
+    } else {
+        target
+    }
+}
 
 /// Makes the folders the config names, then writes the config to `config`.
 pub fn write_config(os: Os, own_dir: &Path, config: &Path) -> std::io::Result<()> {
-    for dir in CONFIG_DIRS {
-        fs::create_dir_all(own_dir.join(dir))?;
+    for (_, rel) in folder_keys(os) {
+        fs::create_dir_all(folder_of(own_dir, rel))?;
     }
     fs::write(config, config_text(os, own_dir))
 }
@@ -342,26 +393,9 @@ pub fn config_text(os: Os, own_dir: &Path) -> String {
         "network_cmd_enable = \"true\"".to_string(),
         "network_cmd_port = \"55355\"".to_string(),
         "config_save_on_exit = \"false\"".to_string(),
-        format!("libretro_directory = \"{}\"", path("cores")),
-        format!("libretro_info_path = \"{}\"", path("info")),
-        format!("system_directory = \"{}\"", path("system")),
-        format!("savefile_directory = \"{}\"", path("saves")),
-        format!("savestate_directory = \"{}\"", path("states")),
-        format!("playlist_directory = \"{}\"", path("playlists")),
-        format!("rgui_config_directory = \"{}\"", path("config")),
-        format!("input_remapping_directory = \"{}\"", path("config/remaps")),
-        format!("cache_directory = \"{}\"", path("cache")),
-        format!("log_dir = \"{}\"", path("logs")),
-        format!("thumbnails_directory = \"{}\"", path("thumbnails")),
-        format!("core_assets_directory = \"{}\"", path("downloads")),
-        format!("screenshot_directory = \"{}\"", path("screenshots")),
-        format!("content_history_path = \"{}\"", path("content_history.lpl")),
-        format!(
-            "content_favorites_path = \"{}\"",
-            path("content_favorites.lpl")
-        ),
-        "pause_nonactive = \"false\"".to_string(),
     ];
+    lines.extend(folder_keys(os).map(|(key, rel)| format!("{key} = \"{}\"", path(rel))));
+    lines.push("pause_nonactive = \"false\"".to_string());
     if os == Os::MacOs {
         // The macOS build unpacks its bundled assets into ~/Library/Application Support/RetroArch, the
         // player's own folder; RGUI needs no assets, so pallago's copy unpacks nothing.
@@ -497,20 +531,108 @@ mod tests {
         }
     }
 
+    // snes-sni: every key that must point under own_dir. Removing a line from config_text fails here.
+    const REDIRECTED: &[&str] = &[
+        "libretro_directory",
+        "libretro_info_path",
+        "system_directory",
+        "savefile_directory",
+        "savestate_directory",
+        "playlist_directory",
+        "rgui_config_directory",
+        "input_remapping_directory",
+        "cache_directory",
+        "log_dir",
+        "thumbnails_directory",
+        "core_assets_directory",
+        "screenshot_directory",
+        "content_history_path",
+        "content_favorites_path",
+        "assets_directory",
+        "cheat_database_path",
+        "content_database_path",
+        "audio_filter_dir",
+        "video_filter_dir",
+        "video_shader_dir",
+        "overlay_directory",
+        "osk_overlay_directory",
+        "dynamic_wallpapers_directory",
+        "recording_output_directory",
+        "recording_config_directory",
+        "runtime_log_directory",
+        "content_history_directory",
+        "content_favorites_directory",
+        "content_image_history_directory",
+        "content_music_history_directory",
+        "content_video_directory",
+        "content_image_history_path",
+        "content_music_history_path",
+        "content_video_history_path",
+        "core_options_path",
+        "bottom_assets_directory",
+        "rgui_browser_directory",
+        "bundle_assets_dst_path",
+    ];
+
+    /// snes-sni: writes the config for every OS and makes each folder the list names, and the
+    /// folder of each file it names.
     #[test]
-    fn write_config_makes_every_folder_it_names() {
-        let own = temp_dir("retroarch-config").join("retroarch");
-        let cfg = own.join("retroarch.cfg");
-        write_config(Os::MacOs, &own, &cfg).unwrap();
-        let text = fs::read_to_string(&cfg).unwrap();
-        for dir in CONFIG_DIRS {
-            assert!(own.join(dir).is_dir(), "{dir}");
-            assert!(
-                text.contains(&format!("\"{}\"", own.join(dir).display())),
-                "{dir}"
-            );
+    fn snes_sni_write_config_makes_every_folder_it_names() {
+        for os in [Os::MacOs, Os::Windows, Os::Linux] {
+            let own = temp_dir("retroarch-config").join("retroarch");
+            let cfg = own.join("retroarch.cfg");
+            write_config(os, &own, &cfg).unwrap();
+            let text = fs::read_to_string(&cfg).unwrap();
+            for (key, rel) in folder_keys(os) {
+                assert!(folder_of(&own, rel).is_dir(), "{os:?} {key}: {rel}");
+                assert!(text.contains(&format!("\"{}\"", own.join(rel).display())));
+            }
+            assert!(own.join("database/rdb").is_dir());
+            assert!(own.join("config").is_dir());
+            fs::remove_dir_all(own.parent().unwrap()).unwrap();
         }
-        fs::remove_dir_all(own.parent().unwrap()).unwrap();
+    }
+
+    /// snes-sni: the player's joypad profiles folder must stay out of pallago's config.
+    #[test]
+    fn snes_sni_joypad_autoconfig_is_not_redirected() {
+        for os in [Os::MacOs, Os::Windows, Os::Linux] {
+            let text = config_text(os, Path::new("/data/retroarch"));
+            assert!(!text.contains("joypad_autoconfig_dir"), "{os:?}");
+        }
+    }
+
+    /// snes-sni: every folder-like key points under own_dir, and none is missing from the config.
+    #[test]
+    fn snes_sni_every_folder_key_is_under_own_dir() {
+        let own = Path::new("/data/retroarch");
+        for os in [Os::MacOs, Os::Windows, Os::Linux] {
+            let mut seen = Vec::new();
+            for line in config_text(os, own).lines() {
+                let Some((key, value)) = line.split_once(" = ") else {
+                    continue;
+                };
+                let value = value.trim_matches('"');
+                let folder_like = key.ends_with("_directory")
+                    || key.ends_with("_dir")
+                    || key.ends_with("_path")
+                    || matches!(
+                        key,
+                        "log_dir" | "libretro_info_path" | "bundle_assets_dst_path"
+                    );
+                if folder_like {
+                    assert!(
+                        // Path comparison, so Windows' `\` from join matches too.
+                        Path::new(value).starts_with(own) && Path::new(value) != own,
+                        "{os:?} {key} = {value}"
+                    );
+                    seen.push(key.to_string());
+                }
+            }
+            for key in REDIRECTED {
+                assert!(seen.iter().any(|s| s == key), "{os:?} lacks {key}");
+            }
+        }
     }
 
     #[test]
@@ -531,11 +653,22 @@ mod tests {
                 "{dir}"
             );
         }
-        assert!(!text.lines().any(|l| l.starts_with("assets_directory")));
-        assert!(config_text(Os::Linux, own).contains("assets_directory = "));
+        // snes-sni: macOS and Windows point assets at pallago's folder; Linux keeps its own line.
+        assert!(text.contains(&format!(
+            "assets_directory = \"{}\"",
+            own.join("assets").display()
+        )));
+        let linux = config_text(Os::Linux, own);
+        assert_eq!(
+            linux
+                .lines()
+                .filter(|l| l.starts_with("assets_directory = "))
+                .count(),
+            1
+        );
         assert!(text.contains("bundle_assets_extract_enable = \"false\""));
         assert!(text.contains("menu_driver = \"rgui\""));
-        assert!(!config_text(Os::Windows, own).contains("bundle_assets"));
+        assert!(!config_text(Os::Windows, own).contains("bundle_assets_extract"));
         assert!(text.contains(&format!(
             "rgui_config_directory = \"{}\"",
             own.join("config").display()

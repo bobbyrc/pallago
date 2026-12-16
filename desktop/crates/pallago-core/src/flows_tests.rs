@@ -30,6 +30,8 @@ struct Host {
     port: u16,
     /// The game's own launch fails.
     spawn_fails: bool,
+    // snes-sni: the room's game is Super Metroid (a .apsm patch) instead of Pokemon Emerald.
+    snes: bool,
 }
 
 impl Host {
@@ -40,6 +42,7 @@ impl Host {
             upload: Answer::Works,
             port: 38281,
             spawn_fails: false,
+            snes: false,
         }
     }
 }
@@ -80,6 +83,18 @@ fn open_channel(lines: &[String]) -> Launched {
     }
     let channel: Arc<dyn HelperChannel> = channel;
     (channel, lines_out)
+}
+
+// snes-sni: a Super Metroid room's zip: its patch is the .apsm file the scripted play.py reads as SNES.
+fn snes_game_zip() -> Vec<u8> {
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, bytes) in [("AP_4711.archipelago", &b"config"[..]), ("AP_4711_P1_Bridge.apsm", b"patch")] {
+        writer
+            .start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(bytes).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
 }
 
 fn game_zip() -> Vec<u8> {
@@ -140,7 +155,8 @@ impl Launcher for HostLauncher {
                     let folder = PathBuf::from(arg(3));
                     fs::create_dir_all(&folder)?;
                     let zip = folder.join("AP_4711.zip");
-                    fs::write(&zip, game_zip())?;
+                    // snes-sni: the SNES room's zip instead.
+                    fs::write(&zip, if self.host.snes { snes_game_zip() } else { game_zip() })?;
                     let line = json!({"event": "generated", "path": zip}).to_string();
                     Ok(answer_with(&[line]))
                 }
@@ -295,6 +311,9 @@ fn flow_app_with(
     // rom-onboarding: the RetroArch build a player without one gets, and its AppImage step.
     parts.retroarch_build = Some(test_build());
     parts.recipe_runner = Arc::new(AppImageRunner(FakeInstaller::new(false)));
+    // snes-sni: the SNI build a SNES game downloads, served as its archive.
+    parts.sni_build = Some(test_sni_build());
+    parts.fetch.answer(SNI_URL, 200, SNI_ARCHIVE);
     let spawns = Arc::new(Mutex::new(0usize));
     let counted = spawns.clone();
     parts.recipe_spawn = Arc::new(move |_: &LaunchSpec| {
@@ -352,6 +371,20 @@ fn test_build() -> crate::retroarch_install::RetroArchBuild {
     }
 }
 
+// snes-sni: a made-up SNI archive, so its checksum is the one the test build pins.
+const SNI_ARCHIVE: &[u8] = b"sni archive bytes";
+const SNI_URL: &str = "https://github.com/alttpo/sni/releases/download/v0.0.100/sni-v0.0.100-linux-amd64-notray.tar.xz";
+
+// snes-sni:
+fn test_sni_build() -> crate::sni::SniBuild {
+    crate::sni::SniBuild {
+        version: crate::sni::VERSION.into(),
+        url: SNI_URL.into(),
+        size: SNI_ARCHIVE.len() as u64,
+        sha256: crate::community::sha256_hex(SNI_ARCHIVE),
+    }
+}
+
 /// The AppImage's `--appimage-extract` leaves its program, as the real one does; other programs
 /// go to the fake installer.
 // rom-onboarding:
@@ -359,6 +392,13 @@ struct AppImageRunner(FakeInstaller);
 
 impl Runner for AppImageRunner {
     fn run(&self, spec: RunSpec) -> BoxFuture<'_, io::Result<RunResult>> {
+        // snes-sni: tar writes SNI's program into the folder it unpacks to.
+        if spec.program.to_string_lossy() == "tar" {
+            fs::write(spec.dir.join("sni"), "sni program").unwrap();
+            return Box::pin(async {
+                Ok(RunResult { code: Some(0), timed_out: false, output: Vec::new() })
+            });
+        }
         if spec.program.to_string_lossy().ends_with(".AppImage") {
             let root = spec.dir.join("squashfs-root");
             fs::create_dir_all(&root).unwrap();
@@ -769,6 +809,236 @@ async fn two_concurrent_retroarch_installs_fetch_the_archive_once() {
     assert!(first.is_ok() && second.is_ok(), "{first:?} {second:?}");
     let archive = flow.fetch.asked().iter().filter(|u| *u == RETROARCH_URL).count();
     assert_eq!(archive, 1, "the second install waits, then sees the first");
+}
+
+// snes-sni: the bsnes core and its info, served as the buildbot does, for an SNES game's set-up.
+fn answer_snes_core(flow: &Flow) {
+    let core = platform::core_file(Os::Linux, "bsnes_mercury_performance");
+    flow.fetch.answer(
+        &platform::core_download_url(Os::Linux, &core),
+        200,
+        zip_with(&format!("nightly/{core}"), b"core bytes"),
+    );
+    flow.fetch.answer(
+        platform::CORE_INFO_URL,
+        200,
+        zip_with(&platform::core_info_file(&core), b"info text"),
+    );
+}
+
+// snes-sni: remembers a Super Metroid ROM as a good file, so the start needs no ROM picked.
+fn remember_snes_rom(dir: &Path) {
+    let good = dir.join("metroid.good.sfc");
+    fs::write(&good, "rom").unwrap();
+    fs::create_dir_all(dir.join("data")).unwrap();
+    let settings = json!({"roms": {"rom.Super Metroid": good.to_string_lossy()}});
+    fs::write(dir.join("data/settings.json"), settings.to_string()).unwrap();
+}
+
+// snes-sni: the bsnes core and info already in RetroArch's folders under the test's home.
+fn snes_present(dir: &Path) -> Vec<PathBuf> {
+    let cores = dir.join("home/.config/retroarch/cores");
+    let core = platform::core_file(Os::Linux, "bsnes_mercury_performance");
+    vec![
+        PathBuf::from(RETROARCH),
+        cores.join(&core),
+        cores.join(platform::core_info_file(&core)),
+    ]
+}
+
+// snes-sni: how many times the start asked to install SNI.
+fn sni_asks(sink: &Recorder) -> usize {
+    lock(&sink.0)
+        .iter()
+        .filter(|e| {
+            matches!(e, Event::Start(v) if matches!(v.ask, Some(StartAsk::InstallSni { .. })))
+        })
+        .count()
+}
+
+// snes-sni:
+#[tokio::test(start_paused = true)]
+async fn an_snes_game_asks_once_for_sni_and_is_ready_after_it_downloads() {
+    let dir = temp_dir("flows-sni");
+    remember_snes_rom(&dir);
+    let flow = flow_app(&dir, Host { snes: true, ..Host::works() }, snes_present(&dir));
+    let app = &flow.app;
+    app.play_choose_retroarch(RETROARCH.into()).await;
+    let saved = app
+        .game_new("Super Metroid".into(), None, "Bridge".into(), Map::new())
+        .await
+        .unwrap();
+
+    let asking = wait_for_start(app, |v| matches!(v.ask, Some(StartAsk::InstallSni { .. }))).await;
+    let Some(StartAsk::InstallSni { version, retroarch, folder, .. }) = asking.ask else {
+        panic!("not asked");
+    };
+    assert_eq!(version, "0.0.100");
+    assert_eq!(retroarch, None, "RetroArch is already here");
+    assert!(folder.ends_with("sni"), "{folder}");
+    app.game_answer(true).await;
+
+    let ready = wait_for_start(app, |v| v.ready).await;
+    assert!(ready.ask.is_none() && ready.setup.is_none());
+    assert_eq!(sni_asks(&flow.sink), 1, "asked once");
+    assert_eq!(retroarch_asks(&flow.sink), 0);
+    assert!(flow.fetch.asked().iter().any(|url| url == SNI_URL));
+    let program = crate::sni::program_path(Os::Linux, &dir.join("data/sni"));
+    assert!(program.is_file(), "{}", program.display());
+    let view = launch_when_ready(app, &saved.id).await;
+    assert!(view.done);
+}
+
+// snes-sni:
+#[tokio::test(start_paused = true)]
+async fn an_snes_game_with_no_retroarch_and_no_sni_asks_once_for_both() {
+    let dir = temp_dir("flows-sni-both");
+    remember_snes_rom(&dir);
+    let flow = flow_app(&dir, Host { snes: true, ..Host::works() }, Vec::new());
+    answer_retroarch(&flow);
+    answer_snes_core(&flow);
+    let app = &flow.app;
+    app.game_new("Super Metroid".into(), None, "Bridge".into(), Map::new())
+        .await
+        .unwrap();
+
+    let asking = wait_for_start(app, |v| matches!(v.ask, Some(StartAsk::InstallSni { .. }))).await;
+    let Some(StartAsk::InstallSni { retroarch: Some(offer), .. }) = asking.ask else {
+        panic!("not asked for both: {:?}", asking.ask);
+    };
+    assert_eq!(offer.version, "1.22.2");
+    assert!(offer.folder.ends_with("retroarch"), "{}", offer.folder);
+    app.game_answer(true).await;
+
+    wait_for_start(app, |v| v.ready).await;
+    assert_eq!(sni_asks(&flow.sink), 1, "one question");
+    assert_eq!(retroarch_asks(&flow.sink), 0, "RetroArch was in the same question");
+    let data = dir.join("data");
+    assert!(data.join("retroarch/installed.json").exists());
+    assert!(crate::sni::program_path(Os::Linux, &data.join("sni")).is_file());
+}
+
+// snes-sni:
+#[tokio::test(start_paused = true)]
+async fn not_now_on_sni_stops_the_snes_start_and_downloads_nothing() {
+    let dir = temp_dir("flows-sni-not-now");
+    remember_snes_rom(&dir);
+    let flow = flow_app(&dir, Host { snes: true, ..Host::works() }, snes_present(&dir));
+    let app = &flow.app;
+    app.play_choose_retroarch(RETROARCH.into()).await;
+    app.game_new("Super Metroid".into(), None, "Bridge".into(), Map::new())
+        .await
+        .unwrap();
+    wait_for_start(app, |v| matches!(v.ask, Some(StartAsk::InstallSni { .. }))).await;
+
+    app.game_answer(false).await;
+    let stopped = wait_for_start(app, |v| !v.running).await;
+    assert!(stopped.ask.is_none() && stopped.setup.is_none());
+    assert!(!stopped.ready && !stopped.done);
+    assert_eq!(step_of(&stopped, StartStep::SetUp).state, StepState::Waiting);
+    assert!(!flow.fetch.asked().iter().any(|url| url == SNI_URL));
+    assert!(!dir.join("data/sni").exists());
+}
+
+// snes-sni:
+#[tokio::test(start_paused = true)]
+async fn an_sni_download_that_does_not_match_fails_set_up_with_retry() {
+    let dir = temp_dir("flows-sni-mismatch");
+    remember_snes_rom(&dir);
+    let flow = flow_app(&dir, Host { snes: true, ..Host::works() }, snes_present(&dir));
+    flow.fetch.answer(SNI_URL, 200, vec![0u8; SNI_ARCHIVE.len()]);
+    let app = &flow.app;
+    app.play_choose_retroarch(RETROARCH.into()).await;
+    app.game_new("Super Metroid".into(), None, "Bridge".into(), Map::new())
+        .await
+        .unwrap();
+    wait_for_start(app, |v| matches!(v.ask, Some(StartAsk::InstallSni { .. }))).await;
+    app.game_answer(true).await;
+
+    let failed = wait_for_start(app, |v| !v.running).await;
+    let set_up = step_of(&failed, StartStep::SetUp);
+    match &set_up.state {
+        StepState::Failed { message } => {
+            assert!(message.contains("wasn't the file pallago expected"), "{message}")
+        }
+        other => panic!("not failed: {other:?}"),
+    }
+    assert_eq!(set_up.fix, Some(StartFix::Retry));
+    assert!(failed.setup.is_none() && !failed.done);
+    assert!(!dir.join("data/sni/v0.0.100/sni").exists());
+}
+
+// snes-sni:
+#[tokio::test(start_paused = true)]
+async fn an_installed_sni_is_not_asked_for_or_downloaded_again() {
+    let dir = temp_dir("flows-sni-installed");
+    remember_snes_rom(&dir);
+    let program = crate::sni::program_path(Os::Linux, &dir.join("data/sni"));
+    fs::create_dir_all(program.parent().unwrap()).unwrap();
+    fs::write(&program, "sni program").unwrap();
+    let flow = flow_app(&dir, Host { snes: true, ..Host::works() }, snes_present(&dir));
+    let app = &flow.app;
+    app.play_choose_retroarch(RETROARCH.into()).await;
+    app.game_new("Super Metroid".into(), None, "Bridge".into(), Map::new())
+        .await
+        .unwrap();
+
+    wait_for_start(app, |v| v.ready).await;
+    assert_eq!(sni_asks(&flow.sink), 0);
+    assert!(!flow.fetch.asked().iter().any(|url| url == SNI_URL));
+}
+
+// snes-sni: a GBA game never asks for SNI.
+#[tokio::test(start_paused = true)]
+async fn a_gba_game_never_asks_for_sni() {
+    let dir = temp_dir("flows-sni-gba");
+    remember_rom(&dir, "Pokemon Emerald");
+    let home = dir.join("home");
+    let core = home.join(".config/retroarch/cores/mgba_libretro.so");
+    let info = home.join(".config/retroarch/cores/mgba_libretro.info");
+    let flow = flow_app(&dir, Host::works(), vec![PathBuf::from(RETROARCH), core, info]);
+    let app = &flow.app;
+    app.play_choose_retroarch(RETROARCH.into()).await;
+    app.game_new("Pokemon Emerald".into(), None, "Bridge".into(), Map::new())
+        .await
+        .unwrap();
+
+    wait_for_start(app, |v| v.ready).await;
+    assert_eq!(sni_asks(&flow.sink), 0);
+    assert!(!flow.fetch.asked().iter().any(|url| url == SNI_URL));
+}
+
+// snes-sni: a launched SNES game runs SNI's program first, then the sni-client that links to it.
+#[tokio::test(start_paused = true)]
+async fn an_snes_launch_runs_sni_and_the_sni_client() {
+    let dir = temp_dir("flows-sni-launch");
+    remember_snes_rom(&dir);
+    let flow = flow_app(&dir, Host { snes: true, ..Host::works() }, snes_present(&dir));
+    let app = &flow.app;
+    app.play_choose_retroarch(RETROARCH.into()).await;
+    let saved = app
+        .game_new("Super Metroid".into(), None, "Bridge".into(), Map::new())
+        .await
+        .unwrap();
+    wait_for_start(app, |v| matches!(v.ask, Some(StartAsk::InstallSni { .. }))).await;
+    app.game_answer(true).await;
+    let view = launch_when_ready(app, &saved.id).await;
+    assert!(view.done);
+
+    let configs = flow.launcher.scripted.configs();
+    let program = crate::sni::program_path(Os::Linux, &dir.join("data/sni"));
+    let sni = configs
+        .iter()
+        .find(|c| c.executable == program)
+        .expect("SNI was not launched");
+    assert_eq!(
+        sni.environment.get("SNI_USB2SNES_LISTEN_ADDRS").map(String::as_str),
+        Some("127.0.0.1:23074")
+    );
+    assert!(
+        configs.iter().any(|c| c.arguments.iter().any(|a| a == "sni-client")),
+        "the sni-client was not run"
+    );
 }
 
 // rom-onboarding:

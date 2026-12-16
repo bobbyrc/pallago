@@ -5,7 +5,7 @@
 use crate::api::{HostPhase, HostPlayer, HostRoute, HostView, HostedGame};
 use crate::seams::{HelperChannel, Launched, Notify, Os};
 use serde::Deserialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -279,13 +279,20 @@ impl HostService {
 
     /// Returns when hosting started or failed; for this computer, only once the server ends or is
     /// stopped.
-    pub async fn create(self: &Arc<Self>, route: HostRoute) {
-        self.create_into(route, self.workspace.join(folder_name()))
+    /// snes-sni: `roms` maps a game to the base ROM pallago found for it; a world that reads its
+    /// ROM while generating gets it through `--rom`.
+    pub async fn create(self: &Arc<Self>, route: HostRoute, roms: &BTreeMap<String, PathBuf>) {
+        self.create_into(route, self.workspace.join(folder_name()), roms)
             .await;
     }
 
     /// `create`, generating the game into `folder`.
-    pub async fn create_into(self: &Arc<Self>, route: HostRoute, folder: PathBuf) {
+    pub async fn create_into(
+        self: &Arc<Self>,
+        route: HostRoute,
+        folder: PathBuf,
+        roms: &BTreeMap<String, PathBuf>,
+    ) {
         let started = self.update(|s| {
             if s.players.is_empty() || s.busy() || s.is_hosted() {
                 return None;
@@ -296,9 +303,10 @@ impl HostService {
                 message: "Creating the game…".to_string(),
             };
             let files: BTreeSet<String> = s.players.iter().map(|p| p.file.clone()).collect();
-            Some((s.run, files))
+            let games: BTreeSet<String> = s.players.iter().map(|p| p.game.clone()).collect();
+            Some((s.run, files, games))
         });
-        let Some((mine, files)) = started else {
+        let Some((mine, files, games)) = started else {
             return;
         };
         let mut generate = vec![
@@ -306,6 +314,10 @@ impl HostService {
             "--out".to_string(),
             path_string(&folder),
         ];
+        // snes-sni: only the players' games; host.py points each world's rom_file at its ROM.
+        for (game, rom) in roms.iter().filter(|(game, _)| games.contains(*game)) {
+            generate.extend(["--rom".to_string(), game.clone(), path_string(rom)]);
+        }
         generate.extend(files);
         let Some(HostEvent::Generated(game)) = self.step(generate, mine).await else {
             return;
@@ -757,7 +769,7 @@ mod tests {
         route: HostRoute,
     ) -> tokio::task::JoinHandle<()> {
         let service = service.clone();
-        tokio::spawn(async move { service.create(route).await })
+        tokio::spawn(async move { service.create(route, &BTreeMap::new()).await })
     }
 
     #[tokio::test]
@@ -801,7 +813,7 @@ mod tests {
             DEADLINE,
         )
         .await;
-        svc.create(HostRoute::Website).await;
+        svc.create(HostRoute::Website, &BTreeMap::new()).await;
         let calls = launches.calls();
         assert_eq!(calls.len(), 3);
         assert_eq!(calls[1][..2], ["generate", "--out"]);
@@ -831,7 +843,7 @@ mod tests {
             DEADLINE,
         )
         .await;
-        svc.create(HostRoute::Website).await;
+        svc.create(HostRoute::Website, &BTreeMap::new()).await;
         assert_eq!(launches.calls().len(), 2); // no upload after a failed generation
         assert_eq!(
             phase(&svc),
@@ -839,6 +851,34 @@ mod tests {
                 message: "Couldn't create the game: bad goal".into(),
                 player: Some("Misty".into()),
             }
+        );
+    }
+
+    // snes-sni:
+    #[tokio::test]
+    async fn generate_names_the_rom_of_each_players_game_only() {
+        let (svc, launches) = with_players(
+            vec![launched(FakeChannel::finished(&[
+                r#"{"event":"error","message":"stop here","player":null}"#,
+            ]))],
+            DEADLINE,
+        )
+        .await;
+        let roms = BTreeMap::from([
+            ("Pokemon Emerald".to_string(), PathBuf::from("/roms/e.gba")),
+            ("Super Metroid".to_string(), PathBuf::from("/roms/sm.sfc")),
+        ]);
+        svc.create(HostRoute::Website, &roms).await;
+        let calls = launches.calls();
+        assert_eq!(
+            calls[1][3..],
+            [
+                "--rom",
+                "Pokemon Emerald",
+                "/roms/e.gba",
+                "/p/ash.yaml",
+                "/p/misty.yaml"
+            ]
         );
     }
 
@@ -908,8 +948,12 @@ mod tests {
             DEADLINE,
         )
         .await;
-        svc.create_into(HostRoute::Website, PathBuf::from("/tmp/hosted/chosen"))
-            .await;
+        svc.create_into(
+            HostRoute::Website,
+            PathBuf::from("/tmp/hosted/chosen"),
+            &BTreeMap::new(),
+        )
+        .await;
         assert_eq!(launches.calls()[1][2], "/tmp/hosted/chosen");
         assert_eq!(
             svc.generated(),

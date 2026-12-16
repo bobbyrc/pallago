@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import glob
+import inspect
 import hashlib
 import io
 import json
@@ -19,6 +20,7 @@ import play
 HELPER = os.path.dirname(os.path.abspath(__file__))
 ARCHIPELAGO = os.path.join(HELPER, ".dev", "Archipelago")  # made by `mise run setup`
 PLAY_CHECKLIST = os.path.join(HELPER, "..", "desktop", "crates", "pallago-core", "src", "play_checklist.rs")
+SNI_RS = os.path.join(HELPER, "..", "desktop", "crates", "pallago-core", "src", "sni.rs")
 
 # The manifest of a real .apemerald from a locally generated seed; payload files left out.
 MANIFEST = {
@@ -155,10 +157,121 @@ class PlayTest(unittest.TestCase):
             ["--nogui", "--connect", address, "--password", "hunter2"],
         )
 
+    def test_sni_client_takes_the_password_from_the_environment(self):
+        address = "archipelago.gg:38281"
+        self.assertEqual(play.sni_client_args(address, {}),
+                         ["--nogui", "--snes", "ws://127.0.0.1:23074", "--connect", address])
+        self.assertEqual(play.sni_client_args(address, {"PALLAGO_ROOM_PASSWORD": ""}),
+                         ["--nogui", "--snes", "ws://127.0.0.1:23074", "--connect", address])
+        self.assertEqual(
+            play.sni_client_args(address, {"PALLAGO_ROOM_PASSWORD": "hunter2"}),
+            ["--nogui", "--snes", "ws://127.0.0.1:23074", "--connect", address, "--password", "hunter2"],
+        )
+
     def test_bad_usage(self):
         code, out = self.run_main("frobnicate")
         self.assertEqual(code, 1)
         self.assertIn("usage", out["error"])
+
+
+class SniHandlersTest(unittest.TestCase):
+    def setUp(self):
+        from worlds.AutoSNIClient import AutoSNIClientRegister
+        self.register = AutoSNIClientRegister
+        # Restore the registry's own staticmethod, not the function behind it.
+        self.addCleanup(setattr, AutoSNIClientRegister, "get_handler", AutoSNIClientRegister.__dict__["get_handler"])
+
+    def run_get_handler(self, found) -> str:
+        async def stub(ctx):
+            return found
+        self.register.get_handler = staticmethod(stub)
+        play.announce_handlers()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            result = asyncio.run(self.register.get_handler(None))
+        self.assertIs(result, found)
+        return out.getvalue()
+
+    def test_announces_the_game_when_a_handler_is_found(self):
+        handler = type("Handler", (), {"game": "Super Metroid"})()
+        self.assertEqual(self.run_get_handler(handler), "Running handler for Super Metroid\n")
+
+    def test_says_nothing_when_no_handler_is_found(self):
+        self.assertEqual(self.run_get_handler(None), "")
+
+    def test_the_pinned_archipelago_has_what_sni_client_relies_on(self):
+        import SNIClient
+        from worlds.AutoSNIClient import AutoSNIClientRegister
+        self.assertTrue(inspect.iscoroutinefunction(SNIClient.main))
+        self.assertTrue(callable(AutoSNIClientRegister.get_handler))
+
+
+class SniGamesTableTest(unittest.TestCase):
+    """The SNES rows of GAMES (play_checklist.rs) must match the SNES games the pinned Archipelago has an SNI client for."""
+
+    LEFT_OUT = {
+        "Kirby's Dream Land 3": "its setup guide says RetroArch is incompatible (SA-1)",
+        "Yoshi's Island": "its setup guide says RetroArch is not supported (Super FX)",
+        "SMZ3": "its base ROM is built from two ROMs",
+        "Final Fantasy Mystic Quest": "no patch handler in the pinned Archipelago",
+    }
+
+    def sni_row_games(self) -> set[str]:
+        with open(PLAY_CHECKLIST, encoding="utf-8") as f:
+            block = re.search(r"const GAMES\b.*?\];", f.read(), re.DOTALL)
+        self.assertIsNotNone(block, "couldn't find `const GAMES` in play_checklist.rs")
+        # Each row is one tuple ending in `),`; no string in the table contains `),`.
+        rows = re.findall(r'\(\s*"([^"]+)"(.*?)\),', block.group(0), re.DOTALL)
+        return {name for name, body in rows if re.search(r"Link::Sni\b", body)}
+
+    def archipelago_sni_games(self) -> set[str]:
+        games = set()
+        for path in glob.glob(os.path.join(ARCHIPELAGO, "worlds", "*", "**", "*.py"), recursive=True):
+            world = os.path.relpath(path, os.path.join(ARCHIPELAGO, "worlds")).split(os.sep)[0]
+            if world.startswith("_"):  # _bizhawk is the shared client, not a game
+                continue
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            client = re.search(r"^class \w+\(SNIClient\):", text, re.M)
+            if not client:
+                continue
+            # `game = "..."` or `game: str = "..."`, after the class line.
+            game = re.search(r'^\s*game\s*(?::\s*str\s*)?=\s*"([^"]+)"', text[client.end():], re.M)
+            if game:
+                games.add(game.group(1))
+        return games
+
+    def test_sni_games_match_archipelago(self):
+        self.assertTrue(os.path.isdir(ARCHIPELAGO), f"No Archipelago checkout at {ARCHIPELAGO}; run `mise run setup`.")
+        table = self.sni_row_games()
+        overlap = sorted(table & set(self.LEFT_OUT))
+        self.assertFalse(overlap, f"These games are both in GAMES and in LEFT_OUT: {overlap}.")
+        expected = table | set(self.LEFT_OUT)
+        archipelago = self.archipelago_sni_games()
+        missing = sorted(archipelago - expected)
+        extra = sorted(expected - archipelago)
+        self.assertFalse(
+            missing or extra,
+            f"The SNES games don't match the pinned Archipelago's SNI clients. Not in GAMES or LEFT_OUT: "
+            f"{missing or 'none'}. In GAMES or LEFT_OUT but not in Archipelago: {extra or 'none'}. "
+            f"Update GAMES in desktop/crates/pallago-core/src/play_checklist.rs (rows with Link::Sni), "
+            f"or LEFT_OUT in helper/test_play.py with the reason.",
+        )
+
+
+class SniVersionTest(unittest.TestCase):
+    def test_sni_pin_matches_archipelago(self):
+        with open(os.path.join(ARCHIPELAGO, "setup.py"), encoding="utf-8") as f:
+            archipelago = re.search(r'^SNI_VERSION = "([^"]+)"', f.read(), re.M)
+        self.assertIsNotNone(archipelago, "couldn't find SNI_VERSION in the pinned Archipelago's setup.py")
+        with open(SNI_RS, encoding="utf-8") as f:
+            pallago = re.search(r'pub const VERSION: &str = "([^"]+)";', f.read())
+        self.assertIsNotNone(pallago, "couldn't find VERSION in desktop/crates/pallago-core/src/sni.rs")
+        self.assertEqual(
+            pallago.group(1), archipelago.group(1),
+            f"The pinned Archipelago bundles SNI {archipelago.group(1)} but pallago pins {pallago.group(1)} "
+            f"(VERSION in sni.rs). A pin bump changed Archipelago's SNI, so decide whether pallago moves too.",
+        )
 
 
 class GamesTableTest(unittest.TestCase):

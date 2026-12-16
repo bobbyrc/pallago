@@ -146,6 +146,51 @@ const GAMES: &[(&str, &str, &str, &str, &str, Link)] = &[
         Link::Own,
     ),
     // The Legend of Zelda is left out: its Lua connector holds game logic nothing here could prove (docs/superpowers/specs/2026-12-16-own-clients.md).
+    // snes-sni: every SNES world of the pinned Archipelago whose client is SNIClient and that runs
+    // in RetroArch, all on bsnes-mercury (the only cores that let SNI read the game, per their
+    // setup guides). Left out: Kirby's Dream Land 3 and Yoshi's Island (their guides say RetroArch
+    // is incompatible: SA-1 and Super FX chips), SMZ3 (its base ROM is built from two ROMs) and
+    // Final Fantasy Mystic Quest (no patch handler in the pinned Archipelago).
+    (
+        "A Link to the Past",
+        "Super Nintendo",
+        "bsnes_mercury_performance",
+        "bsnes-mercury",
+        "Nintendo - SNES / SFC (bsnes-mercury Performance)",
+        Link::Sni,
+    ),
+    (
+        "Super Metroid",
+        "Super Nintendo",
+        "bsnes_mercury_performance",
+        "bsnes-mercury",
+        "Nintendo - SNES / SFC (bsnes-mercury Performance)",
+        Link::Sni,
+    ),
+    (
+        "Super Mario World",
+        "Super Nintendo",
+        "bsnes_mercury_performance",
+        "bsnes-mercury",
+        "Nintendo - SNES / SFC (bsnes-mercury Performance)",
+        Link::Sni,
+    ),
+    (
+        "EarthBound",
+        "Super Nintendo",
+        "bsnes_mercury_performance",
+        "bsnes-mercury",
+        "Nintendo - SNES / SFC (bsnes-mercury Performance)",
+        Link::Sni,
+    ),
+    (
+        "Lufia II Ancient Cave",
+        "Super Nintendo",
+        "bsnes_mercury_performance",
+        "bsnes-mercury",
+        "Nintendo - SNES / SFC (bsnes-mercury Performance)",
+        Link::Sni,
+    ),
 ];
 
 pub fn supported_game(game: &str, os: Os) -> Option<PlayGame> {
@@ -374,8 +419,8 @@ mod tests {
     #[test]
     fn unsupported_game_cannot_play() {
         let patch = PatchInfo {
-            game: "A Link to the Past".into(),
-            player_name: "Link".into(),
+            game: "Kirby's Dream Land 3".into(),
+            player_name: "Kirby".into(),
             server: String::new(),
             base_checksum: String::new(),
             base_checksums: vec![],
@@ -457,7 +502,7 @@ mod tests {
                 .core_file,
             "mgba_libretro.dll"
         );
-        assert_eq!(supported_game("A Link to the Past", Os::Linux), None);
+        assert_eq!(supported_game("Kirby's Dream Land 3", Os::Linux), None);
     }
 
     #[test]
@@ -493,7 +538,35 @@ mod tests {
         assert_eq!(red.core_name, "Gambatte");
         assert_eq!(red.downloader, "Nintendo - Game Boy / Color (Gambatte)");
         assert_eq!(supported_game("Super Mario Land 2", Os::Linux), None);
-        assert_eq!(supported_game("A Link to the Past", Os::Linux), None);
+    }
+
+    // snes-sni: the SNES rows run through SNI on the bsnes-mercury core; the GBA and Game Boy rows
+    // keep the bridge.
+    #[test]
+    fn snes_games_link_through_sni_on_bsnes_mercury() {
+        for game in [
+            "A Link to the Past",
+            "Super Metroid",
+            "Super Mario World",
+            "EarthBound",
+            "Lufia II Ancient Cave",
+        ] {
+            for os in [Os::MacOs, Os::Windows, Os::Linux] {
+                let found = supported_game(game, os).unwrap_or_else(|| panic!("{game}"));
+                assert_eq!(found.link, Link::Sni, "{game}");
+                assert_eq!(found.console, "Super Nintendo", "{game}");
+                assert_eq!(
+                    found.core_file,
+                    platform::core_file(os, "bsnes_mercury_performance"),
+                    "{game}"
+                );
+            }
+        }
+        assert_eq!(
+            supported_game("Pokemon Emerald", Os::MacOs).unwrap().link,
+            Link::Bridge
+        );
+        assert_eq!(supported_game("Kirby's Dream Land 3", Os::MacOs), None);
     }
 
     // own-clients:

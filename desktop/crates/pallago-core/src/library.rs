@@ -511,6 +511,24 @@ pub fn resolve(
         .collect()
 }
 
+// snes-sni:
+/// Each game's ROM file that still exists, from the remembered ROMs (`rom.<md5>` -> the file Play
+/// uses: the player's own, or pallago's checked copy of a zipped or headered one).
+pub fn found_roms(games: &[RomGame], roms: &BTreeMap<String, String>) -> BTreeMap<String, PathBuf> {
+    games
+        .iter()
+        .filter_map(|game| {
+            let path = game
+                .hashes
+                .iter()
+                .filter_map(|md5| roms.get(&rom_key(md5)))
+                .map(PathBuf::from)
+                .find(|path| path.is_file())?;
+            Some((game.game.clone(), path))
+        })
+        .collect()
+}
+
 /// The settings key Play remembers a ROM under (`app.rs` `rom_key`).
 pub fn rom_key(md5: &str) -> String {
     format!("rom.{md5}")
@@ -668,6 +686,37 @@ pub fn view(
 mod tests {
     use super::*;
     use crate::testing::temp_dir;
+
+    // snes-sni:
+    #[test]
+    fn found_roms_names_each_game_with_a_remembered_file() {
+        let dir = temp_dir("found-roms");
+        let file = dir.join("sm.sfc");
+        fs::write(&file, b"rom").unwrap();
+        let game = |name: &str, hashes: &[&str]| RomGame {
+            game: name.into(),
+            hashes: hashes.iter().map(|h| h.to_string()).collect(),
+            patch_file_endings: vec![],
+            rom_file_ending: ".sfc".into(),
+        };
+        let games = [
+            game("Super Metroid", &["aa", "bb"]),
+            game("Gone", &["cc"]),
+            game("Never found", &["dd"]),
+        ];
+        let roms = BTreeMap::from([
+            (rom_key("bb"), file.to_string_lossy().into_owned()),
+            (
+                rom_key("cc"),
+                dir.join("missing.sfc").to_string_lossy().into_owned(),
+            ),
+        ]);
+        assert_eq!(
+            found_roms(&games, &roms),
+            BTreeMap::from([("Super Metroid".to_string(), file)])
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     // MD5s of the test files' contents.
     const LIBRARY_ROM: &str = "6f2dacf5bcb6d453fb8fc0490f89697f"; // "library rom"
@@ -1168,9 +1217,10 @@ mod tests {
                 note: Some("header removed".into()),
             })
         );
+        // snes-sni:
         assert!(
-            !alttp.play_ready && !alttp.play_supported,
-            "Play doesn't support ALttP yet"
+            alttp.play_supported && alttp.play_ready,
+            "ALttP plays through SNI and has a ROM"
         );
         assert!(emerald.play_supported);
         assert_eq!(

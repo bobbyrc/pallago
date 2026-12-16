@@ -11,6 +11,9 @@ use crate::api::{
 use crate::catalog;
 use crate::games::{self, FriendRecord, GameRecord};
 use crate::play_checklist::supported_game;
+// snes-sni:
+use crate::api::RetroArchOffer;
+use crate::play_checklist::Link;
 use crate::room_link::{JoinError, JoinTarget, fetch_room, parse_join_target};
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -1539,8 +1542,10 @@ impl App {
                     }
                 };
                 let folder = folder.to_path_buf();
+                // snes-sni: worlds that read their base ROM while generating get the one pallago found.
+                let roms = self.inner.found_roms();
                 tokio::spawn(async move {
-                    host.create_into(route, folder).await;
+                    host.create_into(route, folder, &roms).await;
                 });
             }
         }
@@ -1679,6 +1684,45 @@ impl App {
             self.flows_fail(mine, StartStep::SetUp, message, fix)
         };
 
+        // snes-sni: SNI is asked for first; one question covers RetroArch too when both are missing.
+        let mut retroarch_agreed = false;
+        if game.link == Link::Sni && !self.inner.sni_installed() {
+            let Some(build) = self.inner.sni_build.clone() else {
+                let message = "pallago can't download SNI for this computer, so it can't start this game here.".to_string();
+                return Err(fail(message, StartFix::Retry));
+            };
+            let retroarch = if self
+                .inner
+                .play_setup()
+                .unwrap_or_default()
+                .retroarch
+                .is_none()
+            {
+                let (Some(own), Some(own_dir)) = (
+                    self.inner.retroarch_build.clone(),
+                    self.inner.retroarch.own_dir.clone(),
+                ) else {
+                    let message = "pallago can't download RetroArch for this computer. Install RetroArch from retroarch.com, then try again.".to_string();
+                    return Err(fail(message, StartFix::Retry));
+                };
+                Some(RetroArchOffer {
+                    version: own.version.clone(),
+                    size: own.size,
+                    folder: own_dir.to_string_lossy().into_owned(),
+                })
+            } else {
+                None
+            };
+            retroarch_agreed = retroarch.is_some();
+            let ask = StartAsk::InstallSni {
+                version: build.version.trim_start_matches('v').to_string(),
+                size: build.size,
+                folder: self.inner.sni_dir().to_string_lossy().into_owned(),
+                retroarch,
+            };
+            self.flows_ask(mine, ask).await?;
+        }
+
         if self
             .inner
             .play_setup()
@@ -1698,7 +1742,10 @@ impl App {
                 size: build.size,
                 folder: own_dir.to_string_lossy().into_owned(),
             };
-            self.flows_ask(mine, ask).await?;
+            // snes-sni: already asked together with SNI
+            if !retroarch_agreed {
+                self.flows_ask(mine, ask).await?;
+            }
             // Downloads report per network chunk: only a new stage or a new whole percent reaches the screens.
             let last = std::sync::Mutex::new(None::<(String, u64)>);
             let report = |progress: RecipeProgress| {
@@ -1728,6 +1775,27 @@ impl App {
                 })
             });
             let installed = self.inner.play_install_core().await;
+            self.inner.flows_live(mine)?;
+            if let Err(message) = installed {
+                return Err(fail(message, StartFix::Retry));
+            }
+        }
+
+        // snes-sni: SNI downloads after the core, before the start can be ready.
+        if game.link == Link::Sni && !self.inner.sni_installed() {
+            // Downloads report per network chunk: only a new stage or a new whole percent reaches the screens.
+            let last = std::sync::Mutex::new(None::<(String, u64)>);
+            let report = |progress: RecipeProgress| {
+                let percent = (progress.done * 100)
+                    .checked_div(progress.total)
+                    .unwrap_or(0);
+                let key = (progress.stage.clone(), percent);
+                if lock(&last).replace(key.clone()) == Some(key) {
+                    return;
+                }
+                self.inner.flows_view(mine, |v| v.setup = Some(progress));
+            };
+            let installed = self.inner.install_sni(&report).await;
             self.inner.flows_live(mine)?;
             if let Err(message) = installed {
                 return Err(fail(message, StartFix::Retry));

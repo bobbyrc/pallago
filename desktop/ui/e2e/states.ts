@@ -407,6 +407,30 @@ export const states: State[] = [
       await expect(p.getByText("pallago couldn't download RetroArch.")).toBeVisible();
       await expect(p.getByRole("button", { name: "Try again" })).toBeVisible();
     } },
+  // snes-sni: a Super Nintendo game's set-up asks to download SNI, with RetroArch in the same question when it is missing too.
+  { name: "starting-sni-ask", query: "screen=home&scenario=romNoSni",
+    reach: async (p) => {
+      await soloStart(p, "Super Metroid");
+      await expect(p.getByRole("button", { name: "Download and continue" })).toBeVisible();
+    } },
+  { name: "starting-sni-retroarch-ask", query: "screen=home&scenario=romNoRetroArchNoSni",
+    reach: async (p) => {
+      await soloStart(p, "Super Metroid");
+      await expect(p.getByText("pallago needs RetroArch and SNI to run")).toBeVisible();
+    } },
+  { name: "starting-sni-download", query: "screen=home&scenario=romNoSni&hold=sniDownload",
+    reach: async (p) => {
+      await soloStart(p, "Super Metroid");
+      await p.getByRole("button", { name: "Download and continue" }).click();
+      await expect(p.getByRole("progressbar", { name: "Downloading SNI 0.0.100" })).toBeVisible();
+    } },
+  { name: "starting-sni-failed", query: "screen=home&scenario=romSniDownloadFails",
+    reach: async (p) => {
+      await soloStart(p, "Super Metroid");
+      await p.getByRole("button", { name: "Download and continue" }).click();
+      await expect(p.getByText("pallago couldn't download SNI.")).toBeVisible();
+      await expect(p.getByRole("button", { name: "Try again" })).toBeVisible();
+    } },
   { name: "starting-failed", query: "screen=home&scenario=startFail",
     reach: async (p) => { await soloStart(p); await expect(p.getByRole("button", { name: "Try again" })).toBeVisible(); } },
   { name: "starting-folder", query: "screen=home&scenario=startNotFound",
