@@ -4,7 +4,7 @@
 
 use crate::api::{LaunchStepView, StepState};
 use crate::platform;
-use crate::play_checklist::play_script_error;
+use crate::play_checklist::{Link, play_script_error};
 use crate::seams::{BoxFuture, HelperChannel, HelperConfig, Launcher, Notify, Os};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -35,6 +35,10 @@ const CLIENT_CLOSED: &str = "The game client stopped unexpectedly.";
 const NO_ANSWER: &str =
     "RetroArch didn't answer. Check the game is running in RetroArch, then try again.";
 const STOPPED: &str = "Stopped.";
+// snes-sni:
+const SNI_BUSY: &str = "Another copy of SNI is already running, perhaps from Archipelago's launcher. Quit it, then try again.";
+const SNI_CLOSED: &str = "SNI stopped before the game was linked. If Archipelago's launcher or another SNI is open, quit it, then try again.";
+const SNI_NO_ANSWER: &str = "SNI couldn't read the game from RetroArch. Check the game is running in RetroArch, then try again.";
 
 /// How often Stop asks a RetroArch that is still open to quit: its command port may not listen yet.
 pub const QUIT_RETRY: Duration = Duration::from_secs(1);
@@ -96,6 +100,11 @@ pub struct PlayPlan {
     /// Set for a game whose own Archipelago client talks to RetroArch (Link::Own): no bridge runs, and the
     /// client is `play.py own <game> <address> <player> <patched rom>`.
     pub own_game: Option<String>,
+    // snes-sni:
+    /// How the game's client reaches the emulator. For `Link::Sni`, `bridge` is SNI itself.
+    pub link: Link,
+    /// Where SNI listens; checked free before SNI starts.
+    pub sni_port: u16,
 }
 
 /// Joins the room at (address, player name, password). `None` once joined, else the error to show.
@@ -228,6 +237,26 @@ impl PlaySupervisor {
         self.set_step(LaunchStep::RetroArch, StepState::Done);
 
         self.set_step(LaunchStep::Link, StepState::Running);
+        // snes-sni: SNI's port must be free; pallago never kills another SNI, it fails the step.
+        if matches!(plan.link, Link::Sni) && crate::sni::port_in_use(plan.sni_port) {
+            return self.fail(LaunchStep::Link, SNI_BUSY.into(), mine);
+        }
+        // snes-sni: the link decides the bridge, the client's subcommand and the two messages.
+        // own-clients start no bridge (see own_game below), so Link::Own takes the bridge's values unused.
+        let (bridge, subcommand, closed, no_answer) = match plan.link {
+            Link::Bridge | Link::Own => {
+                let mut bridge = plan.bridge.clone();
+                bridge
+                    .environment
+                    .insert("PYTHONUNBUFFERED".into(), "1".into()); // log lines must arrive as they happen
+                // rom-onboarding: the bridge reads the patched ROM the game runs.
+                bridge
+                    .arguments
+                    .extend(["--rom".to_string(), path_string(&plan.output)]);
+                (bridge, "client", BRIDGE_CLOSED, NO_ANSWER)
+            }
+            Link::Sni => (plan.bridge.clone(), "sni-client", SNI_CLOSED, SNI_NO_ANSWER),
+        };
         let (wait, linked) = oneshot::channel();
         {
             let mut s = lock(&self.state);
@@ -236,14 +265,6 @@ impl PlaySupervisor {
             }
             s.link_wait = Some(wait);
         }
-        let mut bridge = plan.bridge.clone();
-        bridge
-            .environment
-            .insert("PYTHONUNBUFFERED".into(), "1".into()); // log lines must arrive as they happen
-        // rom-onboarding: the bridge reads the patched ROM the game runs.
-        bridge
-            .arguments
-            .extend(["--rom".to_string(), path_string(&plan.output)]);
         let mut client = plan.play.clone();
         // own-clients: an own-client game's client is started with its game name instead.
         client.arguments.extend(match &plan.own_game {
@@ -254,7 +275,7 @@ impl PlaySupervisor {
                 plan.player_name.clone(),
                 path_string(&plan.output),
             ],
-            None => vec!["client".to_string(), plan.address.clone()],
+            None => vec![subcommand.to_string(), plan.address.clone()],
         });
         client
             .environment
@@ -269,7 +290,7 @@ impl PlaySupervisor {
         let started = match &plan.own_game {
             Some(_) => self.start(&client, CLIENT_CLOSED, mine, true, None),
             None => self
-                .start(&bridge, BRIDGE_CLOSED, mine, false, None)
+                .start(&bridge, closed, mine, false, None)
                 .and_then(|()| self.start(&client, CLIENT_CLOSED, mine, true, None)),
         };
         if let Err(error) = started {
@@ -284,7 +305,7 @@ impl PlaySupervisor {
         let deadline = tokio::spawn(async move {
             tokio::time::sleep(timeout).await;
             if let Some(me) = weak.upgrade() {
-                me.resume_link(Some(NO_ANSWER.into()), mine);
+                me.resume_link(Some(no_answer.into()), mine);
             }
         });
         let link_error = linked.await.unwrap_or_else(|_| Some(STOPPED.to_string()));
@@ -625,7 +646,26 @@ mod tests {
             config: None,
             patched: false,
             own_game: None,
+            // snes-sni:
+            link: Link::Bridge,
+            sni_port: 0,
         }
+    }
+
+    // snes-sni: an SNES game's plan, with SNI as its bridge and a port nothing listens on.
+    fn sni_plan(sni_port: u16) -> PlayPlan {
+        PlayPlan {
+            link: Link::Sni,
+            sni_port,
+            bridge: config("/sni/sni", &[]),
+            ..plan(Os::Linux)
+        }
+    }
+
+    // snes-sni: a port no listener holds, for SNI to start on.
+    fn free_port() -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
     }
 
     fn joins(answer: Option<&'static str>) -> JoinFn {
@@ -1309,6 +1349,170 @@ mod tests {
                 .network_config
                 .with_file_name("gauntlet-core-options.cfg")
                 .exists()
+        );
+        supervisor.stop();
+    }
+
+    // snes-sni:
+    #[tokio::test]
+    async fn sni_happy_path_links_through_sni_then_joins() {
+        let launcher = patching_launcher();
+        let quits = Arc::new(AtomicUsize::new(0));
+        let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
+        let plan = sni_plan(free_port());
+        let address = plan.address.clone();
+        let joined = Arc::new(Mutex::new(None));
+        let seen = joined.clone();
+        let join: JoinFn = Box::new(move |address, player, _| {
+            *seen.lock().unwrap() = Some((address, player));
+            Box::pin(async { None })
+        });
+        let run = tokio::spawn({
+            let s = supervisor.clone();
+            async move { s.play(plan, join).await }
+        });
+        wait_for_launches(&launcher, 4).await;
+        launcher.channels()[3].push("Running handler for Super Metroid");
+        assert!(run.await.unwrap());
+        assert_eq!(supervisor.steps(), vec![StepState::Done; 4]);
+        assert_eq!(
+            *joined.lock().unwrap(),
+            Some((address.clone(), "Bridge".to_string()))
+        );
+
+        let configs = launcher.configs();
+        assert_eq!(configs[2].executable, PathBuf::from("/sni/sni"));
+        assert_eq!(configs[2].arguments, Vec::<String>::new());
+        assert_eq!(
+            configs[3].arguments,
+            strings(&["/h/play.py", "sni-client", &address])
+        );
+        assert!(!launcher.channels()[1..].iter().any(|c| c.is_stopped()));
+        supervisor.stop();
+        assert!(launcher.channels()[1..].iter().all(|c| c.is_stopped()));
+    }
+
+    // snes-sni:
+    #[tokio::test]
+    async fn sni_port_in_use_fails_the_link_and_starts_no_sni_or_client() {
+        let launcher = patching_launcher();
+        let quits = Arc::new(AtomicUsize::new(0));
+        let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert!(!supervisor.play(sni_plan(port), joins(None)).await);
+        assert_eq!(
+            supervisor.steps()[2],
+            StepState::Failed {
+                message: SNI_BUSY.to_string()
+            }
+        );
+        // Only the patch run and RetroArch launched.
+        assert_eq!(launcher.launches(), 2);
+        assert!(launcher.channels()[1].is_stopped());
+        assert_eq!(quits.load(Ordering::SeqCst), 1);
+        drop(listener);
+    }
+
+    // snes-sni:
+    #[tokio::test]
+    async fn sni_closing_before_the_link_fails_the_link() {
+        let launcher = patching_launcher();
+        let quits = Arc::new(AtomicUsize::new(0));
+        let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
+        let run = tokio::spawn({
+            let s = supervisor.clone();
+            async move { s.play(sni_plan(free_port()), joins(None)).await }
+        });
+        wait_for_launches(&launcher, 4).await;
+        launcher.channels()[2].finish();
+        assert!(!run.await.unwrap());
+        assert_eq!(
+            supervisor.steps()[2],
+            StepState::Failed {
+                message: SNI_CLOSED.to_string()
+            }
+        );
+        assert!(launcher.channels()[3].is_stopped());
+    }
+
+    // snes-sni:
+    #[tokio::test(start_paused = true)]
+    async fn sni_link_times_out_and_stops_sni_and_the_client() {
+        let launcher = patching_launcher();
+        let quits = Arc::new(AtomicUsize::new(0));
+        let supervisor = supervisor(&launcher, Duration::from_secs(5), &quits);
+        let run = tokio::spawn({
+            let s = supervisor.clone();
+            async move { s.play(sni_plan(free_port()), joins(None)).await }
+        });
+        wait_for_launches(&launcher, 4).await;
+        assert!(!run.await.unwrap());
+        assert_eq!(
+            supervisor.steps()[2],
+            StepState::Failed {
+                message: SNI_NO_ANSWER.to_string()
+            }
+        );
+        assert!(launcher.channels()[1..].iter().all(|c| c.is_stopped()));
+    }
+
+    // snes-sni:
+    #[tokio::test]
+    async fn sni_stop_after_the_link_stops_sni_and_the_client() {
+        let launcher = patching_launcher();
+        let quits = Arc::new(AtomicUsize::new(0));
+        let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
+        linked(&supervisor, &launcher, sni_plan(free_port())).await;
+        assert!(!launcher.channels()[2..=3].iter().any(|c| c.is_stopped()));
+        supervisor.stop();
+        assert!(launcher.channels()[2..=3].iter().all(|c| c.is_stopped()));
+        assert_eq!(quits.load(Ordering::SeqCst), 1);
+    }
+
+    // snes-sni:
+    #[tokio::test]
+    async fn sni_retro_arch_closed_after_the_link_stops_sni_and_the_client() {
+        let launcher = patching_launcher();
+        let quits = Arc::new(AtomicUsize::new(0));
+        let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
+        linked(&supervisor, &launcher, sni_plan(free_port())).await;
+        launcher.channels()[1].finish(); // the player quits RetroArch
+        settle().await;
+        assert!(supervisor.retroarch_closed());
+        assert!(launcher.channels()[2..=3].iter().all(|c| c.is_stopped()));
+        assert!(!supervisor.is_running());
+    }
+
+    // snes-sni:
+    #[tokio::test]
+    async fn sni_password_reaches_only_the_client() {
+        let launcher = patching_launcher();
+        let quits = Arc::new(AtomicUsize::new(0));
+        let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
+        let mut plan = sni_plan(free_port());
+        plan.password = "hunter2".into();
+        let run = tokio::spawn({
+            let s = supervisor.clone();
+            async move { s.play(plan, joins(None)).await }
+        });
+        wait_for_launches(&launcher, 4).await;
+        launcher.channels()[3].push("Running handler for Super Metroid");
+        assert!(run.await.unwrap());
+        let configs = launcher.configs();
+        assert_eq!(
+            configs[3].environment.get(PASSWORD_ENV).map(String::as_str),
+            Some("hunter2")
+        );
+        assert!(
+            configs
+                .iter()
+                .all(|c| !c.arguments.iter().any(|a| a.contains("hunter2")))
+        );
+        assert!(
+            configs[..3]
+                .iter()
+                .all(|c| !c.environment.contains_key(PASSWORD_ENV))
         );
         supervisor.stop();
     }

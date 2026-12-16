@@ -1168,9 +1168,10 @@ mod tests {
                 note: Some("header removed".into()),
             })
         );
+        // snes-sni:
         assert!(
-            !alttp.play_ready && !alttp.play_supported,
-            "Play doesn't support ALttP yet"
+            alttp.play_supported && alttp.play_ready,
+            "ALttP plays through SNI and has a ROM"
         );
         assert!(emerald.play_supported);
         assert_eq!(

@@ -1110,6 +1110,9 @@ impl Inner {
                 own_game: supported_game(&open.info.game, self.os)
                     .filter(|g| g.link == Link::Own)
                     .map(|_| open.info.game.clone()),
+                // snes-sni:
+                link: crate::play_checklist::Link::Bridge,
+                sni_port: crate::sni::PORT,
             }
         };
         // rom-onboarding: pallago's own RetroArch starts from the config pallago writes for it.
