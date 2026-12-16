@@ -17,7 +17,7 @@ use crate::host::{HostLaunch, HostService};
 use crate::library::{self, LibraryState};
 use crate::platform::{self, RetroArchPaths};
 use crate::play_checklist::{
-    PatchInfo as OpenPatch, PlaySetup, RomCheck, can_play, play_address, play_checklist,
+    Link, PatchInfo as OpenPatch, PlaySetup, RomCheck, can_play, play_address, play_checklist,
     play_script_error, supported_game,
 };
 use crate::play_supervisor::{JoinFn, LINK_TIMEOUT, PlayPlan, PlaySupervisor};
@@ -1106,6 +1106,10 @@ impl Inner {
                 // rom-onboarding:
                 config: None,
                 patched: open.patched,
+                // own-clients:
+                own_game: supported_game(&open.info.game, self.os)
+                    .filter(|g| g.link == Link::Own)
+                    .map(|_| open.info.game.clone()),
             }
         };
         // rom-onboarding: pallago's own RetroArch starts from the config pallago writes for it.
