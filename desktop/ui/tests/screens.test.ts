@@ -388,6 +388,24 @@ describe("First screen drawer", () => {
     await fireEvent.click(await button("Continue Stardew Valley"));
     expect(await button("Open the tracker")).toBeTruthy();
   });
+
+  it("a PC game whose folder isn't found offers a folder and its setup details, not Play", async () => {
+    start("recipeNotFound", "home");
+    await fireEvent.click(await button(/^Stardew Valley/));
+    expect(await button("Choose its folder…")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Play by myself" })).toBeNull();
+    await fireEvent.click(await button("Setup details for Stardew Valley"));
+    expect(await screen.findByText("pallago records every file it changes, and Remove setup puts the game folder back.")).toBeTruthy();
+  });
+
+  it("Escape closes the Play by myself settings and returns to the first screen", async () => {
+    start("", "home");
+    await fireEvent.click(await button(/^Stardew Valley/));
+    await fireEvent.click(await button("Play by myself"));
+    expect(await screen.findByRole("heading", { name: "How do you want to play Stardew Valley?" })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(await screen.findByRole("heading", { name: "Your games" })).toBeTruthy();
+  });
 });
 
 describe("Library", () => {

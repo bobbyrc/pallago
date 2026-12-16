@@ -73,6 +73,8 @@
       {:else if s.kind === "notFound"}
         <p>Install it in Steam first, then come back.</p>
         <button class="plain link" onclick={() => onchoosefolder(r)}>Choose its folder…</button>
+        <!-- library-home: keeps the PC game setup screen reachable from here, as before. -->
+        <button class="plain link" aria-label="Setup details for {r.game}" onclick={() => onrecipe(r.id)}>Setup details…</button>
         {#if folderError}<p class="hint small" role="alert">{folderError}</p>{/if}
       {:else if s.kind === "mismatch"}
         <p>{s.message}</p>
