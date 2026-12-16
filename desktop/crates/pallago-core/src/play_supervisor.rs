@@ -83,6 +83,11 @@ pub struct PlayPlan {
     pub os: Os,
     /// The room's password; "" for none.
     pub password: String,
+    // rom-onboarding:
+    /// pallago's own RetroArch starts with `--config <this>` (its own folders, network commands on).
+    pub config: Option<PathBuf>,
+    /// The start's set-up already wrote `output`, so the Patch step is marked done without running.
+    pub patched: bool,
 }
 
 /// Joins the room at (address, player name, password). `None` once joined, else the error to show.
@@ -178,15 +183,18 @@ impl PlaySupervisor {
         });
 
         self.set_step(LaunchStep::Patch, StepState::Running);
-        let mut patch = plan.play.clone();
-        patch.arguments.extend([
-            "patch".to_string(),
-            path_string(&plan.patch),
-            path_string(&plan.rom),
-            path_string(&plan.output),
-        ]);
-        if let Some(error) = play_script_error(&self.run_tracked(patch, true).await) {
-            return self.fail(LaunchStep::Patch, error, mine);
+        // rom-onboarding: a start that already patched the ROM doesn't patch it again.
+        if !plan.patched {
+            let mut patch = plan.play.clone();
+            patch.arguments.extend([
+                "patch".to_string(),
+                path_string(&plan.patch),
+                path_string(&plan.rom),
+                path_string(&plan.output),
+            ]);
+            if let Some(error) = play_script_error(&self.run_tracked(patch, true).await) {
+                return self.fail(LaunchStep::Patch, error, mine);
+            }
         }
         if self.generation() != mine {
             return false;
@@ -224,6 +232,10 @@ impl PlaySupervisor {
         bridge
             .environment
             .insert("PYTHONUNBUFFERED".into(), "1".into()); // log lines must arrive as they happen
+        // rom-onboarding: the bridge reads the patched ROM the game runs.
+        bridge
+            .arguments
+            .extend(["--rom".to_string(), path_string(&plan.output)]);
         let mut client = plan.play.clone();
         client
             .arguments
@@ -389,17 +401,19 @@ impl PlaySupervisor {
             std::fs::create_dir_all(folder)?;
         }
         std::fs::write(&plan.network_config, NETWORK_CONFIG)?;
-        let (executable, arguments) = platform::retroarch_command(
-            plan.os,
-            &plan.retroarch,
-            vec![
-                "-L".to_string(),
-                path_string(&plan.core),
-                "--appendconfig".to_string(),
-                path_string(&plan.network_config),
-                path_string(&plan.output),
-            ],
-        );
+        // rom-onboarding: pallago's own RetroArch takes its config first, before the core.
+        let mut args = Vec::new();
+        if let Some(config) = &plan.config {
+            args.extend(["--config".to_string(), path_string(config)]);
+        }
+        args.extend([
+            "-L".to_string(),
+            path_string(&plan.core),
+            "--appendconfig".to_string(),
+            path_string(&plan.network_config),
+            path_string(&plan.output),
+        ]);
+        let (executable, arguments) = platform::retroarch_command(plan.os, &plan.retroarch, args);
         let config = HelperConfig {
             executable,
             arguments,
@@ -576,6 +590,8 @@ mod tests {
             bridge: config("/py", &["/b/bridge.py"]),
             os,
             password: String::new(),
+            config: None,
+            patched: false,
         }
     }
 
@@ -650,7 +666,7 @@ mod tests {
                 &output
             ])
         );
-        assert_eq!(args[2], strings(&["/b/bridge.py"]));
+        assert_eq!(args[2], strings(&["/b/bridge.py", "--rom", &output]));
         assert_eq!(
             args[3],
             strings(&["/h/play.py", "client", "127.0.0.1:38281"])
@@ -703,6 +719,46 @@ mod tests {
             }
             other => panic!("not failed: {other:?}"),
         }
+    }
+
+    // rom-onboarding:
+    #[tokio::test(start_paused = true)]
+    async fn a_patched_rom_is_not_patched_again() {
+        let launcher = FakeLauncher::new();
+        launcher.fail_on(0); // RetroArch is the first launch, so any patch run would be a launch
+        let quits = Arc::new(AtomicUsize::new(0));
+        let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
+        let mut plan = plan(Os::Linux);
+        plan.patched = true;
+        assert!(!supervisor.play(plan, joins(None)).await);
+        assert_eq!(supervisor.steps()[0], StepState::Done);
+        assert!(matches!(supervisor.steps()[1], StepState::Failed { .. }));
+        assert_eq!(launcher.launches(), 0);
+    }
+
+    // rom-onboarding:
+    #[tokio::test(start_paused = true)]
+    async fn own_retroarch_takes_its_config_before_the_core() {
+        let launcher = patching_launcher();
+        let quits = Arc::new(AtomicUsize::new(0));
+        let supervisor = supervisor(&launcher, Duration::from_secs(5), &quits);
+        let mut plan = plan(Os::Linux);
+        plan.config = Some(PathBuf::from("/own/retroarch.cfg"));
+        let (network, output) = (path_string(&plan.network_config), path_string(&plan.output));
+        assert!(!supervisor.play(plan, joins(None)).await);
+        let configs = launcher.configs();
+        assert_eq!(
+            configs[1].arguments,
+            strings(&[
+                "--config",
+                "/own/retroarch.cfg",
+                "-L",
+                "/cores/mgba_libretro.dylib",
+                "--appendconfig",
+                &network,
+                &output
+            ])
+        );
     }
 
     #[tokio::test(start_paused = true)]

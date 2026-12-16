@@ -3,7 +3,7 @@
 CLI, one subcommand per call:
 
   play.py info <patch>                  prints one JSON line, the patch file's manifest:
-                                        {"game", "player_name", "server", "base_checksum", "result_file_ending"}
+                                        {"game", "player_name", "server", "base_checksum", "base_checksums", "result_file_ending"}
   play.py rom <patch> <rom>             checks the ROM is the one the patch needs; prints {"ok": true}
   play.py patch <patch> <rom> <output>  writes the patched game to <output> with Archipelago's own patch code;
                                         prints {"ok": true}
@@ -36,11 +36,16 @@ def read_manifest(patch: str) -> dict:
         raise PlayError("This isn't an Archipelago patch file, or it is damaged.")
     if not manifest.get("game") or not manifest.get("player_name"):
         raise PlayError("This patch file doesn't say which game or player it is for.")
+    # base_checksum is a string, or a list when the patch accepts several base ROMs (e.g. cartridge and Advance Collection).
+    raw = manifest.get("base_checksum") or ""
+    checksums = [raw] if isinstance(raw, str) else [c for c in raw if isinstance(c, str)]
+    checksums = [c.lower() for c in checksums if c]
     return {
         "game": manifest["game"],
         "player_name": manifest["player_name"],
         "server": manifest.get("server") or "",
-        "base_checksum": manifest.get("base_checksum") or "",
+        "base_checksum": checksums[0] if checksums else "",
+        "base_checksums": checksums,
         "result_file_ending": manifest.get("result_file_ending") or "",
     }
 
@@ -69,7 +74,7 @@ def read_rom(manifest: dict, rom: str) -> bytes:
                 data = f.read()
     except (OSError, zipfile.BadZipFile) as e:
         raise PlayError(f"Couldn't read that ROM: {e}") from e
-    if manifest["base_checksum"] and hashlib.md5(data).hexdigest() != manifest["base_checksum"]:
+    if manifest["base_checksums"] and hashlib.md5(data).hexdigest() not in manifest["base_checksums"]:
         raise PlayError(f"That ROM isn't the version {game} needs.")
     return data
 

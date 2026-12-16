@@ -94,6 +94,8 @@ export class Fake {
     this.libraryView = initialLibrary(this.scenario);
     // flows: the checklist start needs Pokemon Emerald playable, with its ROM found.
     if (this.scenario === "startChecklist") Object.assign(this.libraryView.games.find((g) => g.name === "Pokemon Emerald")!, { playReady: true, rom: { path: "/home/player/ROMs/GBA/Pokemon - Emerald Version (USA, Europe).gba", entry: null, note: null } });
+    // rom-onboarding: the ROM set-up scenarios pick Pokemon Emerald the same way; its ROM is found.
+    if (["romNoRetroArch", "romDownloadFails", "romPatch"].includes(this.scenario)) Object.assign(this.libraryView.games.find((g) => g.name === "Pokemon Emerald")!, { playReady: true, rom: { path: "/home/player/ROMs/GBA/Pokemon - Emerald Version (USA, Europe).gba", entry: null, note: null } });
     this.communityView = initialCommunity(this.scenario);
     this.overlayView = initialOverlay(this.scenario);
     this.recipeView = initialRecipe(this.scenario);
@@ -1247,6 +1249,32 @@ export class Fake {
       this.emit({ kind: "play", value: this.playView });
       return this.failStep("setUp", `${title} needs one more thing before it can start.`, "checklist");
     }
+    // rom-onboarding: a ROM game's set-up stages. romNoRetroArch asks to download RetroArch first;
+    // romDownloadFails fails that download. hold=raDownload, coreInstall or romPatch stops on a stage.
+    if (!recipe && !game.joined) {
+      if (this.scenario === "romNoRetroArch" || this.scenario === "romDownloadFails") {
+        const yes = await this.ask({ kind: "installRetroArch", version: "1.22.2", size: 232_801_022, folder: "/home/player/.local/share/pallago/retroarch" });
+        if (!live()) return;
+        if (!yes) return this.stopStart();
+        this.setStart({ ask: null, setup: { stage: "Downloading RetroArch 1.22.2", done: 97_517_568, total: 232_801_022 } });
+        await this.wait(1, "raDownload");
+        if (!live()) return;
+        if (this.firstTime("romDownloadFails")) {
+          this.setStart({ setup: null });
+          return this.failStep("setUp", "pallago couldn't download RetroArch. Check your connection and try again.", "retry");
+        }
+        this.setStart({ setup: { stage: "Unpacking RetroArch", done: 0, total: 0 } });
+        await this.wait(1, "raUnpack");
+        if (!live()) return;
+        this.setStart({ setup: { stage: "Installing mGBA", done: 0, total: 0 } });
+        await this.wait(1, "coreInstall");
+        if (!live()) return;
+      }
+      this.setStart({ setup: { stage: "Patching your ROM", done: 0, total: 0 } });
+      await this.wait(1, "romPatch");
+      if (!live()) return;
+      this.setStart({ setup: null });
+    }
     this.setStep("setUp", { state: { kind: "done" } });
 
     // runfix-flow: the start ends here, ready; Launch game starts the game (launchGame).
@@ -1854,5 +1882,5 @@ function freshStart(game: SavedGame): StartView {
   ];
   // invited: a joined game has no shuffle, and its first step joins the friend's game.
   if (game.joined) steps.splice(0, 2, step("room", "Joining your friend's game", `pallago connects you as ${game.name}.`));
-  return { gameId: game.id, game: game.game, running: true, done: false, ask: null, details: null, inGame: null, steps, invite: null, friendFiles: [], ready: false };
+  return { gameId: game.id, game: game.game, running: true, done: false, ask: null, details: null, inGame: null, steps, invite: null, friendFiles: [], ready: false, setup: null }; // rom-onboarding: setup
 }

@@ -5,8 +5,8 @@ use crate::api::{
     GameStart, HostPhase, HostRoute, StartAsk, StartFix, StartStep, StartStepView, StartView, StepState,
 };
 use crate::games;
-use crate::recipe_setup::LaunchSpec;
 use crate::recipe_setup::tests::{FakeInstaller, mod_zip, recipe_text, tool_zip};
+use crate::recipe_setup::{LaunchSpec, RunResult, RunSpec, Runner};
 use crate::seams::{HelperChannel, HelperConfig, Launched, Launcher};
 use std::io::{self, Cursor};
 
@@ -292,7 +292,9 @@ fn flow_app_with(
     parts.recipes = vec![recipe_text(|v| {
         v["connect"] = json!({"how": "manual", "note": "Type them in."});
     })];
-    parts.recipe_runner = Arc::new(FakeInstaller::new(false));
+    // rom-onboarding: the RetroArch build a player without one gets, and its AppImage step.
+    parts.retroarch_build = Some(test_build());
+    parts.recipe_runner = Arc::new(AppImageRunner(FakeInstaller::new(false)));
     let spawns = Arc::new(Mutex::new(0usize));
     let counted = spawns.clone();
     parts.recipe_spawn = Arc::new(move |_: &LaunchSpec| {
@@ -312,6 +314,11 @@ fn flow_app_with(
     let sink = Recorder::new();
     let mut deps = parts.deps();
     deps.launcher = launcher.clone();
+    // rom-onboarding: pallago's own RetroArch is written to the real temp disk under the data folder.
+    let fake = deps.retroarch.file_exists.clone();
+    let data = dir.join("data");
+    deps.retroarch.file_exists =
+        Arc::new(move |p: &Path| fake(p) || (p.starts_with(&data) && p.exists()));
     let app = App::with_deps(
         AppOptions {
             data_dir: dir.join("data"),
@@ -327,6 +334,40 @@ fn flow_app_with(
         launcher,
         fetch,
         spawns,
+    }
+}
+
+// rom-onboarding:
+/// The Linux RetroArch archive the tests serve: the fixture the retroarch_install tests unpack.
+const RETROARCH_7Z: &[u8] = include_bytes!("testdata/retroarch-linux.7z");
+const RETROARCH_URL: &str = "https://buildbot.libretro.com/stable/1.22.2/linux/x86_64/RetroArch.7z";
+
+// rom-onboarding:
+fn test_build() -> crate::retroarch_install::RetroArchBuild {
+    crate::retroarch_install::RetroArchBuild {
+        version: "1.22.2".into(),
+        url: RETROARCH_URL.into(),
+        size: RETROARCH_7Z.len() as u64,
+        sha256: crate::community::sha256_hex(RETROARCH_7Z),
+    }
+}
+
+/// The AppImage's `--appimage-extract` leaves its program, as the real one does; other programs
+/// go to the fake installer.
+// rom-onboarding:
+struct AppImageRunner(FakeInstaller);
+
+impl Runner for AppImageRunner {
+    fn run(&self, spec: RunSpec) -> BoxFuture<'_, io::Result<RunResult>> {
+        if spec.program.to_string_lossy().ends_with(".AppImage") {
+            let root = spec.dir.join("squashfs-root");
+            fs::create_dir_all(&root).unwrap();
+            fs::write(root.join("AppRun"), "run").unwrap();
+            return Box::pin(async {
+                Ok(RunResult { code: Some(0), timed_out: false, output: Vec::new() })
+            });
+        }
+        self.0.run(spec)
     }
 }
 
@@ -374,6 +415,17 @@ fn step_of(view: &StartView, which: StartStep) -> &StartStepView {
 
 fn states(view: &StartView) -> Vec<StepState> {
     view.steps.iter().map(|s| s.state.clone()).collect()
+}
+
+// rom-onboarding:
+/// How many times the start asked to install RetroArch.
+fn retroarch_asks(sink: &Recorder) -> usize {
+    lock(&sink.0)
+        .iter()
+        .filter(|e| {
+            matches!(e, Event::Start(v) if matches!(v.ask, Some(StartAsk::InstallRetroArch { .. })))
+        })
+        .count()
 }
 
 fn is_allow(view: &StartView) -> bool {
@@ -670,6 +722,187 @@ async fn a_rom_game_waits_for_launch() {
     );
     assert_eq!(flow.launcher.host_calls("generate").len(), 1, "shuffled once");
     assert_eq!(flow.connector.urls().len(), 1, "launching never joins");
+    // rom-onboarding: with RetroArch and the core there, no question is asked.
+    assert_eq!(retroarch_asks(&flow.sink), 0);
+}
+
+// rom-onboarding:
+/// Remembers `game`'s ROM as a good file in the data folder, so the start needs no ROM picked.
+fn remember_rom(dir: &Path, game: &str) -> PathBuf {
+    let good = dir.join("emerald.good.gba");
+    fs::write(&good, "rom").unwrap();
+    fs::create_dir_all(dir.join("data")).unwrap();
+    let settings = json!({"roms": {format!("rom.{game}"): good.to_string_lossy()}});
+    fs::write(dir.join("data/settings.json"), settings.to_string()).unwrap();
+    good
+}
+
+// rom-onboarding:
+/// Serves the fake internet's RetroArch archive and the core and info files for it.
+fn answer_retroarch(flow: &Flow) {
+    flow.fetch.answer(RETROARCH_URL, 200, RETROARCH_7Z);
+    let core = platform::core_download_url(Os::Linux, "mgba_libretro.so");
+    flow.fetch
+        .answer(&core, 200, zip_with("nightly/mgba_libretro.so", b"core bytes"));
+    flow.fetch
+        .answer(platform::CORE_INFO_URL, 200, zip_with("mgba_libretro.info", b"info text"));
+}
+
+// rom-onboarding:
+#[tokio::test(start_paused = true)]
+async fn two_concurrent_retroarch_installs_fetch_the_archive_once() {
+    let dir = temp_dir("flows-rom-install-twice");
+    remember_rom(&dir, "Pokemon Emerald");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    answer_retroarch(&flow);
+    let app = &flow.app;
+    app.game_new("Pokemon Emerald".into(), None, "Bridge".into(), Map::new())
+        .await
+        .unwrap();
+    wait_for_start(app, |v| matches!(v.ask, Some(StartAsk::InstallRetroArch { .. }))).await;
+
+    let noop = |_: RecipeProgress| {};
+    let (first, second) = tokio::join!(
+        app.inner.install_retroarch(&noop),
+        app.inner.install_retroarch(&noop)
+    );
+    assert!(first.is_ok() && second.is_ok(), "{first:?} {second:?}");
+    let archive = flow.fetch.asked().iter().filter(|u| *u == RETROARCH_URL).count();
+    assert_eq!(archive, 1, "the second install waits, then sees the first");
+}
+
+// rom-onboarding:
+#[tokio::test(start_paused = true)]
+async fn a_rom_game_with_no_retroarch_asks_once_then_is_ready() {
+    let dir = temp_dir("flows-rom-install");
+    remember_rom(&dir, "Pokemon Emerald");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    answer_retroarch(&flow);
+    let app = &flow.app;
+    let saved = app
+        .game_new("Pokemon Emerald".into(), None, "Bridge".into(), Map::new())
+        .await
+        .unwrap();
+
+    let asking = wait_for_start(app, |v| matches!(v.ask, Some(StartAsk::InstallRetroArch { .. })))
+        .await;
+    let Some(StartAsk::InstallRetroArch { version, folder, .. }) = asking.ask else {
+        panic!("not asked");
+    };
+    assert_eq!(version, "1.22.2");
+    assert!(folder.ends_with("retroarch"), "{folder}");
+    app.game_answer(true).await;
+
+    let ready = wait_for_start(app, |v| v.ready).await;
+    assert!(ready.ask.is_none() && ready.setup.is_none());
+    assert_eq!(retroarch_asks(&flow.sink), 1, "asked once");
+    let data = dir.join("data");
+    assert!(data.join("retroarch/installed.json").exists());
+    assert_eq!(fs::read(data.join("retroarch/cores/mgba_libretro.so")).unwrap(), b"core bytes");
+    assert_eq!(
+        fs::read(data.join("retroarch/info/mgba_libretro.info")).unwrap(),
+        b"info text"
+    );
+    let configs = flow.launcher.scripted.configs();
+    let patches = configs
+        .iter()
+        .filter(|c| c.arguments.get(1).map(String::as_str) == Some("patch"))
+        .count();
+    assert_eq!(patches, 1, "patched once, by the set-up");
+
+    let view = launch_when_ready(app, &saved.id).await;
+    assert!(view.done);
+    let configs = flow.launcher.scripted.configs();
+    let retroarch = configs
+        .iter()
+        .find(|c| c.arguments.iter().any(|a| a == "-L"))
+        .unwrap();
+    let config = retroarch.arguments.iter().position(|a| a == "--config").unwrap();
+    assert_eq!(
+        retroarch.arguments[config + 1],
+        data.join("retroarch/retroarch.cfg").to_string_lossy()
+    );
+    assert!(config < retroarch.arguments.iter().position(|a| a == "-L").unwrap());
+    let bridge = configs
+        .iter()
+        .find(|c| c.arguments.iter().any(|a| a.ends_with("ra_bizhawk_bridge.py")))
+        .unwrap();
+    let output = data.join("Games/AP_4711_P1_Bridge.gba");
+    assert!(bridge
+        .arguments
+        .ends_with(&["--rom".to_string(), output.to_string_lossy().into_owned()]));
+}
+
+// rom-onboarding:
+#[tokio::test(start_paused = true)]
+async fn not_now_stops_the_rom_start_and_downloads_nothing() {
+    let dir = temp_dir("flows-rom-not-now");
+    remember_rom(&dir, "Pokemon Emerald");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    answer_retroarch(&flow);
+    let app = &flow.app;
+    app.game_new("Pokemon Emerald".into(), None, "Bridge".into(), Map::new())
+        .await
+        .unwrap();
+    wait_for_start(app, |v| matches!(v.ask, Some(StartAsk::InstallRetroArch { .. }))).await;
+
+    app.game_answer(false).await;
+    let stopped = wait_for_start(app, |v| !v.running).await;
+    assert!(stopped.ask.is_none() && stopped.setup.is_none());
+    assert!(!stopped.ready && !stopped.done);
+    assert_eq!(step_of(&stopped, StartStep::SetUp).state, StepState::Waiting);
+    assert!(!flow.fetch.asked().iter().any(|url| url == RETROARCH_URL));
+    assert!(!dir.join("data/retroarch").exists());
+}
+
+// rom-onboarding:
+#[tokio::test(start_paused = true)]
+async fn a_failed_retroarch_download_fails_set_up_with_retry() {
+    let dir = temp_dir("flows-rom-download-fails");
+    remember_rom(&dir, "Pokemon Emerald");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    answer_retroarch(&flow);
+    flow.fetch.answer(RETROARCH_URL, 500, Vec::new());
+    let app = &flow.app;
+    app.game_new("Pokemon Emerald".into(), None, "Bridge".into(), Map::new())
+        .await
+        .unwrap();
+    wait_for_start(app, |v| matches!(v.ask, Some(StartAsk::InstallRetroArch { .. }))).await;
+    app.game_answer(true).await;
+
+    let failed = wait_for_start(app, |v| !v.running).await;
+    let set_up = step_of(&failed, StartStep::SetUp);
+    assert!(matches!(set_up.state, StepState::Failed { .. }), "{:?}", set_up.state);
+    assert_eq!(set_up.fix, Some(StartFix::Retry));
+    assert!(failed.setup.is_none() && !failed.done);
+}
+
+// rom-onboarding:
+#[tokio::test(start_paused = true)]
+async fn a_retroarch_download_that_does_not_match_fails_with_retry() {
+    let dir = temp_dir("flows-rom-download-mismatch");
+    remember_rom(&dir, "Pokemon Emerald");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    answer_retroarch(&flow);
+    flow.fetch
+        .answer(RETROARCH_URL, 200, vec![0u8; RETROARCH_7Z.len()]);
+    let app = &flow.app;
+    app.game_new("Pokemon Emerald".into(), None, "Bridge".into(), Map::new())
+        .await
+        .unwrap();
+    wait_for_start(app, |v| matches!(v.ask, Some(StartAsk::InstallRetroArch { .. }))).await;
+    app.game_answer(true).await;
+
+    let failed = wait_for_start(app, |v| !v.running).await;
+    let set_up = step_of(&failed, StartStep::SetUp);
+    match &set_up.state {
+        StepState::Failed { message } => {
+            assert!(message.contains("wasn't the file pallago expected"), "{message}")
+        }
+        other => panic!("not failed: {other:?}"),
+    }
+    assert_eq!(set_up.fix, Some(StartFix::Retry));
+    assert!(failed.setup.is_none() && !failed.done);
 }
 
 #[tokio::test(start_paused = true)]

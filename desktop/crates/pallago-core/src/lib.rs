@@ -30,6 +30,7 @@ pub mod overlay_server;
 // recipes:
 pub mod recipe;
 pub mod recipe_setup;
+pub mod retroarch_install;
 // twitch:
 pub mod eventsub;
 pub mod predictions;

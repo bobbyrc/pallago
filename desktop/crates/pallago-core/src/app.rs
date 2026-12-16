@@ -8,6 +8,8 @@ use crate::api::{
     self, Backend, ConnectionStatus, Event, EventSink, GameOptionGroup, HostRoute, HostView,
     OptionsLayout, PlayView, PlayerFileDraft, RecentRoom, RoomLookup, SessionView, TrackerFilter,
 };
+// rom-onboarding:
+use crate::api::RecipeProgress;
 use crate::availability::{AvailabilityService, HelperLaunch, REPLY_DEADLINE};
 use crate::catalog::{self, Catalog, CatalogError, CatalogRun, GameOptions};
 use crate::helper::Availability;
@@ -85,6 +87,9 @@ pub struct Deps {
     pub recipe_spawn: crate::recipe_setup::Spawn,
     /// The recipes' texts.
     pub recipes: Vec<String>,
+    // rom-onboarding:
+    /// The RetroArch a player without one gets; None where there is no official build.
+    pub retroarch_build: Option<crate::retroarch_install::RetroArchBuild>,
     // twitch:
     /// Twitch's HTTP (the login and Helix); the real one reaches Twitch only.
     pub twitch_http: Arc<dyn crate::seams::Http>,
@@ -125,6 +130,8 @@ impl Deps {
                 .iter()
                 .map(|t| t.to_string())
                 .collect(),
+            // rom-onboarding:
+            retroarch_build: crate::retroarch_install::pinned(Os::current()),
             // twitch:
             twitch_http: Arc::new(crate::twitch_net::ReqwestHttp::new()),
             keychain: Arc::new(crate::twitch_net::OsKeychain),
@@ -140,6 +147,9 @@ struct PlayOpen {
     path: PathBuf,
     info: OpenPatch,
     setup: PlaySetup,
+    // rom-onboarding:
+    /// The ROM is already patched into the output, so a start needn't patch it again.
+    patched: bool,
 }
 
 struct Inner {
@@ -150,6 +160,10 @@ struct Inner {
     sink: Arc<dyn EventSink>,
     fetch: Arc<dyn crate::seams::Fetch>,
     retroarch: RetroArchPaths,
+    // rom-onboarding:
+    retroarch_build: Option<crate::retroarch_install::RetroArchBuild>,
+    // rom-onboarding: one RetroArch install at a time; a cancelled one keeps running.
+    retroarch_install: tokio::sync::Mutex<()>,
     join_timeout: Duration,
     store: Store,
     settings: Mutex<Settings>,
@@ -263,7 +277,8 @@ impl App {
             connector,
             fetch,
             launcher,
-            retroarch,
+            // rom-onboarding:
+            mut retroarch,
             quit_retroarch,
             reply_deadline,
             host_start_deadline,
@@ -281,8 +296,14 @@ impl App {
             twitch_connector,
             twitch_client_id,
             eventsub_url,
+            // rom-onboarding:
+            retroarch_build,
             ..
         } = deps;
+        // rom-onboarding: pallago's own RetroArch lives under the data folder unless Deps set one.
+        retroarch
+            .own_dir
+            .get_or_insert_with(|| data_dir.join("retroarch"));
 
         let availability_helper = helper.clone();
         let availability_launcher = launcher.clone();
@@ -364,6 +385,9 @@ impl App {
                 sink,
                 fetch,
                 retroarch,
+                // rom-onboarding:
+                retroarch_build,
+                retroarch_install: Default::default(),
                 join_timeout,
                 store,
                 settings: Mutex::new(loaded),
@@ -768,7 +792,15 @@ impl Inner {
         let Some(info) = info else {
             return Err(play_script_error(&lines).unwrap_or_else(|| GENERIC_PLAY_ERROR.to_string()));
         };
-        let remembered = lock(&self.settings).roms.get(&rom_key(&info)).cloned();
+        // rom-onboarding: the Library remembers a found ROM under each base MD5 the patch accepts.
+        let remembered = {
+            let settings = lock(&self.settings);
+            info.base_checksums
+                .iter()
+                .find_map(|md5| settings.roms.get(&format!("rom.{md5}")))
+                .or_else(|| settings.roms.get(&rom_key(&info)))
+                .cloned()
+        };
         // library: the Library's Play button reopens the last patch per game.
         self.update_settings(|settings| {
             settings
@@ -779,12 +811,18 @@ impl Inner {
         {
             let mut open_patch = lock(&self.open_patch);
             // Reopening the same file (after RetroArch closed) keeps what the player typed.
-            let setup = open_patch
+            let (setup, patched) = open_patch
                 .take()
                 .filter(|open| open.path == path)
-                .map(|open| open.setup)
+                .map(|open| (open.setup, open.patched))
                 .unwrap_or_default();
-            *open_patch = Some(PlayOpen { path, info, setup });
+            // rom-onboarding: a different patch has no patched ROM yet.
+            *open_patch = Some(PlayOpen {
+                path,
+                info,
+                setup,
+                patched,
+            });
         }
         self.refresh_setup();
         if let Some(rom) = remembered.filter(|rom| Path::new(rom).exists()) {
@@ -844,8 +882,8 @@ impl Inner {
             Ok(())
         } else {
             Err(format!(
-                "Couldn't install it automatically. Open RetroArch, choose Load Core, then Download a Core, and pick “Nintendo - Game Boy Advance ({})”.",
-                game.core_name
+                "Couldn't install it automatically. Open RetroArch, choose Load Core, then Download a Core, and pick “{}”.",
+                game.downloader
             ))
         }
     }
@@ -858,7 +896,19 @@ impl Inner {
         let Some(retroarch) = retroarch else {
             return Err("pallago can't find RetroArch.".into());
         };
-        let (program, args) = platform::open_retroarch_command(self.os, &retroarch);
+        // rom-onboarding: pallago's own RetroArch opens with the config pallago writes for it.
+        let mut config = None;
+        if self.retroarch.is_own(&retroarch)
+            && let Some(own_dir) = self.retroarch.own_dir.as_deref()
+            && let Some(own_config) = self.retroarch.own_config()
+        {
+            if let Err(e) = crate::retroarch_install::write_config(self.os, own_dir, &own_config) {
+                eprintln!("pallago: couldn't write RetroArch's config: {e}");
+            }
+            config = Some(own_config);
+        }
+        let (program, args) =
+            platform::open_retroarch_command(self.os, &retroarch, config.as_deref());
         let mut child = std::process::Command::new(program)
             .args(args)
             .spawn()
@@ -893,7 +943,11 @@ impl Inner {
             .clone()
             .map_or_else(|| RomCheck::Ok(rom), RomCheck::Wrong);
         // The player may have opened another patch while play.py ran: that one gets no result.
-        if !self.edit_open_patch(&patch, |open| open.setup.rom = result) {
+        // rom-onboarding: a ROM check result (new ROM) means the output must be patched again.
+        if !self.edit_open_patch(&patch, |open| {
+            open.setup.rom = result;
+            open.patched = false;
+        }) {
             return;
         }
         if error.is_none() {
@@ -926,6 +980,99 @@ impl Inner {
         self.check_rom(PathBuf::from(path)).await;
     }
 
+    // rom-onboarding:
+    /// Where the open patch's patched ROM goes: `Games/<patch name>` in the data folder.
+    fn play_output(&self, open: &PlayOpen) -> PathBuf {
+        let stem = open
+            .path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.data_dir
+            .join("Games")
+            .join(format!("{stem}{}", open.info.result_file_ending))
+    }
+
+    // rom-onboarding:
+    /// The open patch's checklist answers, so a start can see what it still needs.
+    fn play_setup(&self) -> Option<PlaySetup> {
+        lock(&self.open_patch)
+            .as_ref()
+            .map(|open| open.setup.clone())
+    }
+
+    // rom-onboarding:
+    /// Patches the checked ROM into the open patch's output, the same run the supervisor's Patch step makes.
+    async fn rom_patch(&self) -> Result<(), String> {
+        let Some(helper) = self.helper.as_ref() else {
+            return Err(NO_HELPER_PATCH.to_string());
+        };
+        let (patch, rom, output) = {
+            let open = lock(&self.open_patch);
+            let Some(open) = open.as_ref() else {
+                return Err(GENERIC_PLAY_ERROR.to_string());
+            };
+            let RomCheck::Ok(rom) = &open.setup.rom else {
+                return Err("pallago lost your ROM. Choose it again.".to_string());
+            };
+            (open.path.clone(), rom.clone(), self.play_output(open))
+        };
+        let mut config = helper.running("play.py");
+        config.arguments.extend([
+            "patch".to_string(),
+            patch.to_string_lossy().into_owned(),
+            rom.to_string_lossy().into_owned(),
+            output.to_string_lossy().into_owned(),
+        ]);
+        let lines = self.supervisor.run_script(config).await;
+        if let Some(error) = play_script_error(&lines) {
+            return Err(error);
+        }
+        // If the player opened another patch meanwhile, that one isn't patched: nothing to mark.
+        self.edit_open_patch(&patch, |open| open.patched = true);
+        Ok(())
+    }
+
+    // rom-onboarding:
+    /// Downloads pallago's own RetroArch into its folder, then finds RetroArch again.
+    async fn install_retroarch(
+        &self,
+        report: &(dyn Fn(RecipeProgress) + Send + Sync),
+    ) -> Result<(), String> {
+        let (Some(build), Some(own_dir)) = (
+            self.retroarch_build.as_ref(),
+            self.retroarch.own_dir.as_deref(),
+        ) else {
+            return Err("pallago can't download RetroArch for this computer. Install RetroArch from retroarch.com, then try again.".to_string());
+        };
+        let _one_at_a_time = self.retroarch_install.lock().await;
+        self.refresh_setup();
+        if lock(&self.open_patch)
+            .as_ref()
+            .is_some_and(|open| open.setup.retroarch.is_some())
+        {
+            return Ok(()); // an earlier install finished while this one waited
+        }
+        crate::retroarch_install::install(
+            &*self.recipe_fetch,
+            &*self.recipe_runner,
+            self.os,
+            build,
+            own_dir,
+            report,
+        )
+        .await?;
+        self.refresh_setup();
+        let found = lock(&self.open_patch)
+            .as_ref()
+            .is_some_and(|open| open.setup.retroarch.is_some());
+        if found {
+            Ok(())
+        } else {
+            Err("pallago couldn't set RetroArch up.".to_string())
+        }
+    }
+
     async fn play_start(self: &Arc<Self>) {
         let inner = self.clone();
         tokio::spawn(async move { inner.start_play().await });
@@ -943,18 +1090,10 @@ impl Inner {
             else {
                 return;
             };
-            let stem = open
-                .path
-                .file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_default();
             PlayPlan {
                 patch: open.path.clone(),
                 rom: rom.clone(),
-                output: self
-                    .data_dir
-                    .join("Games")
-                    .join(format!("{stem}{}", open.info.result_file_ending)),
+                output: self.play_output(open),
                 retroarch: retroarch.clone(),
                 core: core.clone(),
                 network_config: self.data_dir.join("retroarch-network.cfg"),
@@ -964,8 +1103,23 @@ impl Inner {
                 bridge: helper.running("../bridge/ra_bizhawk_bridge.py"),
                 os: self.os,
                 password: open.setup.password.clone(),
+                // rom-onboarding:
+                config: None,
+                patched: open.patched,
             }
         };
+        // rom-onboarding: pallago's own RetroArch starts from the config pallago writes for it.
+        let mut plan = plan;
+        if self.retroarch.is_own(&plan.retroarch)
+            && let Some(own_dir) = self.retroarch.own_dir.as_deref()
+            && let Some(config) = self.retroarch.own_config()
+        {
+            let written = crate::retroarch_install::write_config(self.os, own_dir, &config);
+            if let Err(e) = written {
+                eprintln!("pallago: couldn't write RetroArch's config: {e}");
+            }
+            plan.config = Some(config);
+        }
         self.supervisor.play(plan, self.join_fn()).await;
     }
 
@@ -2315,6 +2469,9 @@ mod tests {
     const RETROARCH: &str = "/fake/retroarch";
     // library: the MD5 of "library rom".
     const LIBRARY_ROM: &str = "6f2dacf5bcb6d453fb8fc0490f89697f";
+    // rom-onboarding: a patch that accepts two base ROMs, like Castlevania - Circle of the Moon.
+    const TWOHASH_FIRST: &str = "50a1089600603a94e15ecf287f8d5a1f";
+    const TWOHASH_SECOND: &str = "87a1bd6577b6702f97a60fc55772ad74";
 
     // overlay:
     struct OverlayFiles;
@@ -2731,6 +2888,8 @@ mod tests {
         twitch: Arc<FakeTwitch>,
         keychain: Arc<FakeKeychain>,
         twitch_connector: Arc<FakeConnector>,
+        // rom-onboarding:
+        retroarch_build: Option<crate::retroarch_install::RetroArchBuild>,
     }
 
     impl Parts {
@@ -2753,6 +2912,8 @@ mod tests {
                 twitch: FakeTwitch::new(),
                 keychain: FakeKeychain::new(),
                 twitch_connector: FakeConnector::new(Vec::new(), &[]),
+                // rom-onboarding:
+                retroarch_build: None,
             }
         }
 
@@ -2770,6 +2931,8 @@ mod tests {
                     os: Os::Linux,
                     home: self.home.clone(),
                     env: BTreeMap::new(),
+                    // rom-onboarding: no pallago RetroArch folder here, so is_own is false for every path.
+                    own_dir: None,
                     file_exists: Arc::new(move |path: &Path| {
                         present.iter().any(|p| p == path) || lock(&late).iter().any(|p| p == path)
                     }),
@@ -2791,6 +2954,8 @@ mod tests {
                 twitch_connector: self.twitch_connector.clone(),
                 twitch_client_id: "test-client".to_string(),
                 eventsub_url: "wss://eventsub.test/ws".to_string(),
+                // rom-onboarding:
+                retroarch_build: self.retroarch_build.clone(),
             }
         }
     }
@@ -2854,9 +3019,15 @@ mod tests {
                         }
                         let server = if path.contains("linked") { ADDRESS } else { "" };
                         let base = if path.contains("library") { LIBRARY_ROM } else { "" };
+                        // rom-onboarding: a two-checksum patch reports both, with the first as base_checksum.
+                        let (base, checksums) = if path.contains("twohash") {
+                            (TWOHASH_FIRST, json!([TWOHASH_FIRST, TWOHASH_SECOND]))
+                        } else {
+                            (base, json!([base]))
+                        };
                         Some(vec![json!({
                             "game": "Pokemon Emerald", "player_name": "Bridge", "server": server,
-                            "base_checksum": base, "result_file_ending": ".gba",
+                            "base_checksum": base, "base_checksums": checksums, "result_file_ending": ".gba",
                         })
                         .to_string()])
                     }
@@ -3797,6 +3968,31 @@ mod tests {
     }
 
     // library:
+    // rom-onboarding: a ROM the Library found under the patch's second accepted checksum is still used.
+    #[tokio::test(start_paused = true)]
+    async fn play_open_finds_a_rom_under_any_accepted_checksum() {
+        let dir = temp_dir("twohash-rom");
+        let parts = Parts::new(&dir);
+        let rom = dir.join("coty.good.gba");
+        fs::write(&rom, "rom").unwrap();
+        let app = new_app(&dir, Some(make_helper(&dir)), &Recorder::new(), &parts);
+        let path = rom.to_string_lossy().into_owned();
+        app.inner.update_settings(|settings| {
+            settings
+                .roms
+                .insert(format!("rom.{TWOHASH_SECOND}"), path.clone());
+        });
+
+        let opened = app
+            .play_open("/patches/twohash.apemerald".into())
+            .await
+            .unwrap();
+        let row = row(&opened, ChecklistRow::Rom);
+        assert!(row.done);
+        assert_eq!(row.detail, "coty.good.gba");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[tokio::test]
     async fn play_open_remembers_the_patch_per_game() {
         let dir = temp_dir("library-patch");

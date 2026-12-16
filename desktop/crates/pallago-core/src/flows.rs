@@ -4,9 +4,9 @@
 
 use super::{App, Inner, JOIN_POLL, lock, now_ms};
 use crate::api::{
-    ConnectionStatus, Event, FriendFile, GameDetails, GameStart, HostPhase, HostPlayer, HostRoute,
-    HostedGame, InGameStep, RecipeStatus, RoomLookup, SavedGame, StartAsk, StartFix, StartStep,
-    StartStepView, StartView, StepState,
+    ChecklistRow, ConnectionStatus, Event, FriendFile, GameDetails, GameStart, HostPhase,
+    HostPlayer, HostRoute, HostedGame, InGameStep, RecipeProgress, RecipeStatus, RoomLookup,
+    SavedGame, StartAsk, StartFix, StartStep, StartStepView, StartView, StepState,
 };
 use crate::catalog;
 use crate::games::{self, FriendRecord, GameRecord};
@@ -290,6 +290,8 @@ fn new_view(record: &GameRecord) -> StartView {
         friend_files: Vec::new(),
         // runfix-flow:
         ready: false,
+        // rom-onboarding:
+        setup: None,
     }
 }
 
@@ -1639,6 +1641,8 @@ impl App {
     }
 
     /// The ROM game's patch, opened and pointed at the room, with its checklist met.
+    // rom-onboarding: the set-up stages, in order: ask for RetroArch, download it, install the core,
+    // then patch the ROM. Each shows in `StartView::setup`; a failure clears it and stops the start.
     async fn flows_rom(
         &self,
         mine: u64,
@@ -1659,12 +1663,97 @@ impl App {
         let password = password.to_string();
         self.inner
             .edit_play(move |open| open.setup.password = password);
+        let game = supported_game(&record.game, self.inner.os);
+        let rom_done = self.inner.play_view().is_some_and(|view| {
+            view.checklist
+                .iter()
+                .any(|item| item.row == ChecklistRow::Rom && item.done)
+        });
+        self.inner.flows_live(mine)?;
+        let (Some(game), true) = (game, rom_done) else {
+            let message = format!("{} needs one more thing before it can start.", record.game);
+            return Err(self.flows_fail(mine, StartStep::SetUp, message, StartFix::Checklist));
+        };
+        let fail = |message: String, fix: StartFix| {
+            self.inner.flows_view(mine, |v| v.setup = None);
+            self.flows_fail(mine, StartStep::SetUp, message, fix)
+        };
+
+        if self
+            .inner
+            .play_setup()
+            .unwrap_or_default()
+            .retroarch
+            .is_none()
+        {
+            let (Some(build), Some(own_dir)) = (
+                self.inner.retroarch_build.clone(),
+                self.inner.retroarch.own_dir.clone(),
+            ) else {
+                let message = "pallago can't download RetroArch for this computer. Install RetroArch from retroarch.com, then try again.".to_string();
+                return Err(fail(message, StartFix::Retry));
+            };
+            let ask = StartAsk::InstallRetroArch {
+                version: build.version.clone(),
+                size: build.size,
+                folder: own_dir.to_string_lossy().into_owned(),
+            };
+            self.flows_ask(mine, ask).await?;
+            // Downloads report per network chunk: only a new stage or a new whole percent reaches the screens.
+            let last = std::sync::Mutex::new(None::<(String, u64)>);
+            let report = |progress: RecipeProgress| {
+                let percent = (progress.done * 100)
+                    .checked_div(progress.total)
+                    .unwrap_or(0);
+                let key = (progress.stage.clone(), percent);
+                if lock(&last).replace(key.clone()) == Some(key) {
+                    return;
+                }
+                self.inner.flows_view(mine, |v| v.setup = Some(progress));
+            };
+            let installed = self.inner.install_retroarch(&report).await;
+            self.inner.flows_live(mine)?;
+            if let Err(message) = installed {
+                return Err(fail(message, StartFix::Retry));
+            }
+        }
+
+        if self.inner.play_setup().unwrap_or_default().core.is_none() {
+            let stage = format!("Installing {}", game.core_name);
+            self.inner.flows_view(mine, |v| {
+                v.setup = Some(RecipeProgress {
+                    stage,
+                    done: 0,
+                    total: 0,
+                })
+            });
+            let installed = self.inner.play_install_core().await;
+            self.inner.flows_live(mine)?;
+            if let Err(message) = installed {
+                return Err(fail(message, StartFix::Retry));
+            }
+        }
+
         let ready = self.inner.play_view().is_some_and(|view| view.can_play);
         self.inner.flows_live(mine)?;
         if !ready {
             let message = format!("{} needs one more thing before it can start.", record.game);
-            return Err(self.flows_fail(mine, StartStep::SetUp, message, StartFix::Checklist));
+            return Err(fail(message, StartFix::Checklist));
         }
+
+        self.inner.flows_view(mine, |v| {
+            v.setup = Some(RecipeProgress {
+                stage: "Patching your ROM".into(),
+                done: 0,
+                total: 0,
+            })
+        });
+        let patched = self.inner.rom_patch().await;
+        self.inner.flows_live(mine)?;
+        if let Err(message) = patched {
+            return Err(fail(message, StartFix::Retry));
+        }
+        self.inner.flows_view(mine, |v| v.setup = None);
         Ok(())
     }
 
