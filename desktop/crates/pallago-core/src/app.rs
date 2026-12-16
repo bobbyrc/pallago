@@ -90,6 +90,8 @@ pub struct Deps {
     // rom-onboarding:
     /// The RetroArch a player without one gets; None where there is no official build.
     pub retroarch_build: Option<crate::retroarch_install::RetroArchBuild>,
+    // snes-sni: the SNI an SNES game needs; None where there is no official build.
+    pub sni_build: Option<crate::sni::SniBuild>,
     // twitch:
     /// Twitch's HTTP (the login and Helix); the real one reaches Twitch only.
     pub twitch_http: Arc<dyn crate::seams::Http>,
@@ -132,6 +134,8 @@ impl Deps {
                 .collect(),
             // rom-onboarding:
             retroarch_build: crate::retroarch_install::pinned(Os::current()),
+            // snes-sni:
+            sni_build: crate::sni::pinned(Os::current()),
             // twitch:
             twitch_http: Arc::new(crate::twitch_net::ReqwestHttp::new()),
             keychain: Arc::new(crate::twitch_net::OsKeychain),
@@ -164,6 +168,9 @@ struct Inner {
     retroarch_build: Option<crate::retroarch_install::RetroArchBuild>,
     // rom-onboarding: one RetroArch install at a time; a cancelled one keeps running.
     retroarch_install: tokio::sync::Mutex<()>,
+    // snes-sni: SNI's build, and one SNI install at a time.
+    sni_build: Option<crate::sni::SniBuild>,
+    sni_install: tokio::sync::Mutex<()>,
     join_timeout: Duration,
     store: Store,
     settings: Mutex<Settings>,
@@ -298,6 +305,8 @@ impl App {
             eventsub_url,
             // rom-onboarding:
             retroarch_build,
+            // snes-sni:
+            sni_build,
             ..
         } = deps;
         // rom-onboarding: pallago's own RetroArch lives under the data folder unless Deps set one.
@@ -388,6 +397,9 @@ impl App {
                 // rom-onboarding:
                 retroarch_build,
                 retroarch_install: Default::default(),
+                // snes-sni:
+                sni_build,
+                sni_install: Default::default(),
                 join_timeout,
                 store,
                 settings: Mutex::new(loaded),
@@ -1073,6 +1085,43 @@ impl Inner {
         }
     }
 
+    // snes-sni: where SNI lives: its own folder under the data folder.
+    fn sni_dir(&self) -> PathBuf {
+        self.data_dir.join("sni")
+    }
+
+    // snes-sni:
+    fn sni_installed(&self) -> bool {
+        crate::sni::installed(self.os, &self.sni_dir()).is_some()
+    }
+
+    // snes-sni: downloads SNI into its folder, unless an earlier install finished while this one waited.
+    async fn install_sni(
+        &self,
+        report: &(dyn Fn(RecipeProgress) + Send + Sync),
+    ) -> Result<(), String> {
+        let Some(build) = self.sni_build.as_ref() else {
+            return Err(
+                "pallago can't download SNI for this computer, so it can't start this game here."
+                    .to_string(),
+            );
+        };
+        let _one_at_a_time = self.sni_install.lock().await;
+        if self.sni_installed() {
+            return Ok(());
+        }
+        crate::sni::install(
+            &*self.recipe_fetch,
+            &*self.recipe_runner,
+            self.os,
+            build,
+            &self.sni_dir(),
+            report,
+        )
+        .await
+        .map(|_| ())
+    }
+
     async fn play_start(self: &Arc<Self>) {
         let inner = self.clone();
         tokio::spawn(async move { inner.start_play().await });
@@ -1111,7 +1160,7 @@ impl Inner {
                     .filter(|g| g.link == Link::Own)
                     .map(|_| open.info.game.clone()),
                 // snes-sni:
-                link: crate::play_checklist::Link::Bridge,
+                link: supported_game(&open.info.game, self.os).map_or(Link::Bridge, |g| g.link),
                 sni_port: crate::sni::PORT,
             }
         };
@@ -1126,6 +1175,14 @@ impl Inner {
                 eprintln!("pallago: couldn't write RetroArch's config: {e}");
             }
             plan.config = Some(config);
+        }
+        // snes-sni: SNI runs from its folder with its own home, emptied for each start.
+        if plan.link == Link::Sni {
+            let sni_dir = self.sni_dir();
+            let home = crate::sni::home(&sni_dir);
+            crate::sni::reset_home(&home);
+            plan.bridge =
+                crate::sni::launch_config(&crate::sni::program_path(self.os, &sni_dir), &home);
         }
         self.supervisor.play(plan, self.join_fn()).await;
     }
@@ -2897,6 +2954,8 @@ mod tests {
         twitch_connector: Arc<FakeConnector>,
         // rom-onboarding:
         retroarch_build: Option<crate::retroarch_install::RetroArchBuild>,
+        // snes-sni:
+        sni_build: Option<crate::sni::SniBuild>,
     }
 
     impl Parts {
@@ -2921,6 +2980,8 @@ mod tests {
                 twitch_connector: FakeConnector::new(Vec::new(), &[]),
                 // rom-onboarding:
                 retroarch_build: None,
+                // snes-sni:
+                sni_build: None,
             }
         }
 
@@ -2963,6 +3024,8 @@ mod tests {
                 eventsub_url: "wss://eventsub.test/ws".to_string(),
                 // rom-onboarding:
                 retroarch_build: self.retroarch_build.clone(),
+                // snes-sni:
+                sni_build: self.sni_build.clone(),
             }
         }
     }
@@ -3032,17 +3095,26 @@ mod tests {
                         } else {
                             (base, json!([base]))
                         };
+                        // snes-sni: a .apsm patch is a Super Metroid patch, the rest Pokemon Emerald.
+                        let (game, ending) = if path.ends_with(".apsm") {
+                            ("Super Metroid", ".sfc")
+                        } else {
+                            ("Pokemon Emerald", ".gba")
+                        };
                         Some(vec![json!({
-                            "game": "Pokemon Emerald", "player_name": "Bridge", "server": server,
-                            "base_checksum": base, "base_checksums": checksums, "result_file_ending": ".gba",
+                            "game": game, "player_name": "Bridge", "server": server,
+                            "base_checksum": base, "base_checksums": checksums, "result_file_ending": ending,
                         })
                         .to_string()])
                     }
                     "patch" => Some(vec![json!({"ok": true}).to_string()]),
-                    "rom" if arg(3).ends_with("good.gba") => Some(vec![json!({"ok": true}).to_string()]),
+                    // snes-sni: a good SNES ROM is good too.
+                    "rom" if arg(3).ends_with("good.gba") || arg(3).ends_with("good.sfc") => Some(vec![json!({"ok": true}).to_string()]),
                     "rom" => Some(vec![json!({"ok": false, "error": "That isn't the right ROM for this patch."}).to_string()]),
                     // The game client prints the line that means it linked to the room.
                     "client" => Some(vec!["Running handler for Pokemon Emerald".to_string()]),
+                    // snes-sni: the SNI client prints the same line once it has linked.
+                    "sni-client" => Some(vec!["Running handler for Super Metroid".to_string()]),
                     _ => None,
                 },
                 "host.py" => match arg(1) {

@@ -1040,6 +1040,19 @@ pub enum StartAsk {
     // rom-onboarding:
     /// No RetroArch on this computer: may pallago download the official build into `folder`?
     InstallRetroArch { version: String, size: u64, folder: String },
+    // snes-sni: an SNES game needs SNI (and maybe RetroArch too): may pallago download them? One
+    // question covers both when both are missing.
+    InstallSni { version: String, size: u64, folder: String, retroarch: Option<RetroArchOffer> },
+}
+
+// snes-sni:
+/// The RetroArch part of an `InstallSni` question.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RetroArchOffer {
+    pub version: String,
+    pub size: u64,
+    pub folder: String,
 }
 
 /// The Archipelago terms and values, shown only under Details.
@@ -1125,6 +1138,35 @@ mod tests {
     }
 
     // rom-onboarding:
+    // snes-sni:
+    #[test]
+    fn install_sni_ask_serializes_with_and_without_retroarch() {
+        let alone = StartAsk::InstallSni {
+            version: "0.0.100".into(),
+            size: 17_314_935,
+            folder: "/data/sni".into(),
+            retroarch: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&alone).unwrap(),
+            json!({"kind": "installSni", "version": "0.0.100", "size": 17314935, "folder": "/data/sni", "retroarch": null})
+        );
+        let both = StartAsk::InstallSni {
+            version: "0.0.100".into(),
+            size: 17_314_935,
+            folder: "/data/sni".into(),
+            retroarch: Some(RetroArchOffer {
+                version: "1.22.2".into(),
+                size: 1,
+                folder: "/data/retroarch".into(),
+            }),
+        };
+        assert_eq!(
+            serde_json::to_value(&both).unwrap()["retroarch"],
+            json!({"version": "1.22.2", "size": 1, "folder": "/data/retroarch"})
+        );
+    }
+
     #[test]
     fn install_retroarch_ask_and_setup_stage_serialize() {
         let ask = StartAsk::InstallRetroArch {

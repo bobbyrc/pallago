@@ -341,6 +341,24 @@
           <button class="plain small muted" onclick={() => answer(false)}>Not now</button>
         </div>
       </div>
+    {:else if ask.kind === "installSni"}
+      <!-- snes-sni: no SNI in pallago's folder yet; pallago downloads the official SNI after this OK, and RetroArch too when it is missing. -->
+      <div class="ask" role="group" aria-label={ask.retroarch ? `pallago needs RetroArch and SNI to run ${game}.` : `pallago needs SNI to run ${game}.`}>
+        <b>{ask.retroarch ? `pallago needs RetroArch and SNI to run ${game}.` : `pallago needs SNI to run ${game}.`}</b>
+        {#if ask.retroarch}
+          <p class="small muted">RetroArch is the free emulator that plays the game. pallago downloads the official RetroArch {ask.retroarch.version} ({Math.round(ask.retroarch.size / 1048576)} MB) and keeps it in its own folder. If you install RetroArch yourself later, pallago uses yours.</p>
+        {/if}
+        <p class="small muted">SNI is a small free program that lets Archipelago see what happens in a Super Nintendo game, so the items you find reach the room. pallago downloads the official SNI {ask.version} ({Math.round(ask.size / 1048576)} MB), runs it only while you play, and keeps it in its own folder.</p>
+        <details class="files">
+          <summary>Where it goes</summary>
+          {#if ask.retroarch}<p class="small muted">{ask.retroarch.folder}</p>{/if}
+          <p class="small muted">{ask.folder}</p>
+        </details>
+        <div class="row">
+          <button class="accent-button" onclick={() => answer(true)}>Download and continue</button>
+          <button class="plain small muted" onclick={() => answer(false)}>Not now</button>
+        </div>
+      </div>
     {/if}
   {/if}
 
