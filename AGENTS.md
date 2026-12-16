@@ -91,6 +91,13 @@ re-litigate one.
 - **Real-game runs on the Mac** read the user's ROM and never copy or commit it. A run that must
   change the user's RetroArch config needs the user's approval, a backup, and a byte-identical
   restore checked by checksum afterwards.
+- **A temp `HOME` does not isolate RetroArch on macOS.** pallago starts it through `open`, and
+  LaunchServices gives the app the login session's environment, so it still resolves its default
+  folders under the real `~/Library/Application Support/RetroArch` and `~/Documents/RetroArch` (a
+  live run once created `cht/<core>` there). For a live run use
+  `cargo run --example pallago-live-start` with `--protect` on both folders: it starts RetroArch
+  directly, under `sandbox-exec`, with writes to them denied. Record a listing of both folders
+  before and after, and run one live check at a time (port 55355 is shared).
 <!-- overlay: -->
 - **The overlay server binds 127.0.0.1 only, checks the `Host` header and sends no CORS headers.**
   Keep all three; they are what keeps websites out. Nothing listens until the streamer turns it on.
