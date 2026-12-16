@@ -76,6 +76,28 @@ const GAMES: &[(&str, &str, &str, &str, &str)] = &[
         "Gambatte",
         "Nintendo - Game Boy / Color (Gambatte)",
     ),
+    // bridge-consoles: NES and N64 games through the BizHawk bridge.
+    (
+        "Mega Man 2",
+        "NES",
+        "fceumm",
+        "FCEUmm",
+        "Nintendo - NES / Famicom (FCEUmm)",
+    ),
+    (
+        "Mega Man 3",
+        "NES",
+        "fceumm",
+        "FCEUmm",
+        "Nintendo - NES / Famicom (FCEUmm)",
+    ),
+    (
+        "Castlevania 64",
+        "Nintendo 64",
+        "mupen64plus_next",
+        "Mupen64Plus-Next",
+        "Nintendo - Nintendo 64 (Mupen64Plus-Next)",
+    ),
 ];
 
 pub fn supported_game(game: &str, os: Os) -> Option<PlayGame> {
@@ -439,6 +461,28 @@ mod tests {
         assert_eq!(
             core.detail,
             "The part of RetroArch that plays Game Boy games."
+        );
+    }
+
+    // bridge-consoles: NES and N64 rows name their cores, and each core has an info file.
+    #[test]
+    fn nes_and_n64_games_use_their_cores() {
+        let mega2 = supported_game("Mega Man 2", Os::MacOs).unwrap();
+        assert_eq!(mega2.core_file, "fceumm_libretro.dylib");
+        assert_eq!(mega2.core_name, "FCEUmm");
+        assert_eq!(mega2.console, "NES");
+        assert_eq!(mega2.downloader, "Nintendo - NES / Famicom (FCEUmm)");
+        assert_eq!(
+            supported_game("Mega Man 3", Os::Linux).unwrap().core_file,
+            "fceumm_libretro.so"
+        );
+        let castlevania = supported_game("Castlevania 64", Os::Windows).unwrap();
+        assert_eq!(castlevania.core_file, "mupen64plus_next_libretro.dll");
+        assert_eq!(castlevania.console, "Nintendo 64");
+        assert_eq!(castlevania.core_name, "Mupen64Plus-Next");
+        assert_eq!(
+            platform::core_info_file("mupen64plus_next_libretro.dylib"),
+            "mupen64plus_next_libretro.info"
         );
     }
 }

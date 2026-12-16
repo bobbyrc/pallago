@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import sys
+import tempfile
 import zipfile
 
 
@@ -79,6 +80,19 @@ def read_rom(manifest: dict, rom: str) -> bytes:
     return data
 
 
+_UNSET = object()
+
+
+def use_rom_file(game: str, path: str):
+    """Points the world's own rom_file setting at path; returns (group, previous value or _UNSET) so the caller can restore it."""
+    import settings
+    from worlds.AutoWorld import AutoWorldRegister
+    group = getattr(settings.get_settings(), AutoWorldRegister.world_types[game].settings_key)
+    previous = vars(group).get("rom_file", _UNSET)
+    group.rom_file = path
+    return group, previous
+
+
 def patch(patch_file: str, rom: str, output: str) -> None:
     manifest = read_manifest(patch_file)
     rom_bytes = read_rom(manifest, rom)
@@ -89,6 +103,25 @@ def patch(patch_file: str, rom: str, output: str) -> None:
     if handler is None:
         raise PlayError(f"pallago can't patch {manifest['game']} games yet.")
     container = handler(patch_file)
+    # bridge-consoles: NES worlds build their base themselves (headerless ROM plus their own iNES header).
+    # shortcut: only .nes builds its base through the world's own rom_file setting, move every game to it when a second console needs it
+    if manifest["result_file_ending"].lower() == ".nes":
+        with tempfile.TemporaryDirectory(prefix="pallago-base-") as tmp:
+            base = os.path.join(tmp, "base" + manifest["result_file_ending"])
+            with open(base, "wb") as f:
+                f.write(rom_bytes)
+            group, previous = use_rom_file(manifest["game"], base)
+            try:
+                os.makedirs(os.path.dirname(output) or ".", exist_ok=True)
+                container.patch(output)
+            finally:
+                # The override must not outlive the temp file, or Archipelago's autosave can write a dead path into host.yaml.
+                # Restore what host.yaml had, so a player's own rom_file survives too.
+                if previous is _UNSET:
+                    vars(group).pop("rom_file", None)
+                else:
+                    vars(group)["rom_file"] = previous
+        return
     # Feed the player's ROM in directly instead of through host.yaml's rom_file setting.
     handler.source_data = rom_bytes
     os.makedirs(os.path.dirname(output) or ".", exist_ok=True)
