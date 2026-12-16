@@ -1,5 +1,7 @@
 # More consoles through the BizHawk bridge (NES and N64): design
 
+Status: approved 2026-12-15.
+
 Stream `bridge-consoles` of the 2026-12-16 wave. Builds on `2026-12-15-rom-onboarding.md`.
 
 ## Intent
@@ -115,7 +117,22 @@ adds such a game, or a row for a game that vanished, fails with a message naming
   `mm3`, `cv64`), `bridge/live_games.py` (the same three, including an RDRAM byte-order check).
 - `desktop/crates/pallago-core/src/play_checklist.rs` (rows and a test).
 - `helper/test_play.py` (the NES/N64 table check).
+- `helper/play.py` `patch()` (added during implementation, approved 2026-12-15): Mega Man 2 and 3
+  patches are diffs against the world's own `get_base_rom_bytes()`, which takes the headerless ROM
+  (the MD5s pallago checks) and prepends the world's own iNES header. Feeding the player's bytes in as
+  `source_data`, as GBA and GB do, produced an output with no header. For `.nes` patches, `patch()`
+  now writes the ROM to a temp file, points the world's `rom_file` setting at it so the world builds
+  its own base, and removes that override afterwards so Archipelago's host.yaml autosave never keeps
+  the dead temp path. shortcut: only `.nes` goes this way.
 - This spec.
+
+## Found during implementation
+
+- pallago's own RetroArch on macOS creates `~/Library/Application Support/RetroArch` and folders
+  under it (`config`, `database/rdb`, `cht`, `overlays/keyboards`, `shaders`, `assets`, `autoconfig`),
+  all empty. `config` is created by `frontend_darwin_get_env` (RetroArch v1.22.2
+  `frontend/drivers/platform_darwin.m`) before any `--config` file is read, so no config key or launch
+  option prevents it. Not worked around; reported as a draft issue.
 
 ## Tests and proof
 
