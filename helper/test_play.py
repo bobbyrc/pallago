@@ -200,5 +200,165 @@ class GamesTableTest(unittest.TestCase):
         )
 
 
+# bridge-consoles: NES and N64 games are checked the same way as GBA, with exclusions named below.
+class BridgeConsolesTableTest(unittest.TestCase):
+    """pallago's GAMES table must list every NES and N64 BizHawk game in the pinned Archipelago, except the ones named here with a reason."""
+
+    CONSOLES = {"NES": "NES", "N64": "Nintendo 64"}  # BizHawk system -> console in GAMES
+    NOT_STARTABLE = {"Final Fantasy": "no patch file: its ROM comes from the Final Fantasy Randomizer website"}
+
+    def table_rows(self) -> list[tuple[str, str]]:
+        with open(PLAY_CHECKLIST, encoding="utf-8") as f:
+            block = re.search(r"const GAMES\b.*?\];", f.read(), re.DOTALL)
+        self.assertIsNotNone(block, "couldn't find `const GAMES` in play_checklist.rs")
+        return re.findall(r'\(\s*"([^"]+)",\s*"([^"]+)",', block.group(0))
+
+    def archipelago_games_by_console(self) -> dict[str, set[str]]:
+        games: dict[str, set[str]] = {console: set() for console in self.CONSOLES.values()}
+        for path in glob.glob(os.path.join(ARCHIPELAGO, "worlds", "*", "*.py")):
+            if os.path.basename(os.path.dirname(path)).startswith("_"):  # _bizhawk is the shared client, not a game
+                continue
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            if not re.search(r"^class \w+\(BizHawkClient\):", text, re.M):
+                continue
+            system = re.search(r'^\s*system = "(\w+)"\s*$', text, re.M)
+            game = re.search(r'^\s*game = "([^"]+)"', text, re.M)
+            if system and game and system.group(1) in self.CONSOLES:
+                games[self.CONSOLES[system.group(1)]].add(game.group(1))
+        return games
+
+    def test_nes_and_n64_games_match_archipelago(self):
+        self.assertTrue(os.path.isdir(ARCHIPELAGO), f"No Archipelago checkout at {ARCHIPELAGO}; run `mise run setup`.")
+        rows = self.table_rows()
+        for console, archipelago in self.archipelago_games_by_console().items():
+            expected = archipelago - set(self.NOT_STARTABLE)
+            table = {game for game, c in rows if c == console}
+            missing = sorted(expected - table)
+            extra = sorted(table - expected)
+            self.assertFalse(
+                missing or extra,
+                f"pallago's GAMES table (desktop/crates/pallago-core/src/play_checklist.rs) doesn't match the {console} "
+                f"games in the pinned Archipelago. Missing from the table: {missing or 'none'}. "
+                f"In the table but not in Archipelago: {extra or 'none'}. "
+                f"Add or remove those rows, with console \"{console}\".",
+            )
+
+    def test_exclusions_are_still_bridge_games(self):
+        self.assertTrue(os.path.isdir(ARCHIPELAGO), f"No Archipelago checkout at {ARCHIPELAGO}; run `mise run setup`.")
+        all_games = set().union(*self.archipelago_games_by_console().values())
+        stale = sorted(game for game in self.NOT_STARTABLE if game not in all_games)
+        self.assertFalse(stale, f"NOT_STARTABLE names games that are no longer NES or N64 BizHawk games in Archipelago: {stale}.")
+
+
+# bridge-consoles: NES patches build their base through the world's own rom_file setting, in a subprocess so
+# Archipelago's settings cache and its atexit autosave stay out of this process.
+class NesBaseTest(unittest.TestCase):
+    # Patches a .nes patch with a fake handler that writes the base ROM's path on a second line.
+    PATCH_SCRIPT = """
+import sys
+import play
+play.use_user_dir()
+import worlds.Files as files
+class Fake:
+    def __init__(self, patch_file):
+        pass
+    def patch(self, output):
+        import worlds.mm2.rom as rom
+        path = rom.get_base_rom_path()
+        with open(path, "rb") as f:
+            data = f.read()
+        with open(output, "wb") as f:
+            f.write(data + b"\\n" + path.encode())
+files.AutoPatchRegister.get_handler = lambda patch_file: Fake
+play.read_manifest = lambda patch_file: {"game": "Mega Man 2", "result_file_ending": ".nes", "base_checksums": []}
+play.read_rom = lambda manifest, rom: b"ROMBYTES"
+play.patch("x.apmm2", "rom", sys.argv[1])
+print(hasattr(Fake, "source_data"))
+"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.user_dir = os.path.join(self.tmp.name, "user")
+        self.cwd = os.path.join(self.tmp.name, "cwd")
+        os.makedirs(self.user_dir)
+        os.makedirs(self.cwd)
+
+    def run_python(self, script: str, *args: str) -> subprocess.CompletedProcess:
+        env = {**os.environ, "PALLAGO_AP_USER_DIR": self.user_dir, "SKIP_REQUIREMENTS_UPDATE": "1",
+               "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": os.pathsep.join([ARCHIPELAGO, HELPER])}
+        run = subprocess.run([sys.executable, "-W", "ignore", "-c", script, *args], cwd=self.cwd, env=env,
+                             capture_output=True, text=True, timeout=300)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return run
+
+    def test_use_rom_file_makes_the_world_read_our_file(self):
+        for game, module in [("Mega Man 2", "mm2"), ("Mega Man 3", "mm3")]:
+            with self.subTest(game=game):
+                path = os.path.join(self.tmp.name, f"{module}.nes")
+                run = self.run_python(
+                    "import sys, play\n"
+                    "play.use_user_dir()\n"
+                    "import worlds\n"
+                    f"play.use_rom_file({game!r}, sys.argv[1])\n"
+                    f"import worlds.{module}.rom as rom\n"
+                    "print(rom.get_base_rom_path())\n",
+                    path,
+                )
+                self.assertEqual(run.stdout.strip().splitlines()[-1], path)
+
+    def test_patch_builds_the_base_from_the_world_and_removes_the_temp_copy(self):
+        out = os.path.join(self.tmp.name, "out", "game.nes")
+        run = self.run_python(self.PATCH_SCRIPT, out)
+        self.assertEqual(run.stdout.strip().splitlines()[-1], "False", "the NES branch must not set source_data")
+        with open(out, "rb") as f:
+            data = f.read()
+        self.assertTrue(data.startswith(b"ROMBYTES"))
+        base = data.split(b"\n", 1)[1].decode()
+        self.assertFalse(os.path.exists(base), "the temp base copy must be removed after patching")
+
+    def test_user_host_yaml_never_keeps_the_temp_path(self):
+        # host.yaml without an mm2_options section makes Archipelago autosave at exit, so it would
+        # write the override out if patch() didn't remove it.
+        host_yaml = os.path.join(self.user_dir, "host.yaml")
+        with open(host_yaml, "w", encoding="utf-8") as f:
+            f.write("{}\n")
+        archipelago_host = os.path.join(ARCHIPELAGO, "host.yaml")
+        before = os.stat(archipelago_host).st_mtime_ns if os.path.exists(archipelago_host) else None
+
+        out = os.path.join(self.tmp.name, "out", "game.nes")
+        run = self.run_python(self.PATCH_SCRIPT, out)
+        with open(out, "rb") as f:
+            base = f.read().split(b"\n", 1)[1].decode()
+
+        with open(host_yaml, encoding="utf-8") as f:
+            saved = f.read()
+        self.assertIn("mm2_options", saved, "autosave should have run, or this test proves nothing")
+        self.assertNotIn(base, saved)
+        self.assertEqual(os.listdir(self.cwd), [], "nothing should be written to the working directory")
+        after = os.stat(archipelago_host).st_mtime_ns if os.path.exists(archipelago_host) else None
+        self.assertEqual(after, before, "the Archipelago checkout's host.yaml must not change")
+        self.assertEqual(run.stdout.strip().splitlines()[-1], "False")
+
+    def test_user_host_yaml_keeps_its_own_rom_file(self):
+        # A player's own rom_file must survive patch(): the override is put back, not popped, so autosave keeps it.
+        players_rom = "/some/players/own/Mega Man 2.nes"
+        host_yaml = os.path.join(self.user_dir, "host.yaml")
+        with open(host_yaml, "w", encoding="utf-8") as f:
+            f.write(f"mm2_options:\n  rom_file: {players_rom}\n")
+
+        out = os.path.join(self.tmp.name, "out", "game.nes")
+        run = self.run_python(self.PATCH_SCRIPT, out)
+        with open(out, "rb") as f:
+            base = f.read().split(b"\n", 1)[1].decode()
+
+        with open(host_yaml, encoding="utf-8") as f:
+            saved = f.read()
+        self.assertIn(players_rom, saved, "patch() must not discard the player's own rom_file")
+        self.assertNotIn(base, saved)
+        self.assertEqual(run.stdout.strip().splitlines()[-1], "False")
+
+
 if __name__ == "__main__":
     unittest.main()
