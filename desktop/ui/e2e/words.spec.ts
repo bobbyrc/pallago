@@ -36,28 +36,33 @@ async function open(page: Page, query: string) {
   await expect(page.locator(".window")).toBeVisible();
 }
 
-test("Home says no Archipelago machinery words", async ({ page }) => {
+test("the first screen says no Archipelago machinery words", async ({ page }) => {
   await open(page, "screen=home");
-  await expect(page.getByRole("heading", { name: "What do you want to do?" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your games" })).toBeVisible();
   await expectPlainWords(page);
 });
 
-test("Home with remembered games says no machinery words", async ({ page }) => {
+test("the first screen with remembered games says no machinery words", async ({ page }) => {
   await open(page, "screen=home&scenario=games");
-  await expect(page.getByRole("heading", { name: "CONTINUE" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Continue" })).toBeVisible();
+  await expectPlainWords(page);
+});
+
+test("the first screen's drawer says no machinery words", async ({ page }) => {
+  await open(page, "screen=home&scenario=libraryPlay");
+  await page.locator(".game-card", { hasText: "Pokemon Emerald" }).first().click();
+  await expect(page.getByRole("button", { name: "Play by myself" })).toBeVisible();
   await expectPlainWords(page);
 });
 
 test("the pick step says no machinery words", async ({ page }) => {
-  await open(page, "screen=solo");
+  await open(page, "screen=noLink");
   await expect(page.getByRole("heading", { name: "Which game do you want to play?" })).toBeVisible();
   await expectPlainWords(page);
 });
 
 test("the settings step says no machinery words, with Recommended and with Let me choose", async ({ page }) => {
   await open(page, "screen=solo");
-  await page.locator("label.game", { hasText: "Stardew Valley" }).click();
-  await page.getByRole("button", { name: "Next" }).click();
   await expect(page.getByLabel("Your name in the game")).toBeVisible();
   await expectPlainWords(page);
   await page.locator("label.opt", { hasText: "Let me choose" }).click();
@@ -66,13 +71,13 @@ test("the settings step says no machinery words, with Recommended and with Let m
 });
 
 test("the Play step says no machinery words while it runs, at the allow question, and when done", async ({ page }) => {
-  await open(page, "screen=solo&hold=shuffle");
+  await open(page, "screen=home&hold=shuffle");
   await soloStart(page);
   await expect(page.getByRole("img", { name: "In progress" })).toBeVisible();
   await expectPlainWords(page);
   await expect(page.locator(".title-bar > span")).toHaveText("pallago");
 
-  await open(page, "screen=solo");
+  await open(page, "screen=home");
   await soloStart(page);
   await expect(page.getByRole("button", { name: "Allow and continue" })).toBeVisible();
   await expectPlainWords(page);
@@ -87,7 +92,7 @@ test("the Play step says no machinery words while it runs, at the allow question
 });
 
 test("Remove setup opens the PC game's setup screen", async ({ page }) => {
-  await open(page, "screen=solo");
+  await open(page, "screen=home");
   await soloStart(page);
   await page.getByRole("button", { name: "Allow and continue" }).click();
   await expect(page.getByRole("button", { name: "Launch game" })).toBeVisible();
@@ -97,7 +102,7 @@ test("Remove setup opens the PC game's setup screen", async ({ page }) => {
 });
 
 test("a failed launch offers Try again once, not Launch game as well", async ({ page }) => {
-  await open(page, "screen=solo&scenario=startLaunchFails");
+  await open(page, "screen=home&scenario=startLaunchFails");
   await soloStart(page);
   await page.getByRole("button", { name: "Allow and continue" }).click();
   await page.getByRole("button", { name: "Launch game" }).click();
@@ -113,9 +118,9 @@ test("the tracker's title names the game, not the address", async ({ page }) => 
 });
 
 test("Pokemon Emerald, picked to done, says no machinery words", async ({ page }) => {
-  await open(page, "screen=solo&scenario=library");
-  await page.locator("label.game", { hasText: "Pokemon Emerald" }).click();
-  await page.getByRole("button", { name: "Next" }).click();
+  await open(page, "screen=home&scenario=library");
+  await page.locator(".game-card", { hasText: "Pokemon Emerald" }).first().click();
+  await page.getByRole("button", { name: "Play by myself" }).click();
   await page.getByLabel("Your name in the game").fill("Ash");
   await page.getByRole("button", { name: "Start playing" }).click();
   await page.getByRole("button", { name: "Launch game" }).click();

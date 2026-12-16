@@ -2,6 +2,8 @@
 
 Status: approved 2026-12-15, with the owner's decisions recorded at the end. Stream: library-frontend.
 
+The Library became pallago's first screen in `2026-12-16-library-home.md`; its header, drawer actions and back button changed there.
+
 ## Intent
 
 The Library (Advanced → Library) is a long text list of every ROM game Archipelago patches, with

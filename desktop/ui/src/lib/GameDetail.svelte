@@ -1,17 +1,23 @@
 <script lang="ts">
   // library-frontend: the drawer's view of one game: its cover, what to do next, and the ROM file it matched.
-  import type { LibraryGame } from "./api";
+  import type { LibraryGame, RecipeGame } from "./api";
   import CoverArt from "./CoverArt.svelte";
   import Pill from "./Pill.svelte";
   import { type Entry, fileName, nameOf, platformInfo, suffixOf, where } from "./platforms";
+  import type { Pick } from "./routing";
 
-  let { entry, load, onplay, onchoosepatch, onaddfolder, onrecipe }: {
+  let { entry, load, onplay, onchoosepatch, onaddfolder, onrecipe, onsolo, onfriends, onchoosefolder, folderError }: {
     entry: Entry;
     load: (game: string) => Promise<string | null>;
     onplay: (g: LibraryGame) => void;
     onchoosepatch: (g: LibraryGame) => void;
     onaddfolder: () => void;
     onrecipe: (id: string) => void;
+    // library-home:
+    onsolo: (pick: Pick) => void;
+    onfriends: (pick: Pick) => void;
+    onchoosefolder: (r: RecipeGame) => void;
+    folderError: string;
   } = $props();
   let shown = $state(false);   // the cover is a real image, so its credit shows
   const g = $derived(entry.rom);
@@ -28,34 +34,48 @@
   <div class="next">
     {#if g}
       {#if g.playReady}
-        <button class="accent-button" aria-label="Play {g.name}" onclick={() => onplay(g)}>Play</button>
-        {#if g.patch}
-          <p class="patch"><span class="patch-name" title={g.patch}>Patch: {fileName(g.patch)}</span></p>
-          <button class="plain link" onclick={() => onchoosepatch(g)}>Choose another patch…</button>
-        {:else}
-          <p class="muted">pallago asks for the patch file Archipelago made for you.</p>
-        {/if}
+        <!-- library-home: -->
+        <div class="plays">
+          <button class="accent-button wide" onclick={() => onsolo({ game: g.name, recipe: null })}>Play by myself</button>
+          <button class="second wide" onclick={() => onfriends({ game: g.name, recipe: null })}>Play with friends</button>
+        </div>
+        <!-- library-home: experienced players' patch files stay out of the newcomer's way. -->
+        <details class="more">
+          <summary>Other ways to play</summary>
+          <div class="more-body">
+            {#if g.patch}
+              <p class="patch"><span class="patch-name" title={g.patch}>Patch: {fileName(g.patch)}</span></p>
+              <button class="plain link" onclick={() => onplay(g)}>Play this patch</button>
+            {/if}
+            <button class="plain link" onclick={() => onchoosepatch(g)}>Play a patch file…</button>
+          </div>
+        </details>
       {:else if !g.playSupported}
         <p>pallago can't start this game yet.</p>
       {:else if !g.checkable}
         <p>Archipelago knows no checksum for this game's ROM, so pallago can't tell which file it is.</p>
       {:else}
-        <p>Add the folder with its ROM.</p>
-        <button class="accent-button" onclick={onaddfolder}>Add folder…</button>
+        <!-- library-home: -->
+        <p>pallago needs your ROM of this game. Add the folder you keep it in; pallago only reads it.</p>
+        <button class="accent-button" onclick={onaddfolder}>Add a ROM folder…</button>
+        <p class="muted">Then you can play it by yourself or with friends.</p>
       {/if}
     {:else if r}
       {@const s = r.status}
-      {#if s.kind === "ready"}
-        <button class="accent-button" aria-label="Play {r.game}" onclick={() => onrecipe(r.id)}>Play</button>
+      {#if s.kind === "ready" || s.kind === "found" || s.kind === "setUpAgain"}
+        <!-- library-home: -->
+        <div class="plays">
+          <button class="accent-button wide" onclick={() => onsolo({ game: r.game, recipe: r.id })}>Play by myself</button>
+          <button class="second wide" onclick={() => onfriends({ game: r.game, recipe: r.id })}>Play with friends</button>
+        </div>
+        {#if s.kind !== "ready"}<p class="muted">pallago adds Archipelago to it when you start, after asking you.</p>{/if}
+        <button class="plain link" aria-label="Setup details for {r.game}" onclick={() => onrecipe(r.id)}>Setup details…</button>
       {:else if s.kind === "notFound"}
         <p>Install it in Steam first, then come back.</p>
-        <button class="plain link" aria-label="Set up {r.game}" onclick={() => onrecipe(r.id)}>Set up…</button>
-      {:else if s.kind === "found"}
-        <p>pallago found it. Set it up to add Archipelago to it.</p>
-        <button class="accent-button" aria-label="Set up {r.game}" onclick={() => onrecipe(r.id)}>Set up…</button>
-      {:else if s.kind === "setUpAgain"}
-        <p>Something pallago set up is missing, perhaps after a game update.</p>
-        <button class="accent-button" aria-label="Set up {r.game}" onclick={() => onrecipe(r.id)}>Set up…</button>
+        <button class="plain link" onclick={() => onchoosefolder(r)}>Choose its folder…</button>
+        <!-- library-home: keeps the PC game setup screen reachable from here, as before. -->
+        <button class="plain link" aria-label="Setup details for {r.game}" onclick={() => onrecipe(r.id)}>Setup details…</button>
+        {#if folderError}<p class="hint small" role="alert">{folderError}</p>{/if}
       {:else if s.kind === "mismatch"}
         <p>{s.message}</p>
         <button class="plain link" aria-label="Details for {r.game}" onclick={() => onrecipe(r.id)}>Details…</button>
@@ -79,8 +99,22 @@
   .credit { font-size: 11px; color: var(--muted); }
   .platform { font-size: 12px; }
   h2 { font-size: 17px; line-height: 1.25; overflow-wrap: anywhere; }
-  .next { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; line-height: 1.4; }
+  .next { display: flex; flex-direction: column; align-items: flex-start; align-self: stretch; gap: 8px; line-height: 1.4; }
   .next p { margin: 0; }
+  /* library-home: */
+  .plays { display: flex; flex-direction: column; gap: 8px; align-self: stretch; }
+  .wide { width: 100%; padding: 8px 14px; font-size: 13px; }
+  .second {
+    border-radius: 999px; border: 1px solid var(--separator); background: var(--panel); color: var(--text);
+    font-weight: 600; cursor: pointer; transition: border-color var(--dur-base) var(--ease-out);
+  }
+  .second:hover { border-color: var(--accent); }
+  .second:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .hint { color: var(--hint); }
+  .small { font-size: 12px; }
+  .more { font-size: 12px; }
+  .more summary { cursor: pointer; color: var(--muted); }
+  .more-body { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; margin-top: 6px; }
   .patch { max-width: 100%; }
   .patch-name { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .link { font-size: 12px; color: var(--accent-text); }

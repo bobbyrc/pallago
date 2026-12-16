@@ -15,7 +15,6 @@
     ["Player file", { kind: "playerFile" }],
     ["Host a game", { kind: "host" }],
     ["Join by address", { kind: "join", resume: null }],
-    ["Library", { kind: "library" }],
     ["Community games", { kind: "community", file: null }],
     ["Stream overlay", { kind: "overlay" }],
     // twitch-screen:

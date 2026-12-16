@@ -98,6 +98,8 @@ test("a key item from the room arrives highlighted in the activity", async ({ pa
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/?screen=tracker&delay=20");
   await expect(page.locator(".activity li")).toHaveCount(5);
+  // The first screen fades out after the tracker shows; its own banner must not match the locator below.
+  await expect(page.getByRole("heading", { name: "Your games" })).toHaveCount(0);
   await fake(page, (f) => f.receiveItem("Surf", "Mara", "progression"));
   await expect(page.locator(".activity li").first()).toHaveClass(/key/);
   await expect(page.locator(".activity li").first()).toHaveClass(/arrived/);

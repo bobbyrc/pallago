@@ -1,26 +1,39 @@
+<script module lang="ts">
+  // library-home: one rescan per backend, so a screen that is shown again does not rescan every time.
+  const rescanned = new WeakSet<object>();
+</script>
+
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import type { Backend, LibraryGame, LibraryView, Platform, RecipeGame, RecipeStatus, Shell } from "../lib/api";
+  import type { Backend, LibraryGame, LibraryView, Platform, RecipeGame, RecipeStatus, SavedGame, Shell } from "../lib/api";
   import { artLoader } from "../lib/art";
+  import mark from "../assets/mark.png";
+  import CoverArt from "../lib/CoverArt.svelte";
   import GameCard from "../lib/GameCard.svelte";
   import GameDetail from "../lib/GameDetail.svelte";
   import GameDrawer from "../lib/GameDrawer.svelte";
   import Icon from "../lib/Icon.svelte";
+  import ProgressBar from "../lib/ProgressBar.svelte";
   import RomFolders from "../lib/RomFolders.svelte";
   import Segmented from "../lib/Segmented.svelte";
   import Spinner from "../lib/Spinner.svelte";
-  import Tile from "../lib/Tile.svelte";
   import { type Entry, PLATFORMS, type Status } from "../lib/platforms";
+  import type { Pick } from "../lib/routing";
+  import { relativeTime } from "../lib/time";
 
   // Every game Archipelago patches a ROM for, and which ROMs Pallago found in the player's folders.
-  let { backend, shell, onPlay, onDone, onCommunity, onRecipe }: {
+  let { backend, shell, onPlay, onRecipe, onContinue, onInvited, onSolo, onFriends, onPatch, onWorld, onHostFile }: {
     backend: Backend; shell: Shell;
-    onPlay: (patch: string) => void;   // opens Play with this patch file
-    onDone: () => void;
-    // community:
-    onCommunity: () => void;   // opens Community games
-    // recipes:
-    onRecipe: (id: string) => void;   // opens the set-up checklist for this PC game
+    onPlay: (patch: string) => void;     // opens Play with this patch file
+    onRecipe: (id: string) => void;     // opens the PC game setup screen
+    // library-home:
+    onContinue: (id: string) => void;   // a remembered game's Continue
+    onInvited: () => void;              // "I was invited"
+    onSolo: (pick: Pick) => void;       // Play by myself with this game picked
+    onFriends: (pick: Pick) => void;    // Play with friends with this game picked
+    onPatch: (path: string) => void;    // a patch file dropped on the screen
+    onWorld: (path: string) => void;    // an .apworld dropped on the screen
+    onHostFile: (path: string) => void; // "Host a game with this" for a dropped .yaml
   } = $props();
 
   let view = $state<LibraryView>({ folders: [], scanning: false, games: [], error: null, unrecognised: [], unrecognisedCount: 0 });
@@ -31,14 +44,68 @@
   // library-frontend: covers load once per game per visit, from the first time a card is on screen.
   const load = artLoader((game) => backend.libraryArt(game));
 
+  // library-home: the games the player has started, newest first; the top three show under "Continue".
+  let saved = $state<SavedGame[]>([]);
+  const loadSaved = () => backend.games().then((g) => (saved = g), () => (saved = []));
+  let showAll = $state(false);
+  const shownSaved = $derived(showAll ? saved : saved.slice(0, 3));
+  const platformOf = (g: SavedGame): Platform =>
+    g.start.kind === "recipe" ? "pc" : (view.games.find((x) => x.name === g.game)?.platform ?? "other");
+  const metaOf = (g: SavedGame) =>
+    g.collecting ? "Inviting friends" : g.starting ? "Starting…" : `${g.joined || g.friends ? "With friends" : "By myself"} · ${relativeTime(g.playedMs ?? g.createdMs, Date.now())}`;
+
+  // library-home: a patch, world or settings file dropped on the screen opens the right step.
+  let dropTargeted = $state(false);
+  let settingsFile = $state<string | null>(null);
+  let cannotOpen = $state<string | null>(null);
+  const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
+
+  // library-home: the PC folder choice; an error is kept per recipe so the detail shows it.
+  let folderError = $state<Record<string, string>>({});
+  async function chooseInstallFolder(r: RecipeGame) {
+    const path = await shell.pickFolder(`Choose the folder ${r.game} is installed in`);
+    if (!path) return;
+    try {
+      await backend.recipeChooseFolder(r.id, path);
+      folderError[r.id] = "";
+      void loadRecipes();
+    } catch (e) { folderError[r.id] = (e as Error).message; }
+  }
+
   onMount(() => {
     const stop = backend.onEvent((e) => { if (e.kind === "library") { seen = true; view = e.value; } });
     backend.library().then((v) => { if (!seen) view = v; });
-    void backend.libraryRescan();
+    if (!rescanned.has(backend)) { rescanned.add(backend); void backend.libraryRescan(); }
     const stopRecipes = backend.onEvent((e) => { if (e.kind === "recipe") void loadRecipes(); });
     void loadRecipes();
-    return () => { stop(); stopRecipes(); };
+    // library-home:
+    void loadSaved();
+    const stopStart = backend.onEvent((e) => { if (e.kind === "start") void loadSaved(); });
+    const stopDrop = shell.onFileDrop((d) => {
+      dropTargeted = d.kind === "hover";
+      if (d.kind === "drop" && d.paths[0]) void open(d.paths[0]);
+    });
+    return () => { stop(); stopRecipes(); stopStart(); stopDrop(); };
   });
+
+  // library-home: open a dropped file by what it is: a patch, an .apworld, or a settings file.
+  async function open(path: string) {
+    settingsFile = null;
+    cannotOpen = null;
+    if (await backend.isPatchFile(path)) { onPatch(path); return; }
+    if (await backend.isWorldFile(path)) { onWorld(path); return; }
+    const name = fileName(path);
+    if (/\.ya?ml$/i.test(name)) { settingsFile = path; return; }
+    cannotOpen = name;
+  }
+
+  // shortcut: a browser drop gives only the file name; in Tauri the full paths arrive through shell.onFileDrop.
+  function drop(e: DragEvent) {
+    e.preventDefault();
+    dropTargeted = false;
+    const file = e.dataTransfer?.files[0];
+    if (file) void open(file.name);
+  }
 
   async function addFolder() {
     const picked = await shell.pickFolder("Choose a folder with your ROMs");
@@ -154,16 +221,20 @@
   const count = (n: number) => `${n} game${n === 1 ? "" : "s"}`;
 </script>
 
-<div class="library pair-library">
+<!-- library-home: a patch, world or settings file dropped anywhere on the screen opens its step. -->
+<div class="library pair-library" class:targeted={dropTargeted} role="region" aria-label="Your games"
+  ondragover={(e) => { e.preventDefault(); dropTargeted = true; }}
+  ondragleave={() => (dropTargeted = false)} ondrop={drop}>
   <header>
-    <button class="plain back" onclick={onDone}><Icon name="chevronLeft" size={12} /> Home</button>
-    <Tile size={28}><Icon name="books" size={15} /></Tile>
-    <h1 class="rounded">Library</h1>
+    <!-- library-home: -->
+    <img src={mark} alt="" width="30" height="30" style="filter: drop-shadow(0 4px 10px rgb(31 143 229 / 0.4))" />
+    <h1 class="rounded">Your games</h1>
     <input class="field search" type="search" placeholder="Search games" aria-label="Search games" bind:value={query} />
     <button class="chip" bind:this={chip} onclick={openFolders}>
       {#if view.scanning}<Spinner label="Scanning" />{/if} ROM folders ({view.folders.length})
     </button>
-    <button class="plain community-link" onclick={onCommunity}>Community games…</button>
+    <!-- library-home: -->
+    <button class="invited" onclick={onInvited}><Icon name="envelope" size={14} /> I was invited</button>
   </header>
 
   <div class="body">
@@ -177,6 +248,53 @@
     </nav>
 
     <div class="shelves" bind:this={shelvesEl}>
+      <!-- library-home: -->
+      {#if settingsFile}
+        {@const path = settingsFile}
+        <div class="card note-panel">
+          <p>{fileName(path)} is a settings file for Archipelago.</p>
+          <div class="row">
+            <button class="accent-button" onclick={() => onHostFile(path)}>Host a game with this</button>
+            <button class="plain small muted" onclick={() => (settingsFile = null)}>Dismiss</button>
+          </div>
+        </div>
+      {/if}
+      {#if cannotOpen}<p class="hint small" role="alert">pallago can't open {cannotOpen} here.</p>{/if}
+
+      <!-- library-home: -->
+      {#if saved.length > 0}
+        <section class="recents" aria-labelledby="continue-heading">
+          <h2 id="continue-heading" class="label caps">Continue</h2>
+          <ul class="strip" role="list">
+            {#each shownSaved as g (g.id)}
+              <li>
+                <button class="recent" aria-describedby="recent-{g.id}" onclick={() => onContinue(g.id)}>
+                  <span class="mini"><CoverArt name={g.game} platform={platformOf(g)} {load} /></span>
+                  <span class="rtext">
+                    <b><span class="sr-only">Continue</span> {g.game}</b>
+                    <span class="rmeta" id="recent-{g.id}" aria-hidden="true">
+                      <small class="muted">{metaOf(g)}</small>
+                      {#if g.total > 0}
+                        <span class="rprog"><ProgressBar done={g.done} total={g.total} /><small class="muted">{g.done} of {g.total}</small></span>
+                      {/if}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            {/each}
+          </ul>
+          {#if saved.length > 3}
+            <button class="plain link" onclick={() => (showAll = !showAll)}>{showAll ? "Fewer games" : `All ${saved.length} games you started`}</button>
+          {/if}
+        </section>
+      {/if}
+      {#if saved.every((g) => g.playedMs === null)}
+        <div class="welcome">
+          <b>Pick a game to play.</b>
+          <p class="muted">pallago shuffles where the items in your game are hidden, and can mix several games and players into one run. Choose a game to play it by yourself or with friends. It is built on <b>Archipelago</b>, a free community project.</p>
+        </div>
+      {/if}
+
       <div class="toolbar">
         <Segmented name="Show" options={["all", "ready", "needs"]}
           label={(v) => ({ all: "All", ready: "Ready to play", needs: "Needs something" })[v]}
@@ -231,7 +349,10 @@
 
   {#if openEntry}
     <GameDrawer label={openEntry.name} onclose={closeDrawer}>
-      <GameDetail entry={openEntry} {load} onplay={play} onchoosepatch={choosePatch} onaddfolder={addFolder} onrecipe={onRecipe} />
+      <!-- library-home: -->
+      <GameDetail entry={openEntry} {load} onplay={play} onchoosepatch={choosePatch} onaddfolder={addFolder} onrecipe={onRecipe}
+        onsolo={onSolo} onfriends={onFriends} onchoosefolder={chooseInstallFolder}
+        folderError={openEntry.recipe ? (folderError[openEntry.recipe.id] ?? "") : ""} />
     </GameDrawer>
   {:else if drawer?.kind === "folders"}
     <GameDrawer label="ROM folders" onclose={closeDrawer}>
@@ -255,8 +376,45 @@
     transition: border-color var(--dur-base) var(--ease-out);
   }
   .chip:hover { border-color: var(--c); }
-  .community-link { font-size: 12px; color: var(--accent-text); white-space: nowrap; }
-  .community-link:hover { text-decoration: underline; text-underline-offset: 2px; }
+  /* library-home: */
+  .invited {
+    display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; padding: 6px 12px;
+    border-radius: 8px; border: 1px solid var(--separator); background: var(--panel); color: var(--accent-text);
+    cursor: pointer; white-space: nowrap;
+  }
+  .invited:hover { border-color: var(--accent); }
+  .invited:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .library.targeted { outline: 2px dashed var(--accent); outline-offset: -6px; }
+  .recents { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+  .strip {
+    list-style: none; margin: 0; padding: 0; align-self: stretch;
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;
+  }
+  .recent {
+    width: 100%; display: flex; gap: 10px; align-items: center; padding: 8px; border-radius: 12px; text-align: left;
+    cursor: pointer; background: var(--panel); border: 1px solid var(--separator); box-shadow: var(--shadow-rest);
+    color: var(--text); font: inherit;
+    transition: box-shadow var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out);
+  }
+  .recent:hover { box-shadow: var(--shadow-lift); border-color: var(--accent); }
+  .recent:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .mini { width: 42px; flex: none; }
+  .mini :global(.short), .mini :global(.title), .mini :global(svg) { display: none; }
+  .rtext { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+  .rtext b { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rtext small { font-size: 11.5px; }
+  .rmeta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .rprog { display: flex; align-items: center; gap: 6px; margin-top: 3px; white-space: nowrap; }
+  .rprog > :global(:first-child) { flex: 1; min-width: 0; }
+  .welcome {
+    padding: 12px 14px; border-radius: 10px; border: 1px solid var(--separator);
+    background: color-mix(in srgb, var(--accent) 7%, var(--panel)); font-size: 12.5px; line-height: 1.45;
+  }
+  .welcome p { margin: 4px 0 0; }
+  .note-panel { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+  .row { display: flex; align-items: center; gap: 10px; }
+  .hint { color: var(--hint); }
+  .small { font-size: 12px; }
 
   .body { display: grid; grid-template-columns: 168px 1fr; grid-template-rows: minmax(0, 1fr); min-height: 0; }
   .rail {

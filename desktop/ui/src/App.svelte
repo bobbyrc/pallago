@@ -4,7 +4,6 @@
   import { inTauri, type Connection } from "./lib/backend";
   import { currentOs } from "./lib/os";
   import { afterStatusChange, inRoom, screenFor, type Destination, type Section } from "./lib/routing";
-  import Home from "./screens/Home.svelte";
   import Join from "./screens/Join.svelte";
   import PlayerFile from "./screens/PlayerFile.svelte";
   import Host from "./screens/Host.svelte";
@@ -28,7 +27,6 @@
   import PlayAlone from "./screens/PlayAlone.svelte";
   import Starting from "./screens/Starting.svelte";
   // friends:
-  import FriendsFork from "./screens/FriendsFork.svelte";
   import Inviting from "./screens/Inviting.svelte";
   import { FRIENDS_STEPS } from "./lib/routing";
   // twitch-screen:
@@ -51,8 +49,6 @@
     playerFile: { kind: "playerFile" },
     host: { kind: "host" },
     play: { kind: "play", path: SAMPLE_PATCH },
-    // library:
-    library: { kind: "library" },
     // community:
     community: { kind: "community", file: null },
     // overlay:
@@ -60,15 +56,15 @@
     // recipes:
     recipe: { kind: "recipe", id: "stardew-valley" },
     // flows:
-    solo: { kind: "solo" },
+    // library-home: the screens opened by hand (/screen=solo) start from a sample game.
+    solo: { kind: "solo", pick: { game: "Stardew Valley", recipe: "stardew-valley" } },
     // twitch-screen:
     twitch: { kind: "twitch" },
     // invited:
     invited: { kind: "invited", file: null },
     noLink: { kind: "noLink" },
     // friends:
-    friends: { kind: "friends" },
-    friendsPick: { kind: "friendsPick" },
+    friendsPick: { kind: "friendsPick", pick: { game: "Stardew Valley", recipe: "stardew-valley" } },
     inviting: { kind: "inviting", id: "g1" },
   };
 
@@ -175,26 +171,23 @@
         <PlayerFile {backend} {shell} onDone={back} />
       {:else if destination.kind === "host"}
         <Host {backend} {shell} {status} onDone={back} />
-      {:else if destination.kind === "library"}
-        <Library {backend} {shell} onPlay={(path) => (destination = { kind: "play", path })} onDone={back}
-          onCommunity={() => (destination = { kind: "community", file: null })}
-          onRecipe={(id) => (destination = { kind: "recipe", id })} />
       {:else if destination.kind === "community"}
         <!-- A new file opened while here asks again. -->
         {#key destination}
-          <Community {backend} {shell} file={destination.file} onDone={() => (destination = { kind: "library" })} />
+          <Community {backend} {shell} file={destination.file} onDone={back} />
         {/key}
       {:else if destination.kind === "overlay"}
         <Overlay {backend} {shell} onDone={back} backLabel={backLabel(status)} />
       <!-- recipes: -->
       {:else if destination.kind === "recipe"}
-        <Recipe {backend} {shell} id={destination.id} onDone={() => (destination = { kind: "library" })}
-          onSolo={() => (destination = { kind: "solo" })} /><!-- runfix-setup: onSolo -->
+        <!-- library-home: Recipe's Play by myself picks its own game. -->
+        <Recipe {backend} {shell} id={destination.id} onDone={back}
+          onSolo={async () => { const id = destination?.kind === "recipe" ? destination.id : ""; const r = (await backend.recipes().catch(() => [])).find((x) => x.id === id); if (r) destination = { kind: "solo", pick: { game: r.game, recipe: r.id } }; }} /><!-- runfix-setup: onSolo -->
       <!-- flows: -->
       {:else if destination.kind === "solo"}
-        <PlayAlone {backend} {shell} onDone={back}
+        <PlayAlone {backend} {shell} pick={destination.pick} onDone={back}
           onStarted={(id) => (destination = { kind: "starting", id, fromSolo: true })}
-          onLibrary={() => (destination = { kind: "library" })} />
+          onLibrary={back} />
       <!-- invited: -->
       {:else if destination.kind === "invited"}
         <Invited {backend} {shell} file={destination.file} onDone={back}
@@ -202,17 +195,14 @@
           onNoLink={() => (destination = { kind: "noLink" })} />
       {:else if destination.kind === "noLink"}
         <PlayAlone {backend} {shell} forFriend onDone={() => (destination = { kind: "invited", file: null })}
-          onStarted={() => {}} onLibrary={() => (destination = { kind: "library" })} />
+          onStarted={() => {}} onLibrary={back} />
       {:else if destination.kind === "starting"}
         <Starting {backend} {shell} id={destination.id} fromSolo={destination.fromSolo} onDone={back} onTracker={() => (destination = null)} labels={destination.labels}
           onInvite={(id) => (destination = { kind: "inviting", id })} onRecipe={(r) => (destination = { kind: "recipe", id: r })} /><!-- friends: onInvite --><!-- runfix-flow: onRecipe -->
       <!-- friends: -->
-      {:else if destination.kind === "friends"}
-        <FriendsFork onDone={back} onSetUp={() => (destination = { kind: "friendsPick" })}
-          onInvited={() => (destination = { kind: "invited", file: null })} />
       {:else if destination.kind === "friendsPick"}
-        <PlayAlone {backend} {shell} withFriends onDone={() => (destination = { kind: "friends" })}
-          onStarted={(id) => (destination = { kind: "inviting", id })} onLibrary={() => (destination = { kind: "library" })} />
+        <PlayAlone {backend} {shell} withFriends pick={destination.pick} onDone={back}
+          onStarted={(id) => (destination = { kind: "inviting", id })} onLibrary={back} />
       {:else if destination.kind === "inviting"}
         <Inviting {backend} {shell} id={destination.id} onDone={back}
           onStarted={(id) => (destination = { kind: "starting", id, fromSolo: true, labels: FRIENDS_STEPS })} />
@@ -238,15 +228,18 @@
         <Activity activity={session.activity} />
       </div>
     {:else}
-      <!-- flows: Home's goals; the screens they open are the ones above. -->
-      <Home {backend} {shell} onSolo={() => (destination = { kind: "solo" })}
-        onFriends={() => (destination = { kind: "friends" })}
-        onInvited={() => (destination = { kind: "invited", file: null })}
+      <!-- library-home: the first screen is the Library; its drawer starts Play by myself and Play with friends. -->
+      <Library {backend} {shell}
+        onPlay={(path) => (destination = { kind: "play", path })}
+        onRecipe={(id) => (destination = { kind: "recipe", id })}
         onContinue={async (id) => {
           // friends: a game still collecting its friends goes back to Invite, not to Starting.
           const saved = (await backend.games().catch(() => [])).find((g) => g.id === id);
           destination = saved?.collecting ? { kind: "inviting", id } : { kind: "starting", id, fromSolo: false };
         }}
+        onInvited={() => (destination = { kind: "invited", file: null })}
+        onSolo={(pick) => (destination = { kind: "solo", pick })}
+        onFriends={(pick) => (destination = { kind: "friendsPick", pick })}
         onPatch={(path) => (destination = { kind: "invited", file: path })}
         onWorld={(file) => (destination = { kind: "community", file })}
         onHostFile={async (path) => { await backend.hostAdd([path]); destination = { kind: "host" }; }} />

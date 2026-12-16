@@ -27,19 +27,19 @@ const advanced = async (item: string | RegExp) => {
 };
 
 describe("App routing", () => {
-  it("starts at Home", async () => {
+  it("starts at the Library", async () => {
     start();
-    expect(await screen.findByRole("heading", { name: "What do you want to do?" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Your games" })).toBeTruthy();
   });
 
-  it("shows the tracker while connected and Home after disconnecting", async () => {
+  it("shows the tracker while connected and the first screen after disconnecting", async () => {
     const fake = start();
-    await screen.findByRole("heading", { name: "What do you want to do?" });
+    await screen.findByRole("heading", { name: "Your games" });
     fake.connect();
     expect(await screen.findByRole("heading", { name: "61 of 194 checks" })).toBeTruthy();
     expect(screen.getByText("Pokemon Emerald", { selector: ".title-bar > span" })).toBeTruthy();   // the title bar shows the game
     await fireEvent.click(await button("Disconnect"));
-    expect(await screen.findByRole("heading", { name: "What do you want to do?" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Your games" })).toBeTruthy();
   });
 
   it("names the native window after the room, and only when the title changes", async () => {
@@ -65,10 +65,10 @@ describe("App routing", () => {
     expect(fake.calls.find((c) => c.method === "join")?.args).toEqual(["localhost:38281", "Bridge", null]);
   });
 
-  // invited: a friend's file dropped on Home goes to "I was invited" at the Play step.
-  it("starts the game a patch file dropped on Home is for", async () => {
+  // invited: a friend's file dropped on the first screen goes to "I was invited" at the Play step.
+  it("starts the game a patch file dropped on the first screen is for", async () => {
     const fake = start();
-    await screen.findByRole("heading", { name: "What do you want to do?" });
+    await screen.findByRole("heading", { name: "Your games" });
     fake.dropFiles({ kind: "drop", paths: ["/tmp/AP_1_P1_Bridge.apemerald"] });
     expect(await button("Open the tracker")).toBeTruthy();
     expect(fake.calls.find((c) => c.method === "gameJoinFile")?.args).toEqual(["/tmp/AP_1_P1_Bridge.apemerald"]);
@@ -76,46 +76,46 @@ describe("App routing", () => {
 
   it("opens Play for a patch file opened from the file manager", async () => {
     const fake = start();
-    await screen.findByRole("heading", { name: "What do you want to do?" });
+    await screen.findByRole("heading", { name: "Your games" });
     fake.openFiles(["/tmp/notes.txt", "/tmp/AP_1_P1_Bridge.apemerald"]);
     expect(await screen.findByText("Your Pokemon Emerald ROM")).toBeTruthy();
     expect(fake.calls.find((c) => c.method === "playOpen")?.args).toEqual(["/tmp/AP_1_P1_Bridge.apemerald"]);
   });
 });
 
-describe("Home", () => {
+describe("The first screen", () => {
   it("says when a dropped file is none of patch, .apworld or .yaml", async () => {
     const fake = start();
-    await screen.findByRole("heading", { name: "What do you want to do?" });
+    await screen.findByRole("heading", { name: "Your games" });
     fake.dropFiles({ kind: "drop", paths: ["/home/player/Downloads/notes.txt"] });
     expect((await screen.findByRole("alert")).textContent).toBe("pallago can't open notes.txt here.");
   });
-  it("shows a remembered game under CONTINUE, and Continue opens the Play step", async () => {
+  it("shows a remembered game under Continue, and Continue opens the Play step", async () => {
     start("games");
     await button("Continue Stardew Valley");
-    expect(screen.getByRole("heading", { name: "CONTINUE" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Continue" })).toBeTruthy();
     await fireEvent.click(await button("Continue Stardew Valley"));
     expect(await button("Open the tracker")).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "What do you want to do?" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Your games" })).toBeNull();
   });
   it("lists all four remembered games when there are more than three", async () => {
     start("gamesMany");
-    await fireEvent.click(await button("All games (4)"));
+    await fireEvent.click(await button("All 4 games you started"));
     for (const game of ["Stardew Valley", "Pokemon Emerald", "A Link to the Past", "Super Metroid"]) {
       expect(await button(`Continue ${game}`)).toBeTruthy();
     }
   });
-  it("explains Archipelago under NEW HERE? until a game has been played", async () => {
+  it("says Pick a game to play. until a game has been played", async () => {
     start();
-    expect(await screen.findByRole("heading", { name: "NEW HERE?" })).toBeTruthy();
+    expect(await screen.findByText("Pick a game to play.")).toBeTruthy();
     cleanup();
     start("games");
     await button("Continue Stardew Valley");
-    expect(screen.queryByRole("heading", { name: "NEW HERE?" })).toBeNull();
+    expect(screen.queryByText("Pick a game to play.")).toBeNull();
   });
   it("offers to host a dropped .yaml settings file", async () => {
     const fake = start();
-    await screen.findByRole("heading", { name: "What do you want to do?" });
+    await screen.findByRole("heading", { name: "Your games" });
     fake.dropFiles({ kind: "drop", paths: ["/home/player/Downloads/Bridge.yaml"] });
     expect(await button("Host a game with this")).toBeTruthy();
   });
@@ -178,6 +178,8 @@ describe("Tracker", () => {
   it("asks the back end to filter, and toggles a region open", async () => {
     const fake = start();
     fake.connect();
+    // The first screen fades out after the tracker shows; its own "All" radio must not be the one clicked.
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Your games" })).toBeNull());
     await fireEvent.click(await screen.findByRole("radio", { name: "All" }));
     expect(fake.calls.at(-1)).toEqual({ method: "setTrackerFilter", args: ["all"] });
     const region = await button(/^Dewford Town/);
@@ -340,16 +342,81 @@ describe("Host and drops", () => {
 });
 
 // library:
+describe("First screen drawer", () => {
+  const card = (name: string) => screen.getByRole("button", { name: new RegExp("^" + name) });
+
+  it("Play by myself opens the Settings step with the game picked, and Back returns to the first screen", async () => {
+    start("libraryPlay", "home");
+    await fireEvent.click(await button(/^Pokemon Emerald/));
+    await fireEvent.click(await button("Play by myself"));
+    expect(await screen.findByRole("heading", { name: "How do you want to play Pokemon Emerald?" })).toBeTruthy();
+    await fireEvent.click(await button("Back"));
+    expect(await screen.findByRole("heading", { name: "Your games" })).toBeTruthy();
+  });
+
+  it("Play with friends opens the Settings step for a PC game, with a Next button", async () => {
+    start("", "home");
+    await fireEvent.click(await button(/^Stardew Valley/));
+    await fireEvent.click(await button("Play with friends"));
+    expect(await screen.findByRole("heading", { name: "How do you want to play Stardew Valley?" })).toBeTruthy();
+    expect(await button("Next")).toBeTruthy();
+  });
+
+  it("a ROM game with no ROM offers a folder, and a game Play can't start says so", async () => {
+    start("", "home");
+    await fireEvent.click(await button(/^Pokemon Emerald/));
+    expect(await button("Add a ROM folder…")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Play by myself" })).toBeNull();
+    await fireEvent.click(card("A Link to the Past"));
+    expect(await screen.findByText("pallago can't start this game yet.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Play by myself" })).toBeNull();
+  });
+
+  it("rescans the library once per back end, not again when the first screen comes back", async () => {
+    const fake = start();
+    await waitFor(() => expect(fake.calls.filter((c) => c.method === "libraryRescan")).toHaveLength(1));
+    await advanced("Join by address");
+    await fireEvent.click(await button("Home"));
+    expect(await screen.findByRole("heading", { name: "Your games" })).toBeTruthy();
+    expect(fake.calls.filter((c) => c.method === "libraryRescan").length).toBe(1);
+  });
+
+  it("All 4 games you started lists four Continue buttons, and Continue opens the Play step", async () => {
+    start("gamesMany");
+    await fireEvent.click(await button("All 4 games you started"));
+    expect(screen.getAllByRole("button", { name: /^Continue / })).toHaveLength(4);
+    await fireEvent.click(await button("Continue Stardew Valley"));
+    expect(await button("Open the tracker")).toBeTruthy();
+  });
+
+  it("a PC game whose folder isn't found offers a folder and its setup details, not Play", async () => {
+    start("recipeNotFound", "home");
+    await fireEvent.click(await button(/^Stardew Valley/));
+    expect(await button("Choose its folder…")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Play by myself" })).toBeNull();
+    await fireEvent.click(await button("Setup details for Stardew Valley"));
+    expect(await screen.findByText("pallago records every file it changes, and Remove setup puts the game folder back.")).toBeTruthy();
+  });
+
+  it("Escape closes the Play by myself settings and returns to the first screen", async () => {
+    start("", "home");
+    await fireEvent.click(await button(/^Stardew Valley/));
+    await fireEvent.click(await button("Play by myself"));
+    expect(await screen.findByRole("heading", { name: "How do you want to play Stardew Valley?" })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(await screen.findByRole("heading", { name: "Your games" })).toBeTruthy();
+  });
+});
+
 describe("Library", () => {
   const playOpened = (fake: Fake) => fake.calls.filter((c) => c.method === "playOpen").map((c) => c.args[0]);
   const card = (name: string) => screen.getByRole("button", { name: new RegExp("^" + name) });
   /** The ROM folders drawer, opened from its header button. */
   const openFolders = async () => fireEvent.click(await button(/^ROM folders/));
 
-  it("opens from Home, rescans, and adds a folder", async () => {
+  it("opens on the Library, rescans, and adds a folder", async () => {
     const fake = start();
-    await advanced("Library");
-    expect(await screen.findByRole("heading", { name: "Library" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Your games" })).toBeTruthy();
     await waitFor(() => expect(fake.calls.some((c) => c.method === "libraryRescan")).toBe(true));
     expect(await screen.findByText(/Add the folders where you keep your ROMs/)).toBeTruthy();
     await fireEvent.click(await button("Add folder…"));
@@ -359,24 +426,26 @@ describe("Library", () => {
   });
 
   it("plays the remembered patch", async () => {
-    const fake = start("libraryPlay", "library");
+    const fake = start("libraryPlay", "home");
     await fireEvent.click(await button(/^Pokemon Emerald/));
+    await fireEvent.click(await screen.findByText("Other ways to play"));
     expect(await screen.findByText("Patch: AP_12345_P1_Bridge.apemerald")).toBeTruthy();
-    await fireEvent.click(await button("Play Pokemon Emerald"));
+    await fireEvent.click(await button("Play this patch"));
     await waitFor(() => expect(playOpened(fake)).toEqual(["/home/player/Downloads/AP_12345_P1_Bridge.apemerald"]));
     expect(fake.calls.some((c) => c.method === "pickFiles")).toBe(false);
   });
 
   it("asks for the patch when none is remembered", async () => {
-    const fake = start("libraryMixed", "library");
+    const fake = start("libraryMixed", "home");
     await fireEvent.click(await button(/^Pokemon Emerald/));
-    await fireEvent.click(await button("Play Pokemon Emerald"));
+    await fireEvent.click(await screen.findByText("Other ways to play"));
+    await fireEvent.click(await button("Play a patch file…"));
     await waitFor(() => expect(fake.calls.find((c) => c.method === "pickFiles")?.args).toEqual(["Choose your Pokemon Emerald patch file", ["apemerald"], false]));
     expect(playOpened(fake)).toEqual(["/home/player/Downloads/AP_12345_P1_Bridge.apemerald"]);
   });
 
   it("lists unrecognised files and counts the rest", async () => {
-    start("libraryUnrecognised", "library");
+    start("libraryUnrecognised", "home");
     await openFolders();
     expect(await screen.findByText("UNRECOGNISED FILES")).toBeTruthy();
     expect(screen.getByText("Homebrew 001.gba")).toBeTruthy();
@@ -387,7 +456,7 @@ describe("Library", () => {
 
 describe("Library sources", () => {
   it("names a ROM found in a zip and what was fixed", async () => {
-    start("libraryMixed", "library");
+    start("libraryMixed", "home");
     await fireEvent.click(await button(/^Super Metroid/));
     expect((await screen.findByText("Super Metroid (Japan, USA) (En,Ja).smc")).textContent).toBe("Super Metroid (Japan, USA) (En,Ja).smc");
     expect(screen.getByText("in SNES.zip · header removed")).toBeTruthy();
@@ -404,14 +473,14 @@ describe("Library order", () => {
   const names = (label: string) => [...shelf(label).querySelectorAll(".game-card .name")].map((n) => n.textContent);
 
   it("puts Play ready first, then needs something, then the rest, each alphabetical", async () => {
-    start("libraryMixed", "library");
+    start("libraryMixed", "home");
     await screen.findByRole("button", { name: /^Pokemon Emerald/ });
     expect(names("Game Boy Advance")).toEqual(["Pokemon Emerald", "Castlevania - Circle of the Moon", "Mario & Luigi Superstar Saga", "MegaMan Battle Network 3", "Yu-Gi-Oh! 2006"]);
     expect(names("Game Boy")).toEqual(["Pokemon Red and Blue", "Super Mario Land 2"]);
   });
 
   it("says Not in pallago yet only for games Play can't start", async () => {
-    start("", "library");
+    start("", "home");
     await screen.findByRole("button", { name: /^Pokemon Emerald/ });
     expect(card("A Link to the Past").textContent).toContain("Not in pallago yet");
     expect(card("Pokemon Emerald").textContent).not.toContain("Not in pallago yet");
@@ -429,9 +498,9 @@ describe("Community games", () => {
   };
   const installs = (fake: Fake, method: string) => fake.calls.filter((c) => c.method === method).map((c) => c.args[0]);
 
-  it("opens from the Library and installs a listed game only after the confirmation", async () => {
-    const fake = start("community", "library");
-    await fireEvent.click(await button("Community games…"));
+  it("opens from Advanced and installs a listed game only after the confirmation", async () => {
+    const fake = start("community", "home");
+    await advanced("Community games");
     expect(await screen.findByRole("heading", { name: "Community games" })).toBeTruthy();
     await fireEvent.click(await button("Install SBURBelago"));
     expect(await screen.findByRole("heading", { name: "Install SBURBelago 2.1.0?" })).toBeTruthy();
@@ -471,9 +540,9 @@ describe("Community games", () => {
     expect(screen.getByText(/pallago moved it to .*worlds-disabled/)).toBeTruthy();
   });
 
-  it("routes a dropped .apworld from Home to the confirmation", async () => {
+  it("routes a dropped .apworld from the first screen to the confirmation", async () => {
     const fake = start("community");
-    await screen.findByRole("heading", { name: "What do you want to do?" });
+    await screen.findByRole("heading", { name: "Your games" });
     fake.dropFiles({ kind: "drop", paths: ["/home/player/Downloads/sburbelago.apworld"] });
     expect(await screen.findByRole("heading", { name: "Install SBURBelago 2.1.0?" })).toBeTruthy();
     expect(screen.getByText("From the file sburbelago.apworld.")).toBeTruthy();
@@ -488,15 +557,15 @@ describe("PC game recipes", () => {
   const recipeInstalls = (fake: Fake) => fake.calls.filter((c) => c.method === "recipeInstall").map((c) => c.args[0]);
 
   it("lists a ready PC game in the Library and opens its checklist", async () => {
-    start("recipeReady", "library");
+    start("recipeReady", "home");
     await fireEvent.click(await button(/^Stardew Valley/));
-    await fireEvent.click(await button("Play Stardew Valley"));
+    await fireEvent.click(await button("Setup details for Stardew Valley"));
     expect(await screen.findByRole("heading", { name: "Stardew Valley" })).toBeTruthy();
     // runfix-setup: in no game of it, so no room and no Play: Play by myself starts one.
     expect(screen.queryByRole("heading", { name: "YOUR GAME" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Play" })).toBeNull();
     await fireEvent.click(await button("Play by myself"));
-    expect(await screen.findByRole("heading", { name: "Which game do you want to play?" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "How do you want to play Stardew Valley?" })).toBeTruthy();
   });
 
   it("shows the set-up program, its release and arguments, and sets up on Set up", async () => {
@@ -547,7 +616,7 @@ describe("I was invited", () => {
     await fireEvent.click(await button("Continue"));
   };
 
-  it("opens from Home's goal, and a link asks which player you are, then joins as that player", async () => {
+  it("opens from the first screen's I was invited button, and a link asks which player you are, then joins as that player", async () => {
     const fake = start();
     await fireEvent.click(await button(/I was invited/));
     await paste("https://archipelago.gg/room/aBcD123");
@@ -621,23 +690,20 @@ describe("I was invited", () => {
   });
 });
 
-// friends: Play with friends, from the fork to the Invite list and the start.
+// friends: Play with friends, from the game's drawer to the Invite list and the start.
 describe("Play with friends", () => {
   const setUpFriends = async () => {
-    await fireEvent.click(await button(/Play with friends/));
-    await fireEvent.click(await button(/I'm setting it up/));
-    await fireEvent.click(await screen.findByRole("radio", { name: /Stardew Valley/ }));
-    await fireEvent.click(await button("Next"));
+    await fireEvent.click(await button(/^Stardew Valley/));
+    await fireEvent.click(await button("Play with friends"));
     await fireEvent.input(await screen.findByLabelText("Your name in the game"), { target: { value: "Ash" } });
     await fireEvent.click(await button("Next"));
     await screen.findByRole("heading", { name: "Invite your friends" });
   };
   const addFriends = async () => fireEvent.click(await button("Add a friend's file…"));
 
-  it("the fork's second choice opens I was invited", async () => {
+  it("the header's I was invited opens the link step", async () => {
     start();
-    await fireEvent.click(await button(/Play with friends/));
-    await fireEvent.click(await button(/A friend is setting it up/));
+    await fireEvent.click(await button(/I was invited/));
     expect(await screen.findByLabelText("Link from your friend")).toBeTruthy();
   });
 

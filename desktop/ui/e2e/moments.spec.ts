@@ -68,7 +68,7 @@ test("moments show while the Twitch screen is open over the tracker", async ({ p
 for (const reducedMotion of ["reduce", "no-preference"] as const) {
   test(`set-up bar with motion ${reducedMotion === "reduce" ? "off" : "on"}`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion });
-    await page.goto("/?screen=solo&hold=setUpCopy");
+    await page.goto("/?screen=home&hold=setUpCopy");
     await soloStart(page);
     await page.getByRole("button", { name: "Allow and continue" }).click();
     const fill = page.getByRole("progressbar", { name: "Copying files" }).locator(".fill.flow");

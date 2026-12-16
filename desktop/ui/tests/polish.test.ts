@@ -1,17 +1,10 @@
-// polish: the shared motion layer: Home's card rows, the key-item banners and the goal card.
+// polish: the shared motion layer: the key-item banners and the goal card.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { setReducedMotion } from "./jsdom-motion";
 import Celebration from "../src/lib/Celebration.svelte";
 import { Fake } from "../src/lib/fake/fake";
-import { homeColumns } from "../src/lib/routing";
 import { burst, CAP, liveParticles, rain } from "../src/lib/particles";
-
-describe("Home's cards", () => {
-  it("stay one row up to five, and fall into even rows past that", () => {
-    expect([1, 4, 5, 6, 7, 8].map(homeColumns)).toEqual([1, 4, 5, 3, 4, 4]);
-  });
-});
 
 describe("the celebration layer", () => {
   let fake: Fake;

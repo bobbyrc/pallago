@@ -1,6 +1,6 @@
 # Goals-first flows: pallago for someone who has never used Archipelago
 
-Status: draft for approval, 2026-12-13.
+Status: draft for approval, 2026-12-13. Its Home and the pick steps of Play by myself and Play with friends are superseded by `2026-12-16-library-home.md` (2026-12-15): the Library is the first screen and the game is chosen there.
 
 The reference for the flow is the clickable mockup the owner approved:
 `docs/superpowers/specs/mockups/flows-mockup.html` (the builder commits it from the coordinator's
@@ -125,6 +125,8 @@ the local player how that title is started (a ROM game through RetroArch, or a P
 
 ### Home
 
+*Superseded by `2026-12-16-library-home.md`: the first screen is the Library, with the remembered games as a Continue strip on top.*
+
 "What do you want to do?" with three goals and a Continue list:
 
 - **Play by myself**
@@ -143,6 +145,8 @@ Advanced; a community game file (`.apworld`) opens its install confirmation as t
 address, Library, Community games, Stream overlay, and Twitch when it exists.
 
 ### Play by myself
+
+*Step 1, Pick games, is superseded: the game is chosen on the first screen (`2026-12-16-library-home.md`).*
 
 1. **Pick games.** A grid of the titles pallago can run on this computer right now (a ROM it has
    found, or a PC game it has found and has a recipe for), then titles that need one thing, each
@@ -174,6 +178,8 @@ A step that fails stops the list, turns that row into the error with its cause a
 (retry, choose another folder, open the logs), and keeps the finished steps finished.
 
 ### Play with friends
+
+*The fork is superseded: Play with friends is offered on the chosen game, and I was invited is on the first screen (`2026-12-16-library-home.md`).*
 
 A fork: **I'm setting it up** or **A friend is setting it up** (which is "I was invited").
 
@@ -229,7 +235,7 @@ first and may add the Archipelago term in brackets.
 | Host | The friends path's steps 2 to 4; the full screen stays under Advanced |
 | Join | "I was invited"; join by address stays under Advanced |
 | Play (ROM games) and Recipe (PC games) | The Play step shows their rows and actions; each stays reachable from Library |
-| Library, Community games, Stream overlay | Under Advanced, unchanged |
+| Library, Community games, Stream overlay | Library: the first screen (`2026-12-16-library-home.md`). Community games and Stream overlay: under Advanced, unchanged |
 | Tracker and its sections | Unchanged |
 
 ### Core changes
