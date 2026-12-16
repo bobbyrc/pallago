@@ -226,8 +226,9 @@ class SniGamesTableTest(unittest.TestCase):
 
     def archipelago_sni_games(self) -> set[str]:
         games = set()
-        for path in glob.glob(os.path.join(ARCHIPELAGO, "worlds", "*", "*.py")):
-            if os.path.basename(os.path.dirname(path)).startswith("_"):  # _bizhawk is the shared client, not a game
+        for path in glob.glob(os.path.join(ARCHIPELAGO, "worlds", "*", "**", "*.py"), recursive=True):
+            world = os.path.relpath(path, os.path.join(ARCHIPELAGO, "worlds")).split(os.sep)[0]
+            if world.startswith("_"):  # _bizhawk is the shared client, not a game
                 continue
             with open(path, encoding="utf-8") as f:
                 text = f.read()
