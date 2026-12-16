@@ -1487,6 +1487,10 @@ function longGames(): LibraryGame[] {
   });
 }
 
+// rom-onboarding: mirrors GAMES in desktop/crates/pallago-core/src/play_checklist.rs.
+const ROM_GAMES = new Set(["Pokemon Emerald", "Castlevania - Circle of the Moon", "Mario & Luigi Superstar Saga",
+  "Yu-Gi-Oh! 2006", "Pokemon Red and Blue"]);
+
 /** Scenarios: none (no folders), `libraryMixed`, `libraryPlay` (Emerald's patch remembered), `libraryUnrecognised`,
  *  `libraryArtFail` (libraryMixed, with no cover art), `libraryLong` (libraryMixed plus 379 more games, 400 in all). */
 function initialLibrary(scenario: string): LibraryView {
@@ -1495,6 +1499,8 @@ function initialLibrary(scenario: string): LibraryView {
     playSupported: name === "Pokemon Emerald",
     platform: PLATFORM_OF[name] ?? "other",   // library-frontend
   }));
+  // rom-onboarding: the games in play_checklist.rs's GAMES table can start, so none says "Not in pallago yet".
+  for (const g of games) if (ROM_GAMES.has(g.name)) g.playSupported = true;
   const view: LibraryView = { folders: [], scanning: false, games, error: null, unrecognised: [], unrecognisedCount: 0 };
   if (!scenario.startsWith("library")) return view;
   const file = (path: string, entry: string | null = null, note: string | null = null): LibraryFile => ({ path, entry, note });
