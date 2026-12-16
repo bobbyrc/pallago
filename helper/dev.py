@@ -50,6 +50,15 @@ def filter_requirements(data: bytes) -> bytes:
     return b"".join(line for line in io.BytesIO(data) if not SKIPPED_REQUIREMENTS.match(line))
 
 
+def runtime_requirements(data: bytes, pins: dict[str, str]) -> bytes:
+    """The filtered requirements plus the pinned packages pallago adds itself (snes-sni: requests, which
+    Archipelago gets only through the skipped Kivy)."""
+    data = filter_requirements(data)
+    if data and not data.endswith(b"\n"):
+        data += b"\n"
+    return data + f"requests=={pins['REQUESTS_VERSION']}\n".encode()
+
+
 def install_universal_tracker(pins: dict[str, str], tracker: Path) -> None:
     # TemporaryDirectory copes with git's read-only files on Windows; a plain rmtree does not.
     with tempfile.TemporaryDirectory() as tmp:
@@ -85,7 +94,7 @@ def setup() -> int:
     if not py.exists():
         subprocess.run(["uv", "venv", "--python", pins["PYTHON_VERSION"], str(DEV / "venv")], check=True)
 
-    data = filter_requirements((AP / "requirements.txt").read_bytes())
+    data = runtime_requirements((AP / "requirements.txt").read_bytes(), pins)
     (DEV / "requirements.txt").write_bytes(data)
     stamp = f"archipelago={pins['AP_COMMIT']} ut={pins['UT_COMMIT']} requirements={hashlib.sha256(data).hexdigest()}"
     installed = DEV / ".requirements-installed"

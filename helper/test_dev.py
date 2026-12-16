@@ -22,6 +22,19 @@ class FilterRequirements(unittest.TestCase):
         self.assertEqual(dev.filter_requirements(data), b"kivy-foo\nwebsockets>=13\r\n")
 
 
+# snes-sni: requests came only through Kivy, which pallago skips; the Super Metroid world imports it.
+class RuntimeRequirements(unittest.TestCase):
+    def test_adds_the_pinned_requests_after_the_filtered_list(self):
+        pins = {"REQUESTS_VERSION": "2.34.2"}
+        self.assertEqual(dev.runtime_requirements(b"kivy>=2\nwebsockets>=13", pins),
+                         b"websockets>=13\nrequests==2.34.2\n")
+        self.assertEqual(dev.runtime_requirements(b"websockets>=13\r\n", pins),
+                         b"websockets>=13\r\nrequests==2.34.2\n")
+
+    def test_the_pins_file_names_requests(self):
+        self.assertRegex(dev.read_pins(dev.HELPER / "pins.env")["REQUESTS_VERSION"], r"^\d+\.\d+\.\d+$")
+
+
 class VenvPython(unittest.TestCase):
     def test_windows_layout(self):
         # PurePosixPath: a real Path would be built as WindowsPath while os.name is patched, and fail on macOS.
