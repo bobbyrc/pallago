@@ -39,6 +39,8 @@ const STOPPED: &str = "Stopped.";
 const SNI_BUSY: &str = "Another copy of SNI is already running, perhaps from Archipelago's launcher. Quit it, then try again.";
 const SNI_CLOSED: &str = "SNI stopped before the game was linked. If Archipelago's launcher or another SNI is open, quit it, then try again.";
 const SNI_NO_ANSWER: &str = "SNI couldn't read the game from RetroArch. Check the game is running in RetroArch, then try again.";
+/// SNI isn't downloaded yet: only a start from the Library ("Your games") asks for it and sets it up.
+const SNI_MISSING: &str = "pallago hasn't set up SNI yet. Start this game from Your games, so pallago can download SNI, then play.";
 
 /// How often Stop asks a RetroArch that is still open to quit: its command port may not listen yet.
 pub const QUIT_RETRY: Duration = Duration::from_secs(1);
@@ -289,9 +291,15 @@ impl PlaySupervisor {
         // own-clients: an own-client game has no bridge; its client is the only process.
         let started = match &plan.own_game {
             Some(_) => self.start(&client, CLIENT_CLOSED, mine, true, None),
-            None => self
-                .start(&bridge, closed, mine, false, None)
-                .and_then(|()| self.start(&client, CLIENT_CLOSED, mine, true, None)),
+            None => match self.start(&bridge, closed, mine, false, None) {
+                // snes-sni: SNI that was never downloaded fails to launch as not found.
+                Err(e) if plan.link == Link::Sni && e.kind() == io::ErrorKind::NotFound => {
+                    return self.fail(LaunchStep::Link, SNI_MISSING.into(), mine);
+                }
+                started => {
+                    started.and_then(|()| self.start(&client, CLIENT_CLOSED, mine, true, None))
+                }
+            },
         };
         if let Err(error) = started {
             return self.fail(
@@ -1390,6 +1398,24 @@ mod tests {
         assert!(!launcher.channels()[1..].iter().any(|c| c.is_stopped()));
         supervisor.stop();
         assert!(launcher.channels()[1..].iter().all(|c| c.is_stopped()));
+    }
+
+    // snes-sni: the Play screen can start an SNES game before the Library's start downloaded SNI.
+    #[tokio::test]
+    async fn sni_not_installed_says_to_start_from_your_games() {
+        let launcher = patching_launcher();
+        launcher.missing_on(2); // patch, RetroArch, then SNI
+        let quits = Arc::new(AtomicUsize::new(0));
+        let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
+        assert!(!supervisor.play(sni_plan(free_port()), joins(None)).await);
+        assert_eq!(
+            supervisor.steps()[2],
+            StepState::Failed {
+                message: SNI_MISSING.to_string()
+            }
+        );
+        assert_eq!(launcher.launches(), 2, "no client starts without SNI");
+        assert_eq!(quits.load(Ordering::SeqCst), 1);
     }
 
     // snes-sni:
