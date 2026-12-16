@@ -22,6 +22,11 @@ def load_ap_bizhawk():
     return mod
 
 
+def ines(prg: bytes, flags6: int = 0, trainer: bytes = b"") -> bytes:
+    """An iNES 1.0 file: 16-byte header, optional 512-byte trainer, then the PRG ROM."""
+    return b"NES\x1a" + bytes([len(prg) // 0x4000, 0, flags6]) + bytes(9) + trainer + prg
+
+
 class FakeRetroArch(asyncio.DatagramProtocol):
     """Speaks the RetroArch network command replies the bridge relies on, over a flat GBA bus."""
 
@@ -205,6 +210,119 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
                                          [(0xFFDB, list(b"NOPE"), "ROM")])
         self.assertFalse(ok)
         self.assertEqual(self.fake.mem[0xC020:0xC022], b"\x01\x02")  # untouched
+
+    async def test_nes_system_and_ram(self):
+        self.fake.content = "nes,Test,crc32=1a2b3c4d"
+        await self.use_rom(None)
+        self.assertEqual(await self.bh.get_system(self.ctx), "NES")
+        self.fake.mem[0x10:0x12] = b"\x12\x34"
+        (data,) = await self.bh.read(self.ctx, [(0x10, 2, "RAM")])
+        self.assertEqual(data, b"\x12\x34")
+        await self.bh.write(self.ctx, [(0x20, [5], "RAM")])
+        self.assertEqual(self.fake.mem[0x20], 5)
+
+    async def test_nes_prg_rom_is_read_from_file_after_header(self):
+        self.fake.content = "nes,Test,crc32=1a2b3c4d"
+        await self.use_rom(ines(b"PRG!" + bytes(0x3FFC)))
+        (data,) = await self.bh.read(self.ctx, [(0, 4, "PRG ROM")])
+        self.assertEqual(data, b"PRG!")
+
+    async def test_nes_prg_rom_skips_trainer(self):
+        self.fake.content = "nes,Test,crc32=1a2b3c4d"
+        await self.use_rom(ines(b"PRG!" + bytes(0x3FFC), flags6=4, trainer=bytes([0xEE]) * 512))
+        (data,) = await self.bh.read(self.ctx, [(0, 4, "PRG ROM")])
+        self.assertEqual(data, b"PRG!")
+
+    async def test_nes_memory_sizes(self):
+        self.fake.content = "nes,Test,crc32=1a2b3c4d"
+        rom = ines(bytes(0x4000))
+        await self.use_rom(rom)
+        self.fake.log.clear()
+        self.assertEqual(await self.bh.get_memory_size(self.ctx, "PRG ROM"), 0x4000)
+        self.assertEqual(await self.bh.get_memory_size(self.ctx, "ROM"), len(rom))
+        self.assertNotIn("MEMORY_SIZE", self.fake.log)  # answered by the bridge, not RetroArch
+        with self.assertRaises(ExceptionGroup):
+            await self.bh.get_memory_size(self.ctx, "RAM")
+
+    async def test_n64_rdram_reads_are_big_endian(self):
+        self.fake.content = "nintendo_64,Test,crc32=1a2b3c4d"
+        await self.use_rom(None)
+        self.assertEqual(await self.bh.get_system(self.ctx), "N64")
+        self.fake.mem[0x200:0x204] = bytes.fromhex("44332211")  # core order of the word 0x11223344 at 0x200
+        (word,) = await self.bh.read(self.ctx, [(0x200, 4, "RDRAM")])
+        self.assertEqual(word, bytes.fromhex("11223344"))
+        (byte,) = await self.bh.read(self.ctx, [(0x201, 1, "RDRAM")])
+        self.assertEqual(byte, b"\x22")
+        (half,) = await self.bh.read(self.ctx, [(0x202, 2, "RDRAM")])
+        self.assertEqual(half, b"\x33\x44")
+        for i, b in enumerate(b"\xAA\xBB"):  # BizHawk 0x1FE, 0x1FF, in the word before
+            self.fake.mem[(0x1FE + i) ^ 3] = b
+        (crossing,) = await self.bh.read(self.ctx, [(0x1FE, 6, "RDRAM")])
+        self.assertEqual(crossing, b"\xAA\xBB\x11\x22\x33\x44")
+
+    async def test_n64_rdram_writes_land_in_core_order(self):
+        self.fake.content = "nintendo_64,Test,crc32=1a2b3c4d"
+        await self.use_rom(None)
+        cases = [(0x301, [0x5A]), (0x402, [0xAB, 0xCD]), (0x500, [1, 2, 3, 4]), (0x301, [1, 2, 3, 4, 5, 6, 7])]
+        for addr, values in cases:
+            with self.subTest(addr=hex(addr), size=len(values)):
+                await self.bh.write(self.ctx, [(addr, values, "RDRAM")])
+                for i, v in enumerate(values):
+                    self.assertEqual(self.fake.mem[(addr + i) ^ 3], v)
+                (back,) = await self.bh.read(self.ctx, [(addr, len(values), "RDRAM")])
+                self.assertEqual(back, bytes(values))
+
+    async def test_n64_guard_on_rdram_gates_write(self):
+        self.fake.content = "nintendo_64,Test,crc32=1a2b3c4d"
+        await self.use_rom(None)
+        self.fake.mem[0x200:0x204] = bytes.fromhex("44332211")
+        ok = await self.bh.guarded_write(self.ctx, [(0x600, [1, 2], "RDRAM")],
+                                         [(0x200, [0x11, 0x22, 0x33, 0x44], "RDRAM")])
+        self.assertTrue(ok)
+        (back,) = await self.bh.read(self.ctx, [(0x600, 2, "RDRAM")])
+        self.assertEqual(back, b"\x01\x02")
+        ok = await self.bh.guarded_write(self.ctx, [(0x610, [9, 9], "RDRAM")], [(0x200, [0x99], "RDRAM")])
+        self.assertFalse(ok)
+        (back,) = await self.bh.read(self.ctx, [(0x610, 2, "RDRAM")])
+        self.assertEqual(back, b"\x00\x00")  # untouched
+
+    async def test_n64_rdram_large_write_crosses_chunks(self):
+        self.fake.content = "nintendo_64,Test,crc32=1a2b3c4d"
+        await self.use_rom(None)
+        data = bytes(i % 251 for i in range(2500))
+        self.fake.log.clear()
+        await self.bh.write(self.ctx, [(0x1002, list(data), "RDRAM")])
+        self.assertGreater(self.fake.log.count("WRITE_CORE_MEMORY"), 2, "2500 bytes must split into several commands")
+        for a in range(0x1002, 0x1002 + len(data)):
+            self.assertEqual(self.fake.mem[a ^ 3], data[a - 0x1002], hex(a))
+        (back,) = await self.bh.read(self.ctx, [(0x1002, len(data), "RDRAM")])
+        self.assertEqual(back, data)
+
+    async def test_n64_rdram_large_read_crosses_chunks(self):
+        self.fake.content = "nintendo_64,Test,crc32=1a2b3c4d"
+        await self.use_rom(None)
+        self.fake.mem[0x2000:0x2800] = bytes(i % 241 for i in range(0x800))  # core order
+        self.fake.log.clear()
+        (value,) = await self.bh.read(self.ctx, [(0x2001, 1500, "RDRAM")])
+        self.assertGreater(self.fake.log.count("READ_CORE_MEMORY"), 1, "1500 bytes must split into several commands")
+        self.assertEqual(value, bytes(self.fake.mem[a ^ 3] for a in range(0x2001, 0x2001 + 1500)))
+
+
+class SwapAndFileTest(unittest.TestCase):
+    def test_swapped_writes_whole_words_merge_into_one_run(self):
+        self.assertEqual(rb.swapped_writes(0x400, bytes(range(1, 9))), [(0x400, bytes([4, 3, 2, 1, 8, 7, 6, 5]))])
+
+    def test_swapped_writes_unaligned_head_and_tail(self):
+        self.assertEqual(rb.swapped_writes(0x301, bytes(range(1, 8))),
+                         [(0x300, bytes([3, 2, 1])), (0x304, bytes([7, 6, 5, 4]))])
+
+    def test_swapped_writes_single_byte(self):
+        self.assertEqual(rb.swapped_writes(0x303, b"\x09"), [(0x300, b"\x09")])
+
+    def test_nes_prg_skips_header_and_trainer(self):
+        prg = b"PRG!" + bytes(0x3FFC)
+        self.assertEqual(rb.nes_prg(ines(prg)), prg)
+        self.assertEqual(rb.nes_prg(ines(prg, flags6=4, trainer=bytes(512))), prg)
 
 
 class UnreachableRetroArchTest(unittest.IsolatedAsyncioTestCase):

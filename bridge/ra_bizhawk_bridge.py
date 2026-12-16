@@ -28,10 +28,12 @@ SCRIPT_VERSION = 1
 BIZHAWK_PORTS = range(43055, 43060)
 
 # RetroArch GET_STATUS system id -> BizHawk emu.getsystemid()
-SYSTEMS = {"game_boy_advance": "GBA", "game_boy": "GB"}
+SYSTEMS = {"game_boy_advance": "GBA", "game_boy": "GB", "nes": "NES", "nintendo_64": "N64"}
+# The N64 core keeps RDRAM words in host (little-endian) order; BizHawk's domain is big-endian bytes.
+SWAP32 = {"N64"}
 
 # (system, BizHawk domain) -> base address in the core's memory map (what READ_CORE_MEMORY addresses)
-# shortcut: GBA and GB only, add NES/N64 domains when porting those games.
+# shortcut: only the GBA, GB, NES and N64 main memory domains; add the rest when a client needs them.
 DOMAINS = {
     ("GBA", "System Bus"): 0x0000_0000,
     ("GBA", "EWRAM"): 0x0200_0000,
@@ -42,6 +44,8 @@ DOMAINS = {
     ("GB", "System Bus"): 0x0000,
     ("GB", "WRAM"): 0xC000,
     ("GB", "HRAM"): 0xFF80,
+    ("NES", "RAM"): 0x0000,
+    ("N64", "RDRAM"): 0x0000,
 }
 
 CHUNK = 1024  # bytes per READ/WRITE_CORE_MEMORY; RetroArch 1.22 + mGBA answers 2048, times out at 4096
@@ -102,6 +106,40 @@ def chunks(addr: int, size: int) -> list[tuple[int, int]]:
     return [(addr + off, min(CHUNK, size - off)) for off in range(0, size, CHUNK)]
 
 
+def read_span(op: dict) -> tuple[int, int]:
+    """The core (start, length) to read for a RAM op: whole 4-byte words on swapped systems."""
+    if not op["swap"]:
+        return op["addr"], op["size"]
+    start = op["addr"] & ~3
+    return start, ((op["addr"] + op["size"] + 3) & ~3) - start
+
+
+def nes_prg(rom: bytes) -> bytes:
+    """The PRG ROM of an iNES file: after the 16-byte header and any 512-byte trainer (flags 6 bit 2)."""
+    # shortcut: iNES 1.0 sizes only; NES 2.0's extended size byte is ignored, fine for 256 KiB Mega Man ROMs.
+    start = 16 + (512 if rom[6] & 4 else 0)
+    return rom[start:start + rom[4] * 0x4000]
+
+
+def swap_words(data: bytes) -> bytes:
+    """Reverses each 4-byte word: core (little-endian) order to BizHawk's big-endian bytes, and back."""
+    return b"".join(data[i:i + 4][::-1] for i in range(0, len(data), 4))
+
+
+def swapped_writes(addr: int, data: bytes) -> list[tuple[int, bytes]]:
+    """Core-address runs that write big-endian data[] at BizHawk addr, one word at a time."""
+    runs: list[tuple[int, bytes]] = []
+    end = addr + len(data)
+    for w in range(addr & ~3, end, 4):
+        lo, hi = max(addr, w), min(end, w + 4)
+        run = ((hi - 1) ^ 3, data[lo - addr:hi - addr][::-1])  # BizHawk byte a lives at core a ^ 3
+        if runs and runs[-1][0] + len(runs[-1][1]) == run[0]:
+            runs[-1] = (runs[-1][0], runs[-1][1] + run[1])
+        else:
+            runs.append(run)
+    return runs
+
+
 def parse_read(reply: str, addr: int, n: int) -> bytes:
     f = reply.split(" ")
     if int(f[1], 16) == addr and " ".join(f[2:5]) == "-1 no descriptor":
@@ -123,16 +161,36 @@ class Bridge:
         self.rom = rom  # the patched ROM file; when set, the ROM domain is served from it, not RetroArch
         self.system, self.crc = "", ""
 
+    def file_domain(self, domain: str) -> bytes | None:
+        """The bytes of a domain served from the patched file, or None when RetroArch serves it."""
+        if self.rom is None:
+            return None
+        if domain == "ROM":
+            return self.rom
+        if domain == "PRG ROM" and SYSTEMS.get(self.system) == "NES":
+            return nes_prg(self.rom)
+        return None
+
     def plan(self, req: dict) -> dict:
         """Decodes one request into an op; a bad request becomes an ERROR response, not a dropped batch."""
         op = {"req": req, "type": req["type"]}
         try:
-            op["file"] = self.rom is not None and req.get("domain") == "ROM" and op["type"] in ("READ", "GUARD", "WRITE")
+            if op["type"] == "MEMORY_SIZE":
+                # shortcut: only file-served domains; add RAM sizes when a client asks for one.
+                data = self.file_domain(req["domain"])
+                if data is None:
+                    op["err"] = f"MEMORY_SIZE of {req['domain']!r} is not supported by the RetroArch bridge"
+                else:
+                    op["size"] = len(data)
+                return op
+            filedata = self.file_domain(req.get("domain")) if op["type"] in ("READ", "GUARD", "WRITE") else None
+            op["file"] = filedata is not None
             if op["type"] in ("READ", "GUARD", "WRITE") and not op["file"]:
                 key = (SYSTEMS.get(self.system), req["domain"])
                 if key not in DOMAINS:
                     raise ValueError(f"unsupported memory domain {req['domain']!r} on {self.system}")
                 op["addr"] = DOMAINS[key] + req["address"]
+                op["swap"] = SYSTEMS.get(self.system) in SWAP32
             if op["type"] == "READ":
                 op["size"] = req["size"]
             elif op["type"] == "GUARD":
@@ -142,7 +200,7 @@ class Bridge:
                 op["data"] = base64.b64decode(req["value"])
             if op["file"] and op["type"] in ("READ", "GUARD"):
                 # Past the end of the file reads as zeros, like unmapped RetroArch memory.
-                op["data"] = self.rom[req["address"]:req["address"] + op["size"]].ljust(op["size"], b"\0")
+                op["data"] = filedata[req["address"]:req["address"] + op["size"]].ljust(op["size"], b"\0")
         except Exception as exc:
             op["err"] = str(exc)
         return op
@@ -150,7 +208,8 @@ class Bridge:
     async def snapshot(self, ops: list[dict]) -> str:
         """One frame: GET_STATUS plus every RAM READ/GUARD read. Fills op["data"]; returns the run state."""
         reads = [op for op in ops if op["type"] in ("READ", "GUARD") and "err" not in op and not op["file"]]
-        cmds = ["GET_STATUS"] + [f"READ_CORE_MEMORY {a:x} {n}" for op in reads for a, n in chunks(op["addr"], op["size"])]
+        spans = {id(op): read_span(op) for op in reads}
+        cmds = ["GET_STATUS"] + [f"READ_CORE_MEMORY {a:x} {n}" for op in reads for a, n in chunks(*spans[id(op)])]
         cmds += [f"SHOW_MSG {op['req']['message']}" for op in ops if op["type"] == "DISPLAY_MESSAGE"]
         replies = await self.ra.send(cmds)
         state, system, self.crc = parse_status(replies[0])
@@ -159,9 +218,13 @@ class Bridge:
             raise ValueError("system changed")  # caller re-plans with the new memory map
         i = 1
         for op in reads:
-            parts = chunks(op["addr"], op["size"])
+            start, length = spans[id(op)]
+            parts = chunks(start, length)
             try:
-                op["data"] = b"".join(parse_read(replies[i + k], a, n) for k, (a, n) in enumerate(parts))
+                raw = b"".join(parse_read(replies[i + k], a, n) for k, (a, n) in enumerate(parts))
+                if op["swap"]:
+                    raw = swap_words(raw)
+                op["data"] = raw[op["addr"] - start:op["addr"] - start + op["size"]]
             except ValueError as exc:
                 op["err"] = str(exc)
             i += len(parts)
@@ -171,6 +234,8 @@ class Bridge:
         if "err" in op:
             return {"type": "ERROR", "err": op["err"]}
         t = op["type"]
+        if t == "MEMORY_SIZE":
+            return {"type": "MEMORY_SIZE_RESPONSE", "value": op["size"]}
         if t == "READ":
             return {"type": "READ_RESPONSE", "value": base64.b64encode(op["data"]).decode()}
         if t == "GUARD":
@@ -241,10 +306,12 @@ class Bridge:
 
         cmds, owners = [], []
         for op, idx in writes:
-            for a, n in chunks(op["addr"], len(op["data"])):
-                off = a - op["addr"]
-                cmds.append(f"WRITE_CORE_MEMORY {a:x} " + " ".join(f"{b:02x}" for b in op["data"][off:off + n]))
-                owners.append(idx)
+            runs = swapped_writes(op["addr"], op["data"]) if op["swap"] else [(op["addr"], op["data"])]
+            for start, data in runs:
+                for a, n in chunks(start, len(data)):
+                    off = a - start
+                    cmds.append(f"WRITE_CORE_MEMORY {a:x} " + " ".join(f"{b:02x}" for b in data[off:off + n]))
+                    owners.append(idx)
         for reply, idx in zip(await self.ra.send(cmds), owners):
             if reply.split(" ")[2] == "-1":  # e.g. "WRITE_CORE_MEMORY 8000000 -1 descriptor data is readonly"
                 res[idx] = {"type": "ERROR", "err": reply}

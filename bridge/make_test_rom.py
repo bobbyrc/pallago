@@ -9,6 +9,9 @@ Usage: python3 make_test_rom.py out.gba
          mlss     GBA, 14 MiB, Mario & Luigi Superstar Saga's title and slot name at 0xDF0000
          ygo06    GBA, Yu-Gi-Oh! 2006's title and slot name at 0x30
          red      Game Boy, Pokemon Red's title and seed name (same bytes as "gb")
+         mm2      NES, Mega Man 2's name and world version marker (256 KiB MMC1, counting at RAM $00)
+         mm3      NES, Mega Man 3's name and world version marker (same counter as mm2)
+         cv64     N64, 12 MiB big-endian, Castlevania 64's name and patch marker, counting at RDRAM 0x100
 """
 
 import struct
@@ -82,7 +85,46 @@ def ygo06_rom() -> bytes:
     return gba_variant(0x10000, {0xA0: b"YUGIOHWCT06\0", 0x30: b"Bridge".ljust(32, b"\0")})
 
 
-FORMS = {"gb": gb_rom, "red": gb_rom, "emerald": emerald_rom, "cotm": cotm_rom, "mlss": mlss_rom, "ygo06": ygo06_rom}
+def nes_rom(marks: dict[int, bytes]) -> bytes:
+    """256 KiB MMC1 iNES ROM, CHR RAM, counting forever at RAM $00; marks are PRG ROM offsets."""
+    prg = bytearray(0x40000)
+    last = len(prg) - 0x4000  # the $C000 bank, which MMC1 fixes there at power-on
+    code = bytes([0x78, 0xD8, 0xA2, 0xFF, 0x9A, 0xE6, 0x00, 0x4C, 0x05, 0xC0, 0x40])  # sei cld ldx #$ff txs; loop: inc $00; jmp loop; rti
+    prg[last:last + len(code)] = code
+    prg[-6:] = struct.pack("<3H", 0xC00A, 0xC000, 0xC00A)  # NMI, RESET, IRQ
+    for off, b in marks.items():
+        prg[off:off + len(b)] = b
+    return b"NES\x1a" + bytes([len(prg) // 0x4000, 0, 0x10, 0]) + bytes(8) + bytes(prg)
+
+
+def mm2_rom() -> bytes:  # name and world_version (worlds/mm2/archipelago.json 0.3.3) where validate_rom reads them
+    return nes_rom({0x3FFB0: b"MM2", 0x3FFC8: bytes([0, 3, 3])})
+
+
+def mm3_rom() -> bytes:  # worlds/mm3/archipelago.json 0.1.8
+    return nes_rom({0x3F320: b"MM3", 0x3F33C: bytes([0, 1, 8])})
+
+
+def cv64_rom() -> bytes:
+    """12 MiB big-endian .z64 with Castlevania 64's name and patch marker. It sets the video interrupt line (the
+    core's built-in boot leaves VI_V_INTR at 1023, so no frame would ever end), stores 0x11223344 at RDRAM 0x200
+    so a check can see the byte order, then counts forever at RDRAM 0x100. The code sits at 0x40 and at the entry
+    point 0x1000, where the core's built-in boot jumps."""
+    rom = bytearray(0xC00000)
+    rom[0:4] = bytes.fromhex("80371240")
+    rom[8:12] = bytes.fromhex("80000400")
+    rom[0x20:0x34] = b"CASTLEVANIA".ljust(20)
+    rom[0x3B:0x3F] = b"NNDE"
+    code = bytes.fromhex("3C0CA440 240D020D AD8D0018 240D0002 AD8D000C 3C08A000 24090000 3C0B1122 "
+                         "356B3344 AD0B0200 25290001 AD090100 1000FFFD 00000000".replace(" ", ""))
+    rom[0x40:0x40 + len(code)] = code
+    rom[0x1000:0x1000 + len(code)] = code
+    rom[0xBFBFD0:0xBFBFDC] = b"ARCHIPELAGO1"
+    return bytes(rom)
+
+
+FORMS = {"gb": gb_rom, "red": gb_rom, "emerald": emerald_rom, "cotm": cotm_rom, "mlss": mlss_rom, "ygo06": ygo06_rom,
+         "mm2": mm2_rom, "mm3": mm3_rom, "cv64": cv64_rom}
 
 
 if __name__ == "__main__":
