@@ -279,6 +279,10 @@ class ShimTest(unittest.IsolatedAsyncioTestCase):
             await self.until(lambda: "shim: item pass failed" in out.getvalue())
             seen = len(self.fake.log)
             await self.until(lambda: len(self.fake.log) > seen + 5)  # passes keep going after the failure
+            await self.send()  # an empty list: the bad item is gone, so passes stop pausing for it
+            base = self.fake.log.count("GET_STATUS")  # every item pass reads GET_STATUS first
+            await self.until(lambda: self.fake.log.count("GET_STATUS") >= base + 2 and not self.fake.paused,
+                             timeout=5)  # two more passes, with the game playing
         self.assertIn("shim: item pass failed: 'itemID'", out.getvalue())
         self.assertFalse(self.fake.paused)  # the failed give still resumed the game
         self.assertEqual(self.fake.mem(INDEX, 2), 0)
