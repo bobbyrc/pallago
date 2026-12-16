@@ -1,3 +1,4 @@
+import asyncio
 import contextlib
 import glob
 import hashlib
@@ -11,6 +12,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from unittest import mock
 
 import play
 
@@ -417,6 +419,46 @@ class OwnClientTest(unittest.TestCase):
         log.info("Connected to GBA")
         log.info("Connecting as Bridge")
         self.assertEqual(out.getvalue(), "")
+
+    def test_gauntlet_line_waits_for_a_playing_reply(self):
+        events = []
+
+        class Recorder(logging.Handler):
+            def emit(self, record):
+                events.append(record.getMessage())
+
+        class Socket:
+            replies = iter(["GET_STATUS CONTENTLESS", "GET_STATUS PLAYING nintendo_64,x,crc32=1",
+                            "GET_STATUS PLAYING nintendo_64,x,crc32=1"])
+
+            async def status(self):
+                reply = next(self.replies)
+                events.append(reply)
+                return reply
+
+        client_log = logging.getLogger("Client")
+        handler = Recorder()
+        client_log.addHandler(handler)
+        client_log.setLevel(logging.INFO)
+        self.addCleanup(client_log.removeHandler, handler)
+        play.mark_gauntlet_running(Socket)
+        for _ in range(3):
+            asyncio.run(Socket().status())
+        self.assertEqual(events, ["GET_STATUS CONTENTLESS", "GET_STATUS PLAYING nintendo_64,x,crc32=1", play.GAUNTLET_LINE,
+                                  "GET_STATUS PLAYING nintendo_64,x,crc32=1"])
+
+    def test_shim_failure_prints_one_line_and_exits(self):
+        class Shim:
+            @staticmethod
+            async def serve(rom):
+                raise OSError("port in use")
+
+        out = io.StringIO()
+        with mock.patch("play.os._exit") as exit_, contextlib.redirect_stdout(out):
+            play.serve_shim(Shim, "rom.gba")
+        self.assertEqual(out.getvalue(),
+                         json.dumps({"error": "pallago couldn't start the link to MegaMan Battle Network 3: port in use"}) + "\n")
+        exit_.assert_called_once_with(1)
 
 
 def own_games() -> set[str]:

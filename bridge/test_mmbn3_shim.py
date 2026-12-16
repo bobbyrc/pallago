@@ -5,6 +5,7 @@ Run from this directory: python3 -m unittest -v test_mmbn3_shim
 
 import asyncio
 import contextlib
+import io
 import json
 import os
 import socket
@@ -44,6 +45,8 @@ class FakeRetroArch(asyncio.DatagramProtocol):
         self.writes_while_running = 0
         self.messages = []
         self.log = []  # every command, in order
+        self.ignore_pause = False  # a RetroArch that never pauses
+        self.poke_on_pause = None  # (addr, value) written when the game pauses, like a menu opening
 
     def connection_made(self, transport):
         self.transport = transport
@@ -53,7 +56,10 @@ class FakeRetroArch(asyncio.DatagramProtocol):
         cmd = line.split(" ", 1)[0]
         self.log.append(cmd)
         if cmd == "PAUSE_TOGGLE":
-            self.paused, self.stale_status = not self.paused, True
+            if not self.ignore_pause:
+                self.paused, self.stale_status = not self.paused, True
+                if self.paused and self.poke_on_pause:
+                    self.poke(*self.poke_on_pause)
             return
         if cmd == "SHOW_MSG":
             self.messages.append(line[len("SHOW_MSG "):])
@@ -221,23 +227,81 @@ class ShimTest(unittest.IsolatedAsyncioTestCase):
             await task
         self.assertEqual(start.call_args.args[1:], ("127.0.0.1", port))
 
+    async def test_retroarch_socket_is_bound_to_loopback(self):
+        made = []
+        real = shim.RetroArch
+
+        def capture(*args):
+            made.append(real(*args))
+            return made[-1]
+
+        port = free_port()
+        with mock.patch.object(shim, "RetroArch", side_effect=capture):
+            task = asyncio.create_task(shim.serve(self.rom_path, self.ra_port, port))
+            await self.until(lambda: made)
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        self.assertEqual(made[0].sock.getsockname()[0], "127.0.0.1")
+
     async def test_port_in_use_raises(self):
         with self.assertRaises(OSError):
             await shim.serve(self.rom_path, self.ra_port, self.port)
 
-    async def test_second_client_is_refused(self):
-        reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
-        self.assertEqual(await asyncio.wait_for(reader.read(), 2), b"")
+    async def test_second_client_is_served(self):
+        reader, writer = await self.connect()
+        writer.write(json.dumps({"items": [item(1, "key", itemID=5, count=1)], "debug": False}).encode() + b"\n")
+        await writer.drain()
+        self.assertEqual(json.loads(await asyncio.wait_for(reader.readline(), 2))["scriptVersion"], 4)
+        await self.until(lambda: self.fake.mem(KEY + 5) == 1)  # the item task serves the second client's list too
         writer.close()
+        self.assertEqual((await self.ask())["scriptVersion"], 4)  # the first client is still served
 
-    async def test_disconnect_stops_item_task_and_reconnect_works(self):
-        self.writer.close()
-        await asyncio.sleep(0.3)
-        before = len(self.fake.log)
-        await asyncio.sleep(0.5)
-        self.assertEqual(len(self.fake.log), before)  # no more item passes without a client
+    async def test_items_keep_flowing_across_clients(self):
+        self.fake.poke(0x0200_027A, 0x10)  # in a menu: nothing can be given yet
+        await self.send([item(1, "key", itemID=5, count=1), item(2, "key", itemID=6, count=1)])
+        await asyncio.sleep(0.2)
+        self.writer.close()  # no client now; the item task keeps running with the last list
+        self.fake.poke(0x0200_027A, 0x00)
+        await self.until(lambda: self.fake.mem(KEY + 5) == 1)
         self.reader, self.writer = await self.connect()
-        self.assertEqual((await self.ask())["scriptVersion"], 4)
+        await self.send([item(1, "key", itemID=5, count=1), item(2, "key", itemID=6, count=1)])
+        await self.until(lambda: self.fake.mem(INDEX, 2) == 2)
+        await asyncio.sleep(0.3)
+        self.assertEqual(self.fake.mem(KEY + 5), 1)  # each item given exactly once
+        self.assertEqual(self.fake.mem(KEY + 6), 1)
+
+    async def test_malformed_item_does_not_stop_the_item_task(self):
+        bad = {"id": 1, "sender": "Pal", "type": "key", "itemName": "Key", "count": 1, "itemIndex": 1}  # no itemID
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            await self.send([bad])
+            await self.until(lambda: "shim: item pass failed" in out.getvalue())
+            seen = len(self.fake.log)
+            await self.until(lambda: len(self.fake.log) > seen + 5)  # passes keep going after the failure
+        self.assertIn("shim: item pass failed: 'itemID'", out.getvalue())
+        self.assertFalse(self.fake.paused)  # the failed give still resumed the game
+        self.assertEqual(self.fake.mem(INDEX, 2), 0)
+
+    async def test_no_write_when_retroarch_never_pauses(self):
+        self.fake.ignore_pause = True
+        await self.send([item(1, "key", itemID=5, count=1)])
+        await self.until(lambda: self.fake.log.count("PAUSE_TOGGLE") >= 4)  # at least two failed passes
+        self.assertNotIn("WRITE_CORE_MEMORY", self.fake.log)
+        self.assertEqual(self.fake.writes_while_running, 0)
+        self.assertEqual(self.fake.mem(KEY + 5), 0)
+        self.assertEqual(self.fake.mem(INDEX, 2), 0)
+        self.assertFalse(self.fake.paused)
+
+    async def test_no_item_when_a_menu_opens_as_the_game_pauses(self):
+        self.fake.poke_on_pause = (0x0200_027A, 0x10)  # the pause menu takes the screen
+        await self.send([item(1, "key", itemID=5, count=1)])
+        await self.until(lambda: self.fake.log.count("PAUSE_TOGGLE") >= 2)  # the recheck ran, paused
+        await asyncio.sleep(0.2)
+        self.assertEqual(self.fake.mem(KEY + 5), 0)
+        self.assertEqual(self.fake.mem(INDEX, 2), 0)
+        self.assertEqual(self.fake.writes_while_running, 0)
+        self.assertFalse(self.fake.paused)
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ import argparse
 import asyncio
 import contextlib
 import json
+import socket
 
 from ra_bizhawk_bridge import RetroArch, RetroArchError, parse_read, parse_status
 
@@ -64,7 +65,6 @@ class Shim:
     def __init__(self, ra: RetroArch, rom: bytes):
         self.ra, self.rom = ra, rom
         self.lock = asyncio.Lock()  # the reply and the item task share one UDP socket and must not interleave
-        self.busy = False
         self.items: list[dict] = []
         self.debug = False
         self.item_state = NONITEM
@@ -164,6 +164,7 @@ class Shim:
                 return
             item = self.items[index]
             await self.apply(item)
+            # saved after the item, as the Lua does: if RetroArch fails midway, the item is re-given next pass rather than lost
             await self.put(ITEM_INDEX, item["itemIndex"], 2)
 
     async def item_pass(self) -> None:
@@ -237,16 +238,15 @@ class Shim:
     async def item_loop(self) -> None:
         while True:
             await asyncio.sleep(0.1)  # the Lua does this once a frame
-            with contextlib.suppress(RetroArchError):  # RetroArch gone or no game: try again next pass
+            try:
                 async with self.lock:
                     await self.item_pass()
+            except RetroArchError:
+                pass  # RetroArch gone or no game: try again next pass
+            except Exception as exc:  # e.g. a malformed item: keep delivering the rest
+                print(f"shim: item pass failed: {exc}")
 
     async def serve_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        if self.busy:  # one client at a time, as the Lua accepts one
-            writer.close()
-            return
-        self.busy = True
-        items_task = asyncio.create_task(self.item_loop())
         try:
             while line := await reader.readline():
                 msg = json.loads(line)
@@ -263,19 +263,26 @@ class Shim:
         except Exception as exc:  # a broken client must not take the server down
             print(f"shim: dropping client: {exc}")
         finally:
-            items_task.cancel()
-            self.busy = False
             writer.close()
 
 
 async def serve(rom_path: str, retroarch_port: int = 55355, port: int = 28922) -> None:
     with open(rom_path, "rb") as f:
         rom = f.read()
-    shim = Shim(RetroArch("127.0.0.1", retroarch_port), rom)
+    ra = RetroArch("127.0.0.1", retroarch_port)
+    ra.sock.close()  # the shared class binds every interface; a loopback-bound socket can't receive datagrams from other hosts
+    ra.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    ra.sock.setblocking(False)
+    ra.sock.bind(("127.0.0.1", 0))
+    shim = Shim(ra, rom)
     server = await asyncio.start_server(shim.serve_client, "127.0.0.1", port)  # raises OSError if the port is taken
     print(f"shim: listening on 127.0.0.1:{port}, RetroArch at 127.0.0.1:{retroarch_port}")
-    async with server:
-        await server.serve_forever()
+    items_task = asyncio.create_task(shim.item_loop())  # one task for the shim's lifetime, whichever client is connected
+    try:
+        async with server:
+            await server.serve_forever()
+    finally:
+        items_task.cancel()
 
 
 def main() -> None:

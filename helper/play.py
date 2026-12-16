@@ -191,8 +191,28 @@ def start_ladx(argv: list[str], rom: str) -> None:
     launch(*argv)
 
 
+GAUNTLET_LINE = "pallago: Gauntlet Legends is running in RetroArch"
+
+
+def mark_gauntlet_running(socket_class) -> None:
+    # The client's own "Connected to Retroarch" also follows a CONTENTLESS reply, so mark the game being loaded instead.
+    status = socket_class.status
+    marked = False
+
+    async def tapped(self):
+        nonlocal marked
+        reply = await status(self)
+        if not marked and reply and ("GET_STATUS PLAYING" in reply or "GET_STATUS PAUSED" in reply):
+            marked = True
+            logging.getLogger("Client").info(GAUNTLET_LINE)
+        return reply
+
+    socket_class.status = tapped
+
+
 def start_gauntlet(argv: list[str], rom: str) -> None:
-    from worlds.gl.GauntletLegendsClient import launch
+    from worlds.gl.GauntletLegendsClient import RetroSocket, launch
+    mark_gauntlet_running(RetroSocket)
     launch(*argv)
 
 
@@ -235,7 +255,7 @@ def start_mmbn3(argv: list[str], rom: str) -> None:
 OWN_GAMES = {
     # game: (the line its client logs once it has reached the game, how to start its client)
     "Links Awakening DX": ("Connected to Retroarch", start_ladx),
-    "Gauntlet Legends": ("Connected to Retroarch", start_gauntlet),
+    "Gauntlet Legends": (GAUNTLET_LINE, start_gauntlet),
     "MegaMan Battle Network 3": ("Successfully Connected to GBA", start_mmbn3),
 }
 
