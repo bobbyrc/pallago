@@ -61,7 +61,9 @@ class RetroArch:
         self.addr = (host, port)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setblocking(False)
-        self.sock.bind(("", 0))  # what POSIX does on the first sendto; Windows can't recv on an unbound socket
+        # Loopback only, like RetroArch: no other host can reach it. Bound explicitly because Windows can't recv
+        # on an unbound socket.
+        self.sock.bind(("127.0.0.1", 0))
 
     async def send(self, cmds: list[str], timeout: float = 1.0) -> list[str]:
         """Sends commands back to back, so RetroArch handles them in one frame; returns the replies in order."""
@@ -80,7 +82,7 @@ class RetroArch:
             if cmd.startswith(NO_REPLY):
                 continue
             try:
-                data = await asyncio.wait_for(loop.sock_recv(self.sock, 65536), timeout)
+                data = await self.reply(timeout)
             except (asyncio.TimeoutError, ConnectionError) as exc:  # Windows raises ConnectionResetError here
                 raise RetroArchError(f"no reply to {cmd.split()[0]}") from exc
             reply = data.decode().strip()
@@ -88,6 +90,15 @@ class RetroArch:
                 raise RetroArchError(f"reply out of step: sent {cmd[:40]!r}, got {reply[:40]!r}")
             replies.append(reply)
         return replies
+
+    async def reply(self, timeout: float) -> bytes:
+        """The next datagram from RetroArch's own address; any other local sender is ignored."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while True:
+            data, source = await asyncio.wait_for(loop.sock_recvfrom(self.sock, 65536), max(0.0, deadline - loop.time()))
+            if source[:2] == self.addr:
+                return data
 
     async def status(self) -> tuple[str, str, str]:
         return parse_status((await self.send(["GET_STATUS"]))[0])

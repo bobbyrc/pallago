@@ -339,5 +339,38 @@ class UnreachableRetroArchTest(unittest.IsolatedAsyncioTestCase):
                 await ra.send(["GET_STATUS"], timeout=0.5)
 
 
+class RetroArchSocketTest(unittest.IsolatedAsyncioTestCase):
+    """Only RetroArch may answer: the socket listens on loopback and takes replies from RetroArch's address alone."""
+
+    async def test_socket_is_bound_to_loopback(self):
+        ra = rb.RetroArch("127.0.0.1", 55355)
+        self.addCleanup(ra.sock.close)
+        self.assertEqual(ra.sock.getsockname()[0], "127.0.0.1")
+
+    async def test_datagram_from_another_source_is_ignored(self):
+        loop = asyncio.get_running_loop()
+
+        class SlowRetroArch(asyncio.DatagramProtocol):
+            def connection_made(self, transport):
+                self.transport = transport
+
+            def datagram_received(self, data, addr):
+                reply = b"GET_STATUS PLAYING game_boy_advance,Real,crc32=1\n"
+                loop.call_later(0.2, self.transport.sendto, reply, addr)  # late, so the forged reply arrives first
+
+        real, _ = await loop.create_datagram_endpoint(SlowRetroArch, local_addr=("127.0.0.1", 0))
+        self.addCleanup(real.close)
+        ra = rb.RetroArch("127.0.0.1", real.get_extra_info("sockname")[1])
+        self.addCleanup(ra.sock.close)
+        impostor = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.addCleanup(impostor.close)
+        impostor.bind(("127.0.0.1", 0))
+
+        pending = asyncio.ensure_future(ra.send(["GET_STATUS"]))
+        await asyncio.sleep(0.05)
+        impostor.sendto(b"GET_STATUS PLAYING game_boy_advance,Forged,crc32=2\n", ("127.0.0.1", ra.sock.getsockname()[1]))
+        self.assertEqual(await pending, ["GET_STATUS PLAYING game_boy_advance,Real,crc32=1"])
+
+
 if __name__ == "__main__":
     unittest.main()
