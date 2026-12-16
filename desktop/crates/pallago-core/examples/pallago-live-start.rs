@@ -6,7 +6,11 @@
 //! HOME is in a temp folder and `--data` is inside HOME, so pallago's data folder and everything
 //! SNI writes stay in a temp folder.
 //!
-//! Usage: `cargo run --example pallago-live-start -- --data <dir> --roms <dir> --patch <file> --room <host:port> --slot <name> --game <title> [--seconds N]`
+//! On macOS it also starts RetroArch under `sandbox-exec`, which denies writes to each `--protect`
+//! folder (the owner's real RetroArch folders), and runs RetroArch as a direct child instead of
+//! through LaunchServices, so nothing it writes escapes the sandbox.
+//!
+//! Usage: `cargo run --example pallago-live-start -- --data <dir> --roms <dir> --patch <file> --room <host:port> --slot <name> --game <title> [--seconds N] [--protect <dir>]...`
 
 use pallago_core::api::{Backend, Event, EventSink, StartFix, StepState};
 use pallago_core::app::{App, AppOptions, Deps};
@@ -18,8 +22,10 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "usage: pallago-live-start --data <dir> --roms <dir> --patch <file> --room <host:port> --slot <name> --game <title> [--seconds N]";
-const KEYS: [&str; 7] = ["data", "roms", "patch", "room", "slot", "game", "seconds"];
+const USAGE: &str = "usage: pallago-live-start --data <dir> --roms <dir> --patch <file> --room <host:port> --slot <name> --game <title> [--seconds N] [--protect <dir>]...";
+const KEYS: [&str; 8] = [
+    "data", "roms", "patch", "room", "slot", "game", "seconds", "protect",
+];
 /// The whole set-up (downloads, patch, RetroArch, link, join) must finish within this.
 const SETUP_LIMIT: Duration = Duration::from_secs(15 * 60);
 
@@ -107,9 +113,11 @@ async fn stop_and_exit(app: &App, code: i32) -> ! {
     std::process::exit(code);
 }
 
-/// Reads `--key value` pairs; `None` when a pair is missing its value or an unknown key is given.
-fn parse_args() -> Option<BTreeMap<String, String>> {
+/// Reads `--key value` pairs, with `--protect` repeatable; `None` when a pair is missing its value
+/// or an unknown key is given.
+fn parse_args() -> Option<(BTreeMap<String, String>, Vec<String>)> {
     let mut map = BTreeMap::new();
+    let mut protect = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         let value = args.next()?;
@@ -117,14 +125,220 @@ fn parse_args() -> Option<BTreeMap<String, String>> {
         if !KEYS.contains(&key) {
             return None;
         }
-        map.insert(key.to_string(), value);
+        if key == "protect" {
+            protect.push(value);
+        } else {
+            map.insert(key.to_string(), value);
+        }
     }
-    Some(map)
+    Some((map, protect))
+}
+
+/// macOS only: runs every child under `sandbox-exec` with a profile that denies writes to the
+/// `--protect` folders.
+#[cfg(target_os = "macos")]
+mod sandbox {
+    use pallago_core::seams::{HelperConfig, Launched, Launcher};
+    use std::io;
+    use std::path::{Component, Path, PathBuf};
+    use std::sync::Arc;
+
+    const OPEN: &str = "/usr/bin/open";
+    const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+
+    /// Resolves a path through symlinks when it exists; otherwise keeps it as given.
+    fn real(path: &Path) -> PathBuf {
+        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    }
+
+    /// Checks each `--protect` folder and returns its real path. Each must be absolute, have no
+    /// `..`, lie outside HOME (the temp home), and hold no `"` or `\`, which would break the profile.
+    pub fn check_protect(home: &Path, dirs: &[String]) -> Result<Vec<PathBuf>, String> {
+        if dirs.is_empty() {
+            return Err("refusing to run on macOS: give --protect <dir> for each folder the run must not write to (at least one)".into());
+        }
+        let home_real = real(home);
+        dirs.iter()
+            .map(|dir| {
+                let path = Path::new(dir);
+                let climbs = path.components().any(|c| c == Component::ParentDir);
+                if !path.is_absolute() || climbs || dir.contains(['"', '\\']) || path.starts_with(home) {
+                    return Err(format!(
+                        "refusing to run: --protect {dir} must be an absolute path outside HOME ({}), with no `..`, quote or backslash",
+                        home.display()
+                    ));
+                }
+                let real_path = real(path);
+                if real_path.starts_with(&home_real) {
+                    return Err(format!("refusing to run: --protect {dir} resolves inside HOME"));
+                }
+                Ok(real_path)
+            })
+            .collect()
+    }
+
+    /// The sandbox profile: everything allowed, except writes under each protected folder.
+    pub fn profile(dirs: &[PathBuf]) -> String {
+        let mut text = String::from("(version 1)(allow default)");
+        for dir in dirs {
+            text.push_str(&format!(
+                "(deny file-write* (subpath \"{}\"))",
+                dir.display()
+            ));
+        }
+        text
+    }
+
+    /// The config that runs `config` under sandbox-exec. A RetroArch launch (`/usr/bin/open -W -n
+    /// -a <app> --args ...`) instead runs the app's binary directly with HOME set to the temp
+    /// home, because LaunchServices would start RetroArch outside the sandbox with the user's
+    /// environment.
+    pub fn sandboxed(config: &HelperConfig, profile: &str, home: &Path) -> HelperConfig {
+        let mut wrapped = config.clone();
+        let app = config
+            .arguments
+            .iter()
+            .position(|a| a == "-a")
+            .and_then(|i| config.arguments.get(i + 1));
+        if config.executable == Path::new(OPEN)
+            && let Some(app) = app
+        {
+            wrapped.executable = PathBuf::from(format!("{app}/Contents/MacOS/RetroArch"));
+            wrapped.arguments = config
+                .arguments
+                .iter()
+                .position(|a| a == "--args")
+                .map_or_else(Vec::new, |i| config.arguments[i + 1..].to_vec());
+            wrapped
+                .environment
+                .insert("HOME".into(), home.display().to_string());
+        }
+        let mut arguments = vec![
+            "-p".to_string(),
+            profile.to_string(),
+            wrapped.executable.display().to_string(),
+        ];
+        arguments.extend(wrapped.arguments);
+        HelperConfig {
+            executable: PathBuf::from(SANDBOX_EXEC),
+            arguments,
+            working_directory: wrapped.working_directory,
+            environment: wrapped.environment,
+        }
+    }
+
+    /// Wraps the real launcher, so every child pallago starts runs under the sandbox.
+    pub struct SandboxLauncher {
+        pub inner: Arc<dyn Launcher>,
+        pub profile: String,
+        pub home: PathBuf,
+    }
+
+    impl Launcher for SandboxLauncher {
+        fn launch(&self, config: &HelperConfig) -> io::Result<Launched> {
+            self.inner
+                .launch(&sandboxed(config, &self.profile, &self.home))
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::collections::BTreeMap;
+
+        const HOME: &str = "/t/home";
+
+        fn open_config() -> HelperConfig {
+            HelperConfig {
+                executable: PathBuf::from(OPEN),
+                arguments: [
+                    "-W",
+                    "-n",
+                    "-a",
+                    "/t/RetroArch.app",
+                    "--args",
+                    "--config",
+                    "/t/c.cfg",
+                    "-L",
+                    "/t/core.dylib",
+                    "/t/rom.sfc",
+                ]
+                .map(String::from)
+                .to_vec(),
+                working_directory: PathBuf::from("/t/work"),
+                environment: BTreeMap::from([("HOME".to_string(), HOME.to_string())]),
+            }
+        }
+
+        #[test]
+        fn open_of_retroarch_runs_the_binary_directly_under_the_sandbox() {
+            let wrapped = sandboxed(&open_config(), "PROFILE", Path::new(HOME));
+            assert_eq!(wrapped.executable, PathBuf::from(SANDBOX_EXEC));
+            assert_eq!(
+                wrapped.arguments,
+                [
+                    "-p",
+                    "PROFILE",
+                    "/t/RetroArch.app/Contents/MacOS/RetroArch",
+                    "--config",
+                    "/t/c.cfg",
+                    "-L",
+                    "/t/core.dylib",
+                    "/t/rom.sfc",
+                ]
+            );
+            assert_eq!(
+                wrapped.environment.get("HOME").map(String::as_str),
+                Some(HOME)
+            );
+            assert_eq!(wrapped.working_directory, PathBuf::from("/t/work"));
+        }
+
+        #[test]
+        fn other_programs_are_only_wrapped() {
+            let config = HelperConfig {
+                executable: PathBuf::from("/t/helper/python3"),
+                arguments: vec!["-u".into(), "helper.py".into()],
+                working_directory: PathBuf::from("/t/helper"),
+                environment: BTreeMap::from([("PATH".to_string(), "/bin".to_string())]),
+            };
+            let wrapped = sandboxed(&config, "PROFILE", Path::new(HOME));
+            assert_eq!(wrapped.executable, PathBuf::from(SANDBOX_EXEC));
+            assert_eq!(
+                wrapped.arguments,
+                ["-p", "PROFILE", "/t/helper/python3", "-u", "helper.py"]
+            );
+            assert_eq!(wrapped.environment, config.environment);
+            assert_eq!(wrapped.working_directory, config.working_directory);
+        }
+
+        #[test]
+        fn profile_denies_writes_under_each_folder() {
+            assert_eq!(
+                profile(&[PathBuf::from("/a/b"), PathBuf::from("/c")]),
+                "(version 1)(allow default)(deny file-write* (subpath \"/a/b\"))(deny file-write* (subpath \"/c\"))"
+            );
+        }
+
+        #[test]
+        fn protect_arguments_are_checked() {
+            let home = Path::new(HOME);
+            let check = |dir: &str| check_protect(home, &[dir.to_string()]);
+            assert!(check_protect(home, &[]).is_err());
+            assert!(check("rel/path").is_err());
+            assert!(check("/t/home/x").is_err());
+            assert!(check("/t/home").is_err());
+            assert!(check("/t/a/../b").is_err());
+            assert!(check("/t/q\"uote").is_err());
+            assert!(check("/t/back\\slash").is_err());
+            assert!(check("/t/home2/ok").is_ok());
+        }
+    }
 }
 
 #[tokio::main]
 async fn main() {
-    let map = parse_args().unwrap_or_else(|| usage_exit());
+    let (map, protect) = parse_args().unwrap_or_else(|| usage_exit());
     let get = |key: &str| map.get(key).cloned().unwrap_or_else(|| usage_exit());
     let data = PathBuf::from(get("data"));
     let roms = get("roms");
@@ -141,6 +355,15 @@ async fn main() {
     if let Err(message) = check_sandbox(&home, &data) {
         eprintln!("pallago-live-start: {message}");
         std::process::exit(2);
+    }
+    #[cfg(target_os = "macos")]
+    let protected = sandbox::check_protect(&home, &protect).unwrap_or_else(|message| {
+        eprintln!("pallago-live-start: {message}");
+        std::process::exit(2);
+    });
+    #[cfg(not(target_os = "macos"))]
+    if !protect.is_empty() {
+        eprintln!("pallago-live-start: --protect is only used on macOS; ignored");
     }
 
     // Archipelago writes into the temp data folder, not the real per-user folder.
@@ -167,6 +390,16 @@ async fn main() {
     let data_for_check = data.clone();
     deps.retroarch.file_exists =
         Arc::new(move |p: &Path| p.starts_with(&data_for_check) && p.exists());
+    #[cfg(target_os = "macos")]
+    {
+        let profile = sandbox::profile(&protected);
+        eprintln!("pallago-live-start: sandbox profile: {profile}");
+        deps.launcher = Arc::new(sandbox::SandboxLauncher {
+            inner: deps.launcher.clone(),
+            profile,
+            home: home.clone(),
+        });
+    }
 
     let printer = Arc::new(Printer::default());
     let app = App::with_deps(
