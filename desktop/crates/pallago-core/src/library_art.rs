@@ -1,10 +1,11 @@
 //! Box art for the Library. ROM games get the cover from libretro-thumbnails, PC games get Steam's
-//! library cover. Each download is kept in Pallago's data folder, so it is fetched once; a 404 is
-//! remembered too, while an offline failure is tried again next time. The Fetch seam returns the
-//! whole body, so the size cap is checked after the download, not during it.
+//! library cover. Each download is kept in Pallago's data folder, so it is fetched once. A 404, a
+//! 200 that is too big or not an image, and a bad response (BadResponse) are remembered too, with a
+//! `.none` marker; an offline failure or any other status is tried again next time. The size cap is
+//! enforced while reading by the app's art fetcher (it stops at MAX_ART), and checked again after.
 
 use crate::api::Platform;
-use crate::seams::Fetch;
+use crate::seams::{Fetch, FetchError};
 use md5::{Digest, Md5};
 use std::collections::BTreeMap;
 use std::fs;
@@ -106,11 +107,19 @@ fn data_url(mime: &str, bytes: &[u8]) -> String {
     format!("data:{mime};base64,{}", base64(bytes))
 }
 
+/// Writes the cover under a unique temp name first, so overlapping downloads of one URL can't mix.
 fn store(dir: &Path, key: &str, ext: &str, body: &[u8]) -> io::Result<()> {
     fs::create_dir_all(dir)?;
-    let part = dir.join(format!("{key}.{ext}.part"));
+    let part = dir.join(format!("{key}.{ext}.{}.part", uuid::Uuid::new_v4()));
     fs::write(&part, body)?;
-    fs::rename(part, dir.join(format!("{key}.{ext}")))
+    fs::rename(&part, dir.join(format!("{key}.{ext}"))).inspect_err(|_| {
+        let _ = fs::remove_file(&part);
+    })
+}
+
+fn remember_none(dir: &Path, key: &str) {
+    let _ = fs::create_dir_all(dir);
+    let _ = fs::write(dir.join(format!("{key}.none")), b"");
 }
 
 /// The cover at `url` as a data: URL, from `dir` when kept there, else fetched and kept.
@@ -130,14 +139,18 @@ pub async fn art(fetch: &dyn Fetch, dir: &Path, url: &str) -> Option<String> {
         }
     }
     match fetch.get(url.to_string()).await {
-        Ok((200, body)) if body.len() <= MAX_ART => {
-            let (ext, mime) = image_kind(&body)?;
-            let _ = store(dir, &key, ext, &body);
-            Some(data_url(mime, &body))
-        }
-        Ok((404, _)) => {
-            let _ = fs::create_dir_all(dir);
-            let _ = fs::write(dir.join(format!("{key}.none")), b"");
+        Ok((200, body)) => match image_kind(&body) {
+            Some((ext, mime)) if body.len() <= MAX_ART => {
+                let _ = store(dir, &key, ext, &body);
+                Some(data_url(mime, &body))
+            }
+            _ => {
+                remember_none(dir, &key);
+                None
+            }
+        },
+        Ok((404, _)) | Err(FetchError::BadResponse) => {
+            remember_none(dir, &key);
             None
         }
         _ => None,
@@ -147,8 +160,11 @@ pub async fn art(fetch: &dyn Fetch, dir: &Path, url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::seams::FetchError;
     use crate::testing::{FakeFetch, temp_dir};
+
+    fn key_of(url: &str) -> String {
+        crate::library::hex(Md5::new_with_prefix(url.as_bytes()))
+    }
 
     const PNG: [u8; 11] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
     const SNES_ZELDA: &str = "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Super_Nintendo_Entertainment_System/master/Named_Boxarts/Legend%20of%20Zelda%2C%20The%20-%20A%20Link%20to%20the%20Past%20%28USA%29.png";
@@ -241,6 +257,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_bad_response_is_remembered_and_not_asked_again() {
+        let dir = temp_dir("library-art-bad");
+        let fetch = FakeFetch::new();
+        fetch.fail(SNES_ZELDA, FetchError::BadResponse);
+        assert_eq!(art(&*fetch, &dir, SNES_ZELDA).await, None);
+        assert!(dir.join(format!("{}.none", key_of(SNES_ZELDA))).exists());
+        assert_eq!(art(&*fetch, &dir, SNES_ZELDA).await, None);
+        assert_eq!(fetch.asked().len(), 1, "remembered, not downloaded again");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
     async fn offline_is_not_remembered_so_it_is_tried_again() {
         let dir = temp_dir("library-art-offline");
         let fetch = FakeFetch::new();
@@ -263,10 +291,9 @@ mod tests {
         let fetch = FakeFetch::new();
         fetch.answer(SNES_ZELDA, 200, body);
         assert_eq!(art(&*fetch, &dir, SNES_ZELDA).await, None);
-        assert!(
-            !dir.exists() || fs::read_dir(&dir).unwrap().next().is_none(),
-            "nothing cached"
-        );
+        assert!(dir.join(format!("{}.none", key_of(SNES_ZELDA))).exists());
+        assert_eq!(art(&*fetch, &dir, SNES_ZELDA).await, None);
+        assert_eq!(fetch.asked().len(), 1, "remembered, not downloaded again");
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -276,10 +303,9 @@ mod tests {
         let fetch = FakeFetch::new();
         fetch.answer(SNES_ZELDA, 200, b"<html>not found</html>".to_vec());
         assert_eq!(art(&*fetch, &dir, SNES_ZELDA).await, None);
-        assert!(
-            !dir.exists() || fs::read_dir(&dir).unwrap().next().is_none(),
-            "nothing cached"
-        );
+        assert!(dir.join(format!("{}.none", key_of(SNES_ZELDA))).exists());
+        assert_eq!(art(&*fetch, &dir, SNES_ZELDA).await, None);
+        assert_eq!(fetch.asked().len(), 1, "remembered, not downloaded again");
         fs::remove_dir_all(&dir).unwrap();
     }
 

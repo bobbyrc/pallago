@@ -227,6 +227,20 @@ test("open Twitch from the tracker, start a prediction and go back", async ({ pa
   await expect(page.getByText(/^Betting, \d+ s left$/)).toBeVisible();
 });
 
+// library-frontend:
+test("library: browse the grid and open a game with the keyboard", async ({ page }) => {
+  await page.goto("/?screen=library&scenario=libraryMixed&delay=20");
+  await tabTo(page, page.getByRole("button", { name: /^Stardew Valley/ }));
+  await page.keyboard.press("ArrowRight");   // the first NES card: the PC shelf has one game
+  await expect(page.getByRole("button", { name: /^Mega Man 2/ })).toBeFocused();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Mega Man 2" });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("button", { name: /^Mega Man 2/ })).toBeFocused();
+});
+
 // invited: paste a link, pick a player, allow and open the tracker; then the file for a friend, all without a pointer.
 test("I was invited, from Home to the tracker", async ({ page }) => {
   await page.goto("/?delay=20");

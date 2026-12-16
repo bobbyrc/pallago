@@ -385,6 +385,7 @@ fn transform<'a>(
     }
 }
 
+// library-frontend: shared with library_art.rs
 pub(crate) fn hex(hasher: Md5) -> String {
     hasher
         .finalize()

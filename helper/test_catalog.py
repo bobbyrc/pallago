@@ -233,6 +233,7 @@ class Write(unittest.TestCase):
             catalog.run(["bogus"], io.StringIO())
 
 
+# library-frontend:
 class LibraryArt(unittest.TestCase):
     def test_library_art_lists_exactly_the_catalog_roms(self):
         with tempfile.TemporaryDirectory() as d:

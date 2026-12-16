@@ -1,16 +1,16 @@
 <script lang="ts">
-  import { onMount } from "svelte";
-  import { flip } from "svelte/animate";   // polish-library: rows slide when a scan reorders them
-  import { fly } from "svelte/transition";   // polish-library: folder rows ease in
-  import { cubicOut } from "svelte/easing";   // polish-library: one easing for every motion here
-  import { BASE, SLOW, ms } from "../lib/motion";   // polish-library: durations, off under reduce motion
-  import type { Backend, LibraryFile, LibraryGame, LibraryView, Shell } from "../lib/api";
+  import { onMount, tick } from "svelte";
+  import type { Backend, LibraryGame, LibraryView, Platform, RecipeGame, RecipeStatus, Shell } from "../lib/api";
+  import { artLoader } from "../lib/art";
+  import GameCard from "../lib/GameCard.svelte";
+  import GameDetail from "../lib/GameDetail.svelte";
+  import GameDrawer from "../lib/GameDrawer.svelte";
   import Icon from "../lib/Icon.svelte";
-  import Pill from "../lib/Pill.svelte";
+  import RomFolders from "../lib/RomFolders.svelte";
+  import Segmented from "../lib/Segmented.svelte";
   import Spinner from "../lib/Spinner.svelte";
   import Tile from "../lib/Tile.svelte";
-  // recipes:
-  import type { RecipeGame } from "../lib/api";
+  import { type Entry, PLATFORMS, type Status } from "../lib/platforms";
 
   // Every game Archipelago patches a ROM for, and which ROMs Pallago found in the player's folders.
   let { backend, shell, onPlay, onDone, onCommunity, onRecipe }: {
@@ -28,6 +28,8 @@
   // recipes: every PC game with a recipe, and how far each is set up.
   let recipes = $state<RecipeGame[]>([]);
   const loadRecipes = () => backend.recipes().then((list) => (recipes = list));
+  // library-frontend: covers load once per game per visit, from the first time a card is on screen.
+  const load = artLoader((game) => backend.libraryArt(game));
 
   onMount(() => {
     const stop = backend.onEvent((e) => { if (e.kind === "library") { seen = true; view = e.value; } });
@@ -50,190 +52,247 @@
   }
 
   const play = (game: LibraryGame) => (game.patch ? onPlay(game.patch) : choosePatch(game));
-  const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
-  /** The ROM's own name, then what to add: "in SNES.zip · header removed". */
-  const nameOf = (file: LibraryFile) => file.entry ?? fileName(file.path);
-  const suffixOf = (file: LibraryFile) =>
-    [file.entry ? `in ${fileName(file.path)}` : "", file.note ?? ""].filter(Boolean).join(" · ");
-  const where = (file: LibraryFile) => (file.entry ? `${file.path} › ${file.entry}` : file.path);
-  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-  const found = $derived(view.games.filter((g) => g.rom).length);
-  // Play ready first, then other found ROMs, then no ROM, then ROMs that can't be checked.
-  // The list arrives alphabetical and sort is stable, so each group stays alphabetical.
-  const rank = (g: LibraryGame) => (g.playReady ? 0 : g.rom ? 1 : g.checkable ? 2 : 3);
-  const games = $derived([...view.games].sort((a, b) => rank(a) - rank(b)));
-  const summary = $derived(
-    `Found ${plural(found, "ROM")}` + (view.unrecognisedCount ? ` · ${plural(view.unrecognisedCount, "unrecognised file")}` : ""));
+
+  // library-frontend: the status pill on each card, from what pallago can do with the game.
+  const romStatus = (g: LibraryGame): Status =>
+    g.playReady ? { kind: "ready", text: "Ready" }
+    : !g.playSupported ? { kind: "off", text: "Not in pallago yet" }
+    : !g.checkable ? { kind: "off", text: "ROM can't be checked" }
+    : { kind: "needs", text: "Needs ROM" };
+  const pcStatus = (s: RecipeStatus): Status => {
+    switch (s.kind) {
+      case "ready": return { kind: "ready", text: "Ready" };
+      case "notFound": return { kind: "needs", text: "Install in Steam" };
+      case "found": case "setUpAgain": return { kind: "needs", text: "Set up" };
+      case "mismatch": return { kind: "off", text: "Recipe doesn't match" };
+      case "unsupported": return { kind: "off", text: "Not on this computer" };
+    }
+  };
+  const entries: Entry[] = $derived([
+    ...view.games.map((g): Entry => ({ key: "rom:" + g.name, name: g.name, platform: g.platform, status: romStatus(g), rom: g })),
+    ...recipes.map((r): Entry => ({ key: "pc:" + r.id, name: r.game, platform: "pc", status: pcStatus(r.status), recipe: r })),
+  ]);
+
+  // Filters: the status segment, the platform rail and the search box.
+  let status = $state<"all" | "ready" | "needs">("all");
+  let platform = $state<Platform | "all">("all");
+  let query = $state("");
+  const norm = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  const q = $derived(norm(query.trim()));
+  const visible = $derived(entries.filter((e) =>
+    (status === "all" || e.status.kind === status) && (platform === "all" || e.platform === platform) && norm(e.name).includes(q)));
+
+  // Ready first, then needs something, then off; the incoming order is kept within each rank.
+  const RANK = { ready: 0, needs: 1, off: 2 };
+  const shelves = $derived(PLATFORMS.filter((p) => platform === "all" || p.id === platform)
+    .map((p) => ({ ...p, entries: visible.filter((e) => e.platform === p.id).sort((a, b) => RANK[a.status.kind] - RANK[b.status.kind]) }))
+    .filter((s) => s.entries.length > 0));
+  // Every visible card in display order, so arrow keys can walk the grid.
+  const flat = $derived(shelves.flatMap((s) => s.entries));
+  const indexOf = $derived(new Map(flat.map((e, i): [string, number] => [e.key, i])));
+
+  // The rail counts every game on a platform, whatever the filters say.
+  const rail = $derived([
+    { id: "all" as Platform | "all", label: "All games", count: entries.length, color: "var(--accent)" },
+    ...PLATFORMS.map((p) => ({ id: p.id as Platform | "all", label: p.label, count: entries.filter((e) => e.platform === p.id).length, color: p.from }))
+      .filter((r) => r.count > 0),
+  ]);
+
+  // Roving tabindex: one card is in the Tab order; arrows move it.
+  let current = $state(0);
+  $effect(() => { if (current >= flat.length) current = 0; });
+
+  let shelvesEl = $state<HTMLElement>();
+  // DOM order is display order, which is the flat order; reading the buttons here avoids a per-card binding by index.
+  const cardEls = () => [...(shelvesEl?.querySelectorAll<HTMLButtonElement>(".game-card") ?? [])];
+
+  /** The card in the next (dir 1) or previous (dir -1) row, closest to this card's centre; i when there is none. */
+  function rowMove(i: number, dir: 1 | -1): number {
+    const els = cardEls();
+    const here = els[i]?.getBoundingClientRect();
+    if (!here) return i;
+    const centre = (r: DOMRect) => r.left + r.width / 2;
+    const ahead = flat.flatMap((_, j) => {
+      const r = els[j]?.getBoundingClientRect();
+      return r && (dir > 0 ? r.top > here.top + 4 : r.top < here.top - 4) ? [{ j, r }] : [];
+    });
+    if (ahead.length === 0) return i;
+    const rowTop = dir > 0 ? Math.min(...ahead.map((c) => c.r.top)) : Math.max(...ahead.map((c) => c.r.top));
+    const row = ahead.filter((c) => Math.abs(c.r.top - rowTop) <= 4);
+    return row.reduce((best, c) => (Math.abs(centre(c.r) - centre(here)) < Math.abs(centre(best.r) - centre(here)) ? c : best)).j;
+  }
+
+  function keyNav(e: KeyboardEvent, i: number) {
+    if (e.altKey || e.metaKey || e.ctrlKey) return;   // shortcuts belong to the window, not the grid
+    const last = flat.length - 1;
+    const to = e.key === "ArrowRight" ? Math.min(i + 1, last)
+      : e.key === "ArrowLeft" ? Math.max(i - 1, 0)
+      : e.key === "Home" ? 0
+      : e.key === "End" ? last
+      : e.key === "ArrowDown" ? rowMove(i, 1)
+      : e.key === "ArrowUp" ? rowMove(i, -1)
+      : null;
+    if (to === null) return;
+    e.preventDefault();
+    if (to !== i) { current = to; cardEls()[to]?.focus(); }
+  }
+
+  // The drawer: one game (looked up again by key, so it shows fresh data), or the ROM folders.
+  type Drawer = { kind: "game"; key: string } | { kind: "folders" } | null;
+  let drawer = $state<Drawer>(null);
+  const openKey = $derived(drawer?.kind === "game" ? drawer.key : null);
+  const openEntry = $derived(entries.find((e) => e.key === openKey));
+  // The element that gets focus back when the drawer closes: the card that was opened, or the ROM folders button.
+  // Not document.activeElement: WebKit doesn't focus a clicked button, so that would be the wrong element.
+  let opener: HTMLElement | null = null;
+  let chip = $state<HTMLButtonElement>();
+  function openGame(key: string) { opener = cardEls()[indexOf.get(key) ?? -1] ?? null; drawer = { kind: "game", key }; }
+  function openFolders() { opener = chip ?? null; drawer = { kind: "folders" }; }
+  function closeDrawer() { drawer = null; void tick().then(() => opener?.focus()); }
+  // The open game left the list (a rescan removed it): close the drawer and give focus back.
+  $effect(() => { if (drawer?.kind === "game" && !openEntry) closeDrawer(); });
+  const count = (n: number) => `${n} game${n === 1 ? "" : "s"}`;
 </script>
 
-{#snippet source(file: LibraryFile, kind: string)}
-  <div class="source {kind}" title={where(file)}>
-    <span class="source-name">{nameOf(file)}</span>{#if suffixOf(file)}<span class="source-suffix">&nbsp;{suffixOf(file)}</span>{/if}
-  </div>
-{/snippet}
-
-<div class="scroll">
-  <section class="library card pair-library">
+<div class="library pair-library">
+  <header>
     <button class="plain back" onclick={onDone}><Icon name="chevronLeft" size={12} /> Home</button>
-    <div class="header">
-      <Tile size={40}><Icon name="books" size={20} /></Tile>
-      <div>
-        <h1 class="rounded">Library</h1>
-        <p class="subtitle">Every game Archipelago patches a ROM for, and whether you can play it.</p>
+    <Tile size={28}><Icon name="books" size={15} /></Tile>
+    <h1 class="rounded">Library</h1>
+    <input class="field search" type="search" placeholder="Search games" aria-label="Search games" bind:value={query} />
+    <button class="chip" bind:this={chip} onclick={openFolders}>
+      {#if view.scanning}<Spinner label="Scanning" />{/if} ROM folders ({view.folders.length})
+    </button>
+    <button class="plain community-link" onclick={onCommunity}>Community games…</button>
+  </header>
+
+  <div class="body">
+    <nav class="rail" aria-label="Platforms">
+      {#each rail as item (item.id)}
+        <button class="rail-item" style="--c: {item.color}" aria-pressed={platform === item.id}
+          onclick={() => (platform = item.id)}>
+          <span>{item.label}</span><span class="count">{item.count}</span>
+        </button>
+      {/each}
+    </nav>
+
+    <div class="shelves" bind:this={shelvesEl}>
+      <div class="toolbar">
+        <Segmented name="Show" options={["all", "ready", "needs"]}
+          label={(v) => ({ all: "All", ready: "Ready to play", needs: "Needs something" })[v]}
+          selected={status} onSelect={(v) => (status = v)} />
+        <span class="count muted">{count(visible.length)}</span>
       </div>
-      <button class="plain community-link" onclick={onCommunity}>Community games…</button>
-    </div>
 
-    <div class="stack">
-      <h2 class="label caps">ROM FOLDERS</h2>
-      {#if view.folders.length === 0}
-        <p class="note muted">Add the folders where you keep your ROMs. pallago only reads them: it never changes, moves or copies a file.</p>
-      {:else}
-        <ul class="list">
-          {#each view.folders as folder (folder)}
-            <li class="row" in:fly={{ y: 6, duration: ms(BASE), easing: cubicOut }}><!-- polish-library: folder rows ease in -->
-              <span class="path" title={folder}>{folder}</span>
-              <button class="plain muted" onclick={() => backend.libraryRemoveFolder(folder)} aria-label="Remove {folder}">Remove</button>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-      <div class="row">
-        <button class="accent-button" onclick={addFolder}>Add folder…</button>
-        {#if view.folders.length > 0}
-          <button class="plain" onclick={() => backend.libraryRescan()} disabled={view.scanning}>Rescan</button>
-        {/if}
-        <span class="status" aria-live="polite">
-          {#if view.scanning}<Spinner label="Scanning" /> Looking for ROMs…{:else if view.folders.length > 0}{summary}{/if}
-        </span>
-      </div>
-    </div>
-
-    <div class="stack">
-      <h2 class="label caps">GAMES</h2>
-      {#if view.error}
-        <p class="note hint" role="alert">{view.error}</p>
-      {:else if view.games.length === 0}
-        <p class="note muted">{view.scanning ? "Getting the list of games…" : "No games yet."}</p>
-      {:else}
-        <ul class="list">
-          {#each games as game, i (game.name)}
-            <li class="game" animate:flip={{ duration: i < 20 ? ms(SLOW) : 0, easing: cubicOut }}><!-- polish-library: only the first twenty rows animate a reorder -->
-              <div class="who">
-                <div class="name">{game.name}</div>
-                {#if game.rom}{@render source(game.rom, "detail")}{/if}
-                {#if !game.playSupported}<div class="detail">Play not supported yet</div>{/if}
-                {#if game.playReady && game.patch}
-                  <div class="detail patch">
-                    <span class="patch-name" title={game.patch}>Patch: {fileName(game.patch)}</span>
-                    <button class="plain link" onclick={() => choosePatch(game)}>Choose another patch…</button>
-                  </div>
-                {/if}
-              </div>
-              <div class="pills">
-                <Pill text={game.rom ? "ROM found" : game.checkable ? "No ROM" : "ROM can't be checked"} style={game.rom ? "accent" : "muted"} />
-                {#if game.playReady}<Pill text="Play ready" />{/if}
-              </div>
-              {#if game.playReady}
-                <button class="accent-button" onclick={() => play(game)} aria-label="Play {game.name}">Play</button>
-              {/if}
-            </li>
-          {/each}
-        </ul>
-      {/if}
-    </div>
-
-    <!-- recipes: -->
-    {#if recipes.length > 0}
-      <div class="stack">
-        <h2 class="label caps">PC GAMES</h2>
-        <ul class="list">
-          {#each recipes as game (game.id)}
-            {@const status = game.status}
-            <li class="pc-game">
-              <div class="who">
-                <div class="name">{game.game}</div>
-                {#if status.kind === "notFound"}<div class="detail">pallago couldn't find it.</div>
-                {:else if status.kind === "setUpAgain"}<div class="detail">Something pallago set up is missing, perhaps after a game update.</div>
-                {:else if status.kind === "mismatch"}<div class="detail">{status.message}</div>
-                {:else if status.kind === "unsupported"}<div class="detail">pallago can't set this game up on this computer yet.</div>{/if}
-              </div>
-              <div class="pills">
-                {#if status.kind === "notFound"}<Pill text="Not found" style="muted" />
-                {:else if status.kind === "found"}<Pill text="Found" style="accent" />
-                {:else if status.kind === "setUpAgain"}<Pill text="Set up again" style="muted" />
-                {:else if status.kind === "ready"}<Pill text="Play ready" />
-                {:else if status.kind === "mismatch"}<Pill text="Recipe doesn't match" style="muted" />
-                {:else}<Pill text="Not supported" style="muted" />{/if}
-              </div>
-              {#if status.kind === "notFound" || status.kind === "found" || status.kind === "setUpAgain"}
-                <button class={status.kind === "notFound" ? "plain" : "accent-button"} onclick={() => onRecipe(game.id)}
-                  aria-label="Set up {game.game}">Set up…</button>
-              {:else if status.kind === "ready"}
-                <button class="accent-button" onclick={() => onRecipe(game.id)} aria-label="Play {game.game}">Play</button>
-              {:else if status.kind === "mismatch"}
-                <button class="plain" onclick={() => onRecipe(game.id)} aria-label="Details for {game.game}">Details…</button>
-              {/if}
-            </li>
-          {/each}
-        </ul>
-      </div>
-    {/if}
-
-    {#if view.unrecognisedCount > 0}
-      <div class="stack">
-        <h2 class="label caps">UNRECOGNISED FILES</h2>
-        <p class="note muted">These don't match any game's ROM. They may be a different version, region or revision.</p>
-        <ul class="list">
-          {#each view.unrecognised as file, i (i)}
-            <li class="row">{@render source(file, "path")}</li>
-          {/each}
-          {#if view.unrecognisedCount > view.unrecognised.length}
-            <li class="row muted">and {view.unrecognisedCount - view.unrecognised.length} more</li>
+      {#if view.error || view.scanning || view.folders.length === 0}
+        <div class="banner">
+          {#if view.error}
+            <p class="hint" role="alert">{view.error}</p>
+          {:else if view.scanning}
+            <p aria-live="polite"><Spinner label="Scanning" /> Looking for ROMs…</p>
+          {:else}
+            <p>Add the folders where you keep your ROMs, and pallago shows which games you can play. It only reads them.</p>
+            <button class="accent-button" onclick={addFolder}>Add folder…</button>
           {/if}
-        </ul>
-      </div>
-    {/if}
-  </section>
+        </div>
+      {/if}
+
+      {#if entries.length === 0 && view.scanning}
+        <p class="note muted">Getting the list of games…</p>
+      {:else if visible.length === 0 && entries.length > 0}
+        <div class="empty">
+          {#if query.trim()}
+            <p>No games match “{query}”.</p>
+            <button class="plain link" onclick={() => (query = "")}>Clear search</button>
+          {:else}
+            <p>No games here with this filter.</p>
+            <button class="plain link" onclick={() => { status = "all"; platform = "all"; }}>Show all</button>
+          {/if}
+        </div>
+      {:else}
+        {#each shelves as shelf (shelf.id)}
+          <section aria-labelledby="shelf-{shelf.id}">
+            <h2 id="shelf-{shelf.id}" class="label caps">{shelf.label} · {shelf.entries.length}</h2>
+            <ul class="grid" role="list">
+              {#each shelf.entries as entry (entry.key)}
+                {@const idx = indexOf.get(entry.key) ?? 0}
+                <li onfocusin={() => (current = idx)}>
+                  <GameCard name={entry.name} platform={entry.platform} status={entry.status} {load}
+                    tabindex={idx === current ? 0 : -1}
+                    onopen={() => openGame(entry.key)} onkey={(e) => keyNav(e, idx)} />
+                </li>
+              {/each}
+            </ul>
+          </section>
+        {/each}
+      {/if}
+    </div>
+  </div>
+
+  {#if openEntry}
+    <GameDrawer label={openEntry.name} onclose={closeDrawer}>
+      <GameDetail entry={openEntry} {load} onplay={play} onchoosepatch={choosePatch} onaddfolder={addFolder} onrecipe={onRecipe} />
+    </GameDrawer>
+  {:else if drawer?.kind === "folders"}
+    <GameDrawer label="ROM folders" onclose={closeDrawer}>
+      <RomFolders {view} onadd={addFolder} onremove={(folder) => backend.libraryRemoveFolder(folder)} onrescan={() => backend.libraryRescan()} />
+    </GameDrawer>
+  {/if}
 </div>
 
 <style>
-  .scroll { flex: 1; padding: 24px 0; display: flex; justify-content: center; align-items: flex-start; }
-  .library { width: 560px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
-  .library > .back { align-self: flex-start; }
-  .header { display: flex; align-items: center; gap: 12px; }
-  h1 { font-size: 17px; }
-  .subtitle { font-size: 12px; color: var(--muted); margin-top: 2px; }
-  .caps { letter-spacing: 0.6px; }
-  .stack { display: flex; flex-direction: column; gap: 8px; }
-  .row { display: flex; align-items: center; gap: 10px; font-size: 13px; }
-  .note { font-size: 12px; }
-  .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
-  ul.list {
-    list-style: none; margin: 0; padding: 0;
-    background: var(--window); border: 1px solid var(--separator); border-radius: 8px;
-    overflow: hidden;
+  .library { position: relative; display: grid; grid-template-rows: auto 1fr; height: 100%; min-height: 0; flex: 1; }
+  header {
+    display: flex; align-items: center; gap: 12px; padding: 14px 20px 12px; border-bottom: 1px solid var(--separator);
   }
-  .list > li { padding: 8px 12px; }
-  .list > li + li { border-top: 1px solid var(--separator); }
-  .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .game, .pc-game { display: flex; align-items: center; gap: 10px; }
-  .who { flex: 1; min-width: 0; }
-  .name { font-size: 13px; font-weight: 600; }
-  .detail { font-size: 11px; color: var(--muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .pills { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
-  .patch { display: flex; gap: 8px; }
-  .source { display: flex; min-width: 0; }
-  .source-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .source-suffix { flex: none; white-space: nowrap; }
-  .patch-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .community-link { margin-left: auto; flex: none; font-size: 12px; color: var(--accent-text); }
-  .link { flex: none; font-size: 11px; color: var(--accent-text); padding: 0; }
-  /* polish-library: calm rows with a soft hover tint in the screen's colour, links that underline, Remove that warns. */
-  .list > li { transition: background-color var(--dur-base) var(--ease-out); }
-  .list > li:hover { background: color-mix(in srgb, var(--c) 5%, transparent); }
-  .plain:not(.back):hover:not(:disabled) { text-decoration: underline; text-underline-offset: 2px; }
-  .plain.muted { transition: color var(--dur-base) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
-  .plain.muted:hover:not(:disabled) { color: var(--hint); }
-  .plain:disabled { opacity: 0.45; cursor: default; }
+  header > * { flex: none; }
+  h1 { font-size: 17px; white-space: nowrap; }
+  .search { flex: 0 1 200px; min-width: 120px; margin-left: auto; }
+  .chip {
+    font-size: 12px; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--separator); background: var(--panel);
+    display: inline-flex; align-items: center; gap: 6px; color: var(--text); white-space: nowrap; cursor: pointer;
+    --c: var(--accent);
+    transition: border-color var(--dur-base) var(--ease-out);
+  }
+  .chip:hover { border-color: var(--c); }
+  .community-link { font-size: 12px; color: var(--accent-text); white-space: nowrap; }
+  .community-link:hover { text-decoration: underline; text-underline-offset: 2px; }
+
+  .body { display: grid; grid-template-columns: 168px 1fr; grid-template-rows: minmax(0, 1fr); min-height: 0; }
+  .rail {
+    padding: 12px 8px; border-right: 1px solid var(--separator); overflow-y: auto; min-height: 0;
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .rail-item {
+    font-size: 13px; padding: 6px 10px; border-radius: 7px; display: flex; justify-content: space-between; gap: 8px;
+    color: var(--text); text-align: left; background: none; border: 0; cursor: pointer;
+    transition: background-color var(--dur-base) var(--ease-out);
+  }
+  .rail-item:hover { background: color-mix(in srgb, var(--c) 8%, transparent); }
+  .rail-item[aria-pressed="true"] { background: color-mix(in srgb, var(--c) 16%, transparent); font-weight: 600; }
+  .rail-item:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+  .count { font-variant-numeric: tabular-nums; }
+
+  .shelves { overflow-y: auto; min-height: 0; min-width: 0; padding: 14px 20px 24px; display: flex; flex-direction: column; gap: 18px; }
+  .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .toolbar .count { font-size: 12px; }
+  .banner {
+    --c: var(--accent);
+    display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 8px; font-size: 12px;
+    background: color-mix(in srgb, var(--c) 8%, var(--window)); border: 1px solid var(--separator);
+  }
+  .banner p { margin: 0; flex: 1; min-width: 0; }
+  .banner .accent-button { flex: none; }
+  .note { font-size: 12px; margin: 0; }
+  .empty { text-align: center; font-size: 13px; padding: 32px 0; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .empty p { margin: 0; }
+  .link { font-size: 12px; color: var(--accent-text); }
+  .link:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 2px; }
+  .caps { letter-spacing: 0.6px; }
+
+  .grid {
+    list-style: none; margin: 0; padding: 0;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 14px 10px;
+  }
+  .grid > li { min-width: 0; }
 </style>

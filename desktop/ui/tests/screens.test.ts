@@ -342,20 +342,25 @@ describe("Host and drops", () => {
 // library:
 describe("Library", () => {
   const playOpened = (fake: Fake) => fake.calls.filter((c) => c.method === "playOpen").map((c) => c.args[0]);
+  const card = (name: string) => screen.getByRole("button", { name: new RegExp("^" + name) });
+  /** The ROM folders drawer, opened from its header button. */
+  const openFolders = async () => fireEvent.click(await button(/^ROM folders/));
 
   it("opens from Home, rescans, and adds a folder", async () => {
     const fake = start();
     await advanced("Library");
     expect(await screen.findByRole("heading", { name: "Library" })).toBeTruthy();
     await waitFor(() => expect(fake.calls.some((c) => c.method === "libraryRescan")).toBe(true));
-    expect(screen.getByText(/Add the folders where you keep your ROMs/)).toBeTruthy();
+    expect(await screen.findByText(/Add the folders where you keep your ROMs/)).toBeTruthy();
     await fireEvent.click(await button("Add folder…"));
+    await openFolders();
     expect(await screen.findByText("/home/player/ROMs")).toBeTruthy();
     expect(fake.calls.find((c) => c.method === "libraryAddFolder")?.args).toEqual(["/home/player/ROMs"]);
   });
 
   it("plays the remembered patch", async () => {
     const fake = start("libraryPlay", "library");
+    await fireEvent.click(await button(/^Pokemon Emerald/));
     expect(await screen.findByText("Patch: AP_12345_P1_Bridge.apemerald")).toBeTruthy();
     await fireEvent.click(await button("Play Pokemon Emerald"));
     await waitFor(() => expect(playOpened(fake)).toEqual(["/home/player/Downloads/AP_12345_P1_Bridge.apemerald"]));
@@ -364,13 +369,15 @@ describe("Library", () => {
 
   it("asks for the patch when none is remembered", async () => {
     const fake = start("libraryMixed", "library");
+    await fireEvent.click(await button(/^Pokemon Emerald/));
     await fireEvent.click(await button("Play Pokemon Emerald"));
-    await waitFor(() => expect(playOpened(fake)).toEqual(["/home/player/Downloads/AP_12345_P1_Bridge.apemerald"]));
-    expect(fake.calls.find((c) => c.method === "pickFiles")?.args).toEqual(["Choose your Pokemon Emerald patch file", ["apemerald"], false]);
+    await waitFor(() => expect(fake.calls.find((c) => c.method === "pickFiles")?.args).toEqual(["Choose your Pokemon Emerald patch file", ["apemerald"], false]));
+    expect(playOpened(fake)).toEqual(["/home/player/Downloads/AP_12345_P1_Bridge.apemerald"]);
   });
 
   it("lists unrecognised files and counts the rest", async () => {
     start("libraryUnrecognised", "library");
+    await openFolders();
     expect(await screen.findByText("UNRECOGNISED FILES")).toBeTruthy();
     expect(screen.getByText("Homebrew 001.gba")).toBeTruthy();
     expect(screen.getByText("and 20 more")).toBeTruthy();
@@ -381,33 +388,38 @@ describe("Library", () => {
 describe("Library sources", () => {
   it("names a ROM found in a zip and what was fixed", async () => {
     start("libraryMixed", "library");
-    const metroid = (await screen.findByText("Super Metroid (Japan, USA) (En,Ja).smc")).parentElement!;
-    expect(metroid.textContent).toBe("Super Metroid (Japan, USA) (En,Ja).smc\u00a0in SNES.zip · header removed");
+    await fireEvent.click(await button(/^Super Metroid/));
+    expect((await screen.findByText("Super Metroid (Japan, USA) (En,Ja).smc")).textContent).toBe("Super Metroid (Japan, USA) (En,Ja).smc");
+    expect(screen.getByText("in SNES.zip · header removed")).toBeTruthy();
+    await fireEvent.click(await button(/^ROM folders/));
     expect(screen.getByText("Chrono Trigger (Japan).sfc").parentElement!.textContent).toBe("Chrono Trigger (Japan).sfc\u00a0in SNES.zip");
   });
 });
 
 describe("Library order", () => {
-  const names = () => [...document.querySelectorAll(".game .name")].map((n) => n.textContent);
+  const card = (name: string) => screen.getByRole("button", { name: new RegExp("^" + name) });
+  // A shelf's cards, by name, in display order.
+  const shelf = (label: string) => [...document.querySelectorAll("section")]
+    .find((s) => s.querySelector("h2")?.textContent?.replace(/ · \d+$/, "") === label)!;
+  const names = (label: string) => [...shelf(label).querySelectorAll(".game-card .name")].map((n) => n.textContent);
 
-  it("puts Play ready first, then found ROMs, then the rest, each alphabetical", async () => {
+  it("puts Play ready first, then needs something, then the rest, each alphabetical", async () => {
     start("libraryMixed", "library");
-    await screen.findByText(/^Found 3 ROMs/);
-    expect(names().slice(0, 4)).toEqual(["Pokemon Emerald", "A Link to the Past", "Super Metroid", "Castlevania - Circle of the Moon"]);
-    expect(names().slice(3)).toEqual([...names().slice(3)].sort((a, b) => a!.localeCompare(b!)));
+    await screen.findByRole("button", { name: /^Pokemon Emerald/ });
+    expect(names("Game Boy Advance")).toEqual(["Pokemon Emerald", "Castlevania - Circle of the Moon", "Mario & Luigi Superstar Saga", "MegaMan Battle Network 3", "Yu-Gi-Oh! 2006"]);
+    expect(names("Game Boy")).toEqual(["Pokemon Red and Blue", "Super Mario Land 2"]);
   });
 
-  it("says Play isn't supported only for games Play can't start", async () => {
+  it("says Not in pallago yet only for games Play can't start", async () => {
     start("", "library");
-    const row = (name: string) => screen.getByText(name, { selector: ".name" }).closest("li")!;
-    await screen.findByText("Pokemon Emerald", { selector: ".name" });
-    expect(row("Pokemon Emerald").textContent).not.toContain("Play not supported yet");
-    expect(row("A Link to the Past").textContent).toContain("Play not supported yet");
-    expect(row("A Link to the Past").querySelectorAll(".pill")).toHaveLength(1);   // the ROM pill only
+    await screen.findByRole("button", { name: /^Pokemon Emerald/ });
+    expect(card("A Link to the Past").textContent).toContain("Not in pallago yet");
+    expect(card("Pokemon Emerald").textContent).not.toContain("Not in pallago yet");
+    expect(card("Pokemon Emerald").textContent).toContain("Needs ROM");
+    expect(card("A Link to the Past").querySelectorAll(".pill")).toHaveLength(1);
   });
 });
 
-// community:
 describe("Community games", () => {
   // jsdom has no modal dialogs; the browser's own is covered by the Playwright states.
   HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
@@ -477,7 +489,7 @@ describe("PC game recipes", () => {
 
   it("lists a ready PC game in the Library and opens its checklist", async () => {
     start("recipeReady", "library");
-    expect(await screen.findByText("PC GAMES")).toBeTruthy();
+    await fireEvent.click(await button(/^Stardew Valley/));
     await fireEvent.click(await button("Play Stardew Valley"));
     expect(await screen.findByRole("heading", { name: "Stardew Valley" })).toBeTruthy();
     // runfix-setup: in no game of it, so no room and no Play: Play by myself starts one.

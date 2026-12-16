@@ -70,6 +70,9 @@ pub struct Deps {
     pub host_start_deadline: Duration,
     pub link_timeout: Duration,
     pub join_timeout: Duration,
+    // library-frontend:
+    /// Downloads box art; the real one follows no redirects off GitHub's hosts and stops at MAX_ART.
+    pub art_fetch: Arc<dyn crate::seams::Fetch>,
     // community:
     /// Fetches the community list and downloads worlds; the real one allows GitHub's hosts only.
     pub community_fetch: Arc<dyn crate::seams::Fetch>,
@@ -108,6 +111,10 @@ impl Deps {
             host_start_deadline: Duration::from_secs(120),
             link_timeout: LINK_TIMEOUT,
             join_timeout: Duration::from_secs(30),
+            // library-frontend:
+            art_fetch: Arc::new(crate::community::CommunityFetch::with_limit(
+                crate::library_art::MAX_ART as u64,
+            )),
             community_fetch: Arc::new(crate::community::CommunityFetch::new()),
             recipe_fetch: Arc::new(crate::community::CommunityFetch::with_limit(
                 crate::recipe::MAX_RECIPE_DOWNLOAD,
@@ -165,6 +172,7 @@ struct Inner {
     // library-frontend:
     /// Caps the cover downloads running at once.
     art_slots: tokio::sync::Semaphore,
+    art_fetch: Arc<dyn crate::seams::Fetch>,
     // community:
     community_fetch: Arc<dyn crate::seams::Fetch>,
     /// The bundled Archipelago's version; None without the helper.
@@ -261,6 +269,7 @@ impl App {
             host_start_deadline,
             link_timeout,
             join_timeout,
+            art_fetch,
             community_fetch,
             recipe_fetch,
             recipe_runner,
@@ -371,6 +380,7 @@ impl App {
                 library: Mutex::new(LibraryState::default()),
                 // library-frontend:
                 art_slots: tokio::sync::Semaphore::new(4),
+                art_fetch,
                 community_fetch,
                 ap_version,
                 worlds_dir,
@@ -1189,7 +1199,12 @@ impl Backend for App {
     async fn library_art(&self, game: String) -> Option<String> {
         let url = self.inner.library_art_url(&game)?;
         let _permit = self.inner.art_slots.acquire().await.ok()?;
-        crate::library_art::art(&*self.inner.fetch, &self.inner.data_dir.join("art"), &url).await
+        crate::library_art::art(
+            &*self.inner.art_fetch,
+            &self.inner.data_dir.join("art"),
+            &url,
+        )
+        .await
     }
 
     // community:
@@ -2764,6 +2779,7 @@ mod tests {
                 host_start_deadline: Duration::from_secs(120),
                 link_timeout: Duration::from_secs(5),
                 join_timeout: Duration::from_secs(2),
+                art_fetch: self.fetch.clone(),
                 community_fetch: self.fetch.clone(),
                 recipe_fetch: self.fetch.clone(),
                 recipe_runner: self.recipe_runner.clone(),
