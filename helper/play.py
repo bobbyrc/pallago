@@ -15,6 +15,7 @@ A <rom> is the game file itself or a .zip holding exactly one game file.
                                         runs Archipelago's own client for <game> headless against the room at <address>
                                         (slot <player>, patched <rom>); prints "Running handler for <game>" once the
                                         client has reached the game; runs until stopped
+  play.py sni-client <address>          runs Archipelago's SNI Client headless against the room at <address>, talking to the game through pallago's SNI; runs until stopped
 
 Every failure prints {"error": "<plain words>"} as the last line of stdout and exits 1.
 """
@@ -29,6 +30,8 @@ import tempfile
 import threading
 import urllib.parse
 import zipfile
+
+SNI_ADDRESS = "ws://127.0.0.1:23074"  # pallago's own SNI, started bound to loopback
 
 
 class PlayError(Exception):
@@ -172,6 +175,15 @@ def own_args(game: str, address: str, player: str, environ: dict[str, str]) -> l
     return args
 
 
+def sni_client_args(address: str, environ: dict[str, str]) -> list[str]:
+    """The SNI client's arguments. The room's password comes from the environment, so it never
+    shows on a command line."""
+    args = ["--nogui", "--snes", SNI_ADDRESS, "--connect", address]
+    if password := environ.get("PALLAGO_ROOM_PASSWORD"):
+        args += ["--password", password]
+    return args
+
+
 class LinkMarker(logging.Handler):
     """Prints the link line once, on the first log record that starts with the client's marker."""
 
@@ -273,6 +285,36 @@ def own(game: str, address: str, player: str, rom: str) -> None:
     start(own_args(game, address, player, dict(os.environ)), rom)
 
 
+def announce_handlers() -> None:
+    """Prints the line the supervisor waits for (the BizHawk client logs the same one) each time a game is recognised."""
+    from worlds.AutoSNIClient import AutoSNIClientRegister
+    original = AutoSNIClientRegister.get_handler
+
+    async def get_handler(ctx):
+        handler = await original(ctx)
+        if handler is not None:
+            print(f"Running handler for {getattr(handler, 'game', 'the game')}", flush=True)
+        return handler
+
+    AutoSNIClientRegister.get_handler = staticmethod(get_handler)
+
+
+def sni_client(address: str) -> None:
+    sys.argv = [sys.argv[0], *sni_client_args(address, dict(os.environ))]  # Utils reads --nogui from argv when first imported
+    use_user_dir()
+    import worlds  # noqa: F401  every world's SNI handler registers on import
+    announce_handlers()
+    import asyncio
+    import colorama
+    import SNIClient
+    # The same steps as SNIClient's own __main__ block.
+    import Utils
+    Utils.init_logging("SNIClient", exception_logger="Client")
+    colorama.just_fix_windows_console()
+    asyncio.run(SNIClient.main())
+    colorama.deinit()
+
+
 def main(argv: list[str]) -> int:
     try:
         match argv:
@@ -288,8 +330,10 @@ def main(argv: list[str]) -> int:
                 client(address)
             case ["own", game, address, player, rom]:
                 own(game, address, player, rom)
+            case ["sni-client", address]:
+                sni_client(address)
             case _:
-                raise PlayError("usage: play.py info|rom|patch|client|own ...")
+                raise PlayError("usage: play.py info|rom|patch|client|own|sni-client ...")
     except PlayError as e:
         print(json.dumps({"error": str(e)}), flush=True)
         return 1

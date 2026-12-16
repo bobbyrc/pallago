@@ -31,6 +31,8 @@ pub mod overlay_server;
 pub mod recipe;
 pub mod recipe_setup;
 pub mod retroarch_install;
+// snes-sni:
+pub mod sni;
 // twitch:
 pub mod eventsub;
 pub mod predictions;
