@@ -60,7 +60,7 @@ test("join a room, use the tracker, disconnect", async ({ page }) => {
   await page.keyboard.press("Shift+Tab");
   await tabTo(page, page.getByRole("button", { name: "Disconnect" }), 200);
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { name: "What do you want to do?" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your games" })).toBeVisible();
 });
 
 test("make a player file", async ({ page }) => {
@@ -87,7 +87,7 @@ test("make a player file", async ({ page }) => {
   await page.keyboard.press("Enter");
   await expect(page.getByText(/Saved to/)).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("heading", { name: "What do you want to do?" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your games" })).toBeVisible();
 });
 
 test("host on this computer and join it", async ({ page }) => {
@@ -135,15 +135,11 @@ test("resume a recent room", async ({ page }) => {
   await expect(page.getByRole("heading", { name: /of 194 checks/ })).toBeVisible();
 });
 
-test("play by myself, from Home to the tracker", async ({ page }) => {
+test("play by myself, from the first screen to the tracker", async ({ page }) => {
   await page.goto("/?delay=20");
-  await tabTo(page, page.getByRole("button", { name: "Play by myself" }));
+  await tabTo(page, page.getByRole("button", { name: /^Stardew Valley/ }), 80);
   await page.keyboard.press("Enter");
-  const stardew = page.getByRole("radio", { name: "Stardew Valley" });
-  await tabTo(page, stardew);
-  await page.keyboard.press("Space");
-  await expect(stardew).toBeChecked();
-  await tabTo(page, page.getByRole("button", { name: "Next" }));
+  await tabTo(page, page.getByRole("button", { name: "Play by myself" }));
   await page.keyboard.press("Enter");
   await tabTo(page, page.getByLabel("Your name in the game"));
   await page.keyboard.type("Ash");
@@ -167,13 +163,9 @@ test("play by myself, from Home to the tracker", async ({ page }) => {
 // flows: the same path, but the tracker opens before the game is launched.
 test("play by myself, open the tracker without launching", async ({ page }) => {
   await page.goto("/?delay=20");
-  await tabTo(page, page.getByRole("button", { name: "Play by myself" }));
+  await tabTo(page, page.getByRole("button", { name: /^Stardew Valley/ }), 80);
   await page.keyboard.press("Enter");
-  const stardew = page.getByRole("radio", { name: "Stardew Valley" });
-  await tabTo(page, stardew);
-  await page.keyboard.press("Space");
-  await expect(stardew).toBeChecked();
-  await tabTo(page, page.getByRole("button", { name: "Next" }));
+  await tabTo(page, page.getByRole("button", { name: "Play by myself" }));
   await page.keyboard.press("Enter");
   await tabTo(page, page.getByLabel("Your name in the game"));
   await page.keyboard.type("Ash");
@@ -229,7 +221,7 @@ test("open Twitch from the tracker, start a prediction and go back", async ({ pa
 
 // library-frontend:
 test("library: browse the grid and open a game with the keyboard", async ({ page }) => {
-  await page.goto("/?screen=library&scenario=libraryMixed&delay=20");
+  await page.goto("/?screen=home&scenario=libraryMixed&delay=20");
   await tabTo(page, page.getByRole("button", { name: /^Stardew Valley/ }));
   await page.keyboard.press("ArrowRight");   // the first NES card: the PC shelf has one game
   await expect(page.getByRole("button", { name: /^Mega Man 2/ })).toBeFocused();
@@ -242,7 +234,7 @@ test("library: browse the grid and open a game with the keyboard", async ({ page
 });
 
 // invited: paste a link, pick a player, allow and open the tracker; then the file for a friend, all without a pointer.
-test("I was invited, from Home to the tracker", async ({ page }) => {
+test("I was invited, from the first screen to the tracker", async ({ page }) => {
   await page.goto("/?delay=20");
   await tabTo(page, page.getByRole("button", { name: /I was invited/ }));
   await page.keyboard.press("Enter");
@@ -289,18 +281,12 @@ test("I don't have a link yet, to the file for a friend", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Show in folder" })).toBeFocused();
 });
 
-// friends: Play with friends, set up by the host, from Home to the tracker.
-test("play with friends, from Home to the tracker", async ({ page }) => {
+// friends: Play with friends, set up by the host, from the first screen to the tracker.
+test("play with friends, from the first screen to the tracker", async ({ page }) => {
   await page.goto("/?delay=20");
+  await tabTo(page, page.getByRole("button", { name: /^Stardew Valley/ }), 80);
+  await page.keyboard.press("Enter");
   await tabTo(page, page.getByRole("button", { name: "Play with friends" }));
-  await page.keyboard.press("Enter");
-  await tabTo(page, page.getByRole("button", { name: "I'm setting it up" }));
-  await page.keyboard.press("Enter");
-  const stardew = page.getByRole("radio", { name: "Stardew Valley" });
-  await tabTo(page, stardew);
-  await page.keyboard.press("Space");
-  await expect(stardew).toBeChecked();
-  await tabTo(page, page.getByRole("button", { name: "Next" }));
   await page.keyboard.press("Enter");
   await tabTo(page, page.getByLabel("Your name in the game"));
   await page.keyboard.type("Ash");
@@ -379,5 +365,5 @@ test("remove a PC game's setup, then play it by myself", async ({ page }) => {
   await expect(page.getByText("The game folder matches how it was before setup.")).toBeVisible();
   await tabTo(page, page.getByRole("button", { name: "Play by myself" }));
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("radio", { name: "Stardew Valley" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "How do you want to play Stardew Valley?" })).toBeVisible();
 });

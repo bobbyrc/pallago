@@ -18,8 +18,7 @@ Early, and not released yet.
 
 **Works today**
 
-- **Home:** drop a patch file, or choose Join a game, Make my player file, Host a game or Library. Recent
-  rooms come back with Resume.
+- **Your games**, the first screen: every game pallago can play, as a cover grid by console, with the games you started on top to continue. Choose a game to play it by yourself or with friends; **I was invited** takes a link or file from a friend. Drop a patch file on it to play that. The screens for people who know Archipelago (player file, hosting, joining by address, community games, stream overlay) are under **Advanced**. Recent rooms come back with Resume under Advanced.
 - **Join:** paste an archipelago.gg room link or an address, then pick your name from the room's
   players.
 - **Make my player file** for any game the bundled Archipelago ships, including list, set and dict
@@ -36,8 +35,8 @@ Early, and not released yet.
   Play supports it. Add ROM folders and pallago finds the right base ROMs in them by checksum, also
   inside zips, with a SNES or iNES header, or in another N64 byte order, so Play's ROM step fills in
   by itself. It only reads the folders; a ROM that needed unzipping or fixing is copied into
-  pallago's own data folder. A Play button reopens the last patch for the game, or asks for one.
-- **Community games:** from the Library, install `.apworld` games other players made, from the
+  pallago's own data folder. A ready game offers Play by myself and Play with friends; under Other ways to play, it reopens the last patch for the game, or asks for one.
+- **Community games:** from Advanced, install `.apworld` games other players made, from the
   community list (github.com/silasary/apworlds, with search, an 18+ filter and updates) or from a file
   you open or drop. Every install asks first, because a community game is Python code that runs on
   this computer. Downloads come only from GitHub releases and must match the list's size and SHA-256.
@@ -217,7 +216,7 @@ maintainer approves it.
 <!-- overlay: -->
 ## Stream overlay
 
-pallago can put the room on stream. Home → **Stream overlay** turns on a small web server on
+pallago can put the room on stream. Advanced → **Stream overlay** turns on a small web server on
 `127.0.0.1:38291` (this computer only) that serves four widgets for OBS's Browser Source: item
 cards, a multiworld map, a stuck meter and a session recap. Each widget picks its own theme and
 options; **Preview** plays made-up items through them. The live feed behind them is documented in

@@ -19,10 +19,11 @@ const emerald = async (page: Page) => {
   await expect(page.getByText("Randomize Badges")).toBeVisible();
 };
 
-// flows: Play by myself picks a game, then its settings and name (typed here: a new game has no name to start from).
+// flows: on the first screen, a game's drawer has Play by myself, which opens its settings with the game picked;
+// then its name (typed here: a new game has no name to start from).
 export const soloStart = async (page: Page, game = "Stardew Valley") => {
-  await page.locator("label.game", { hasText: game }).click();
-  await page.getByRole("button", { name: "Next" }).click();
+  await page.locator(".game-card", { hasText: game }).first().click();
+  await page.getByRole("button", { name: "Play by myself" }).click();
   await page.getByLabel("Your name in the game").fill("Ash");
   await page.getByRole("button", { name: "Start playing" }).click();
 };
@@ -38,12 +39,10 @@ const addFiles = async (page: Page) => {
   await expect(page.getByText("Mara", { exact: true })).toBeVisible();
 };
 
-// friends: Play with friends, set up by "I'm setting it up": the game and name, then Next, which makes the game and goes to Invite.
+// friends: Play with friends, from a game's drawer: the name, then Next, which makes the game and goes to Invite.
 export const friendsSetUp = async (page: Page, game = "Stardew Valley") => {
+  await page.locator(".game-card", { hasText: game }).first().click();
   await page.getByRole("button", { name: "Play with friends" }).click();
-  await page.getByRole("button", { name: "I'm setting it up" }).click();
-  await page.locator("label.game", { hasText: game }).click();
-  await page.getByRole("button", { name: "Next" }).click();
   await page.getByLabel("Your name in the game").fill("Ash");
   await page.getByRole("button", { name: "Next" }).click();
   await expect(page.getByRole("heading", { name: "Invite your friends" })).toBeVisible();
@@ -229,36 +228,37 @@ export const states: State[] = [
     reach: async (p) => { await p.getByRole("button", { name: /^Chat/ }).click(); await expect(p.getByText("Messages from the room")).toBeVisible(); } },
 
   // library:
-  { name: "library-empty", query: "screen=library",
+  { name: "library-empty", query: "screen=home",
     reach: async (p) => { await expect(p.getByText(/Add the folders/)).toBeVisible(); await expect(p.getByLabel("Scanning")).toHaveCount(0); } },
-  { name: "library-scanning", query: "screen=library&scenario=libraryMixed&hold=scan",
+  { name: "library-scanning", query: "screen=home&scenario=libraryMixed&hold=scan",
     reach: (p) => expect(p.getByText("Looking for ROMs…")).toBeVisible() },
-  { name: "library-mixed", query: "screen=library&scenario=libraryMixed",
+  { name: "library-mixed", query: "screen=home&scenario=libraryMixed",
     reach: async (p) => { await expect(p.getByRole("button", { name: /^Pokemon Emerald/ })).toBeVisible(); await expect(p.getByRole("button", { name: /^Stardew Valley/ })).toBeVisible(); } },
-  { name: "library-filtered", query: "screen=library&scenario=libraryMixed",
+  { name: "library-filtered", query: "screen=home&scenario=libraryMixed",
     reach: async (p) => {
       await p.getByRole("navigation", { name: "Platforms" }).getByRole("button", { name: /^Game Boy Advance/ }).click();
       await p.getByText("Ready to play", { exact: true }).click();
       await expect(p.getByRole("button", { name: /^Pokemon Emerald/ })).toBeVisible();
       await expect(p.getByRole("button", { name: /^Castlevania - Circle of the Moon/ })).toHaveCount(0);
     } },
-  { name: "library-search-empty", query: "screen=library&scenario=libraryMixed",
+  { name: "library-search-empty", query: "screen=home&scenario=libraryMixed",
     reach: async (p) => { await p.getByRole("searchbox", { name: "Search games" }).fill("zelda ocarina"); await expect(p.getByText(/No games match/)).toBeVisible(); } },
-  { name: "library-detail-rom", query: "screen=library&scenario=libraryPlay",
+  { name: "library-detail-rom", query: "screen=home&scenario=libraryPlay",
     reach: async (p) => {
       await p.getByRole("button", { name: /^Pokemon Emerald/ }).click();
       await expect(p.getByRole("dialog", { name: "Pokemon Emerald" })).toBeVisible();
-      await expect(p.getByRole("button", { name: "Choose another patch…" })).toBeVisible();
+      await p.getByText("Other ways to play").click();
+      await expect(p.getByRole("button", { name: "Play a patch file…" })).toBeVisible();
     } },
-  { name: "library-detail-zip", query: "screen=library&scenario=libraryMixed",
+  { name: "library-detail-zip", query: "screen=home&scenario=libraryMixed",
     reach: async (p) => { await p.getByRole("button", { name: /^Super Metroid/ }).click(); await expect(p.getByText(/in SNES\.zip · header removed/)).toBeVisible(); } },
-  { name: "library-art-loading", query: "screen=library&scenario=libraryMixed&hold=art",
+  { name: "library-art-loading", query: "screen=home&scenario=libraryMixed&hold=art",
     reach: (p) => expect(p.getByRole("button", { name: /^Pokemon Emerald/ })).toBeVisible() },
-  { name: "library-art-failed", query: "screen=library&scenario=libraryArtFail",
+  { name: "library-art-failed", query: "screen=home&scenario=libraryArtFail",
     reach: (p) => expect(p.getByRole("button", { name: /^Pokemon Emerald/ })).toBeVisible() },
-  { name: "library-long", query: "screen=library&scenario=libraryLong",
+  { name: "library-long", query: "screen=home&scenario=libraryLong",
     reach: async (p) => { await expect(p.locator(".game-card")).toHaveCount(401); await p.locator(".shelves").evaluate((el) => el.scrollTo(0, 3000)); } },
-  { name: "library-folders", query: "screen=library&scenario=libraryUnrecognised",
+  { name: "library-folders", query: "screen=home&scenario=libraryUnrecognised",
     reach: async (p) => { await p.getByRole("button", { name: /^ROM folders/ }).click(); await p.getByText("and 20 more").scrollIntoViewIfNeeded(); await expect(p.getByText("and 20 more")).toBeVisible(); } },
 
   // community:
@@ -293,29 +293,36 @@ export const states: State[] = [
 
   // flows:
   { name: "home-continue", query: "screen=home&scenario=games",
-    reach: (p) => expect(p.getByRole("heading", { name: "CONTINUE" })).toBeVisible() },
+    reach: (p) => expect(p.getByRole("heading", { name: "Continue" })).toBeVisible() },
   { name: "home-all-games", query: "screen=home&scenario=gamesMany",
-    reach: async (p) => { await p.getByRole("button", { name: "All games (4)" }).click(); await expect(p.getByRole("button", { name: "Fewer games" })).toBeVisible(); } },
+    reach: async (p) => { await p.getByRole("button", { name: "All 4 games you started" }).click(); await expect(p.getByRole("button", { name: "Fewer games" })).toBeVisible(); } },
+  { name: "home-drawer-ready", query: "screen=home&scenario=libraryPlay",
+    reach: async (p) => { await p.getByRole("button", { name: /^Pokemon Emerald/ }).click(); await expect(p.getByRole("button", { name: "Play by myself" })).toBeVisible(); } },
+  { name: "home-drawer-ready-more", query: "screen=home&scenario=libraryPlay",
+    reach: async (p) => {
+      await p.getByRole("button", { name: /^Pokemon Emerald/ }).click();
+      await p.getByText("Other ways to play").click();
+      await expect(p.getByRole("button", { name: "Play this patch" })).toBeVisible();
+    } },
+  { name: "home-drawer-pc", query: "screen=home",
+    reach: async (p) => { await p.getByRole("button", { name: /^Stardew Valley/ }).click(); await expect(p.getByRole("button", { name: "Play by myself" })).toBeVisible(); } },
+  { name: "home-drawer-needs-rom", query: "screen=home",
+    reach: async (p) => { await p.getByRole("button", { name: /^Pokemon Emerald/ }).click(); await expect(p.getByRole("button", { name: "Add a ROM folder…" })).toBeVisible(); } },
   { name: "home-advanced", query: "screen=home",
     reach: async (p) => { await p.getByRole("button", { name: "Advanced" }).click(); await expect(p.getByRole("menu")).toBeVisible(); } },
-  { name: "solo-pick", query: "screen=solo" },
-  { name: "solo-pick-rom", query: "screen=solo&scenario=library",
-    reach: async (p) => { await p.locator("label.game", { hasText: "Pokemon Emerald" }).click(); await expect(p.getByRole("radio", { name: "Pokemon Emerald" })).toBeChecked(); } },
   { name: "solo-settings", query: "screen=solo",
-    reach: async (p) => { await p.locator("label.game", { hasText: "Stardew Valley" }).click(); await p.getByRole("button", { name: "Next" }).click(); await expect(p.getByLabel("Your name in the game")).toBeVisible(); } },
+    reach: async (p) => { await expect(p.getByLabel("Your name in the game")).toBeVisible(); } },
   { name: "solo-settings-choose", query: "screen=solo",
     reach: async (p) => {
-      await p.locator("label.game", { hasText: "Stardew Valley" }).click();
-      await p.getByRole("button", { name: "Next" }).click();
       await expect(p.getByLabel("Your name in the game")).toBeVisible();
       await p.locator("label.opt", { hasText: "Let me choose" }).click();
       await expect(p.locator(".choose .option").first()).toBeVisible();
     } },
-  { name: "starting-shuffling", query: "screen=solo&hold=shuffle",
+  { name: "starting-shuffling", query: "screen=home&hold=shuffle",
     reach: async (p) => { await soloStart(p); await expect(p.getByRole("img", { name: "In progress" })).toBeVisible(); } },
-  { name: "starting-allow", query: "screen=solo",
+  { name: "starting-allow", query: "screen=home",
     reach: async (p) => { await soloStart(p); await expect(p.getByRole("button", { name: "Allow and continue" })).toBeVisible(); } },
-  { name: "starting-done", query: "screen=solo",
+  { name: "starting-done", query: "screen=home",
     reach: async (p) => {
       await soloStart(p);
       await p.getByRole("button", { name: "Allow and continue" }).click();
@@ -323,7 +330,7 @@ export const states: State[] = [
       await expect(p.getByRole("button", { name: "Open the tracker" })).toBeEnabled();
       await expect(p.getByText(/One step in the game:/)).toBeVisible();
     } },
-  { name: "starting-details", query: "screen=solo",
+  { name: "starting-details", query: "screen=home",
     reach: async (p) => {
       await soloStart(p);
       await p.getByRole("button", { name: "Allow and continue" }).click();
@@ -333,21 +340,21 @@ export const states: State[] = [
       await expect(p.getByText("Room address")).toBeVisible();
     } },
   // runfix-flow:
-  { name: "starting-ready", query: "screen=solo",
+  { name: "starting-ready", query: "screen=home",
     reach: async (p) => {
       await soloStart(p);
       await p.getByRole("button", { name: "Allow and continue" }).click();
       await expect(p.getByRole("button", { name: "Launch game" })).toBeEnabled();
       await expect(p.getByText(/One step in the game:/)).toBeVisible();
     } },
-  { name: "starting-launch-failed", query: "screen=solo&scenario=startLaunchFails",
+  { name: "starting-launch-failed", query: "screen=home&scenario=startLaunchFails",
     reach: async (p) => {
       await soloStart(p);
       await p.getByRole("button", { name: "Allow and continue" }).click();
       await p.getByRole("button", { name: "Launch game" }).click();
       await expect(p.getByRole("button", { name: "Try again" })).toBeVisible();
     } },
-  { name: "starting-remove-setup", query: "screen=solo",
+  { name: "starting-remove-setup", query: "screen=home",
     reach: async (p) => {
       await soloStart(p);
       await p.getByRole("button", { name: "Allow and continue" }).click();
@@ -357,56 +364,56 @@ export const states: State[] = [
       await p.getByRole("button", { name: "Remove setup…" }).scrollIntoViewIfNeeded();
     } },
   // runfix-progress: the set-up step's stage, unmeasured while the installer runs, then measured.
-  { name: "starting-setup-installer", query: "screen=solo&hold=setUpInstall",
+  { name: "starting-setup-installer", query: "screen=home&hold=setUpInstall",
     reach: async (p) => {
       await soloStart(p);
       await p.getByRole("button", { name: "Allow and continue" }).click();
       await expect(p.getByRole("progressbar", { name: "Running the installer" })).toBeVisible();
     } },
-  { name: "starting-setup-copying", query: "screen=solo&hold=setUpCopy",
+  { name: "starting-setup-copying", query: "screen=home&hold=setUpCopy",
     reach: async (p) => {
       await soloStart(p);
       await p.getByRole("button", { name: "Allow and continue" }).click();
       await expect(p.getByRole("progressbar", { name: "Copying files" })).toBeVisible();
     } },
   // rom-onboarding: a ROM game's set-up stages, and the question to download RetroArch first.
-  { name: "starting-retroarch-ask", query: "screen=solo&scenario=romNoRetroArch",
+  { name: "starting-retroarch-ask", query: "screen=home&scenario=romNoRetroArch",
     reach: async (p) => {
       await soloStart(p, "Pokemon Emerald");
       await expect(p.getByRole("button", { name: "Download and continue" })).toBeVisible();
     } },
-  { name: "starting-retroarch-download", query: "screen=solo&scenario=romNoRetroArch&hold=raDownload",
+  { name: "starting-retroarch-download", query: "screen=home&scenario=romNoRetroArch&hold=raDownload",
     reach: async (p) => {
       await soloStart(p, "Pokemon Emerald");
       await p.getByRole("button", { name: "Download and continue" }).click();
       await expect(p.getByRole("progressbar", { name: "Downloading RetroArch 1.22.2" })).toBeVisible();
     } },
-  { name: "starting-core-install", query: "screen=solo&scenario=romNoRetroArch&hold=coreInstall",
+  { name: "starting-core-install", query: "screen=home&scenario=romNoRetroArch&hold=coreInstall",
     reach: async (p) => {
       await soloStart(p, "Pokemon Emerald");
       await p.getByRole("button", { name: "Download and continue" }).click();
       await expect(p.getByRole("progressbar", { name: "Installing mGBA" })).toBeVisible();
     } },
   // rom-onboarding: romPatch makes Pokemon Emerald ROM-ready, as the other ROM scenarios do.
-  { name: "starting-rom-patch", query: "screen=solo&scenario=romPatch&hold=romPatch",
+  { name: "starting-rom-patch", query: "screen=home&scenario=romPatch&hold=romPatch",
     reach: async (p) => {
       await soloStart(p, "Pokemon Emerald");
       await expect(p.getByRole("progressbar", { name: "Patching your ROM" })).toBeVisible();
     } },
-  { name: "starting-retroarch-failed", query: "screen=solo&scenario=romDownloadFails",
+  { name: "starting-retroarch-failed", query: "screen=home&scenario=romDownloadFails",
     reach: async (p) => {
       await soloStart(p, "Pokemon Emerald");
       await p.getByRole("button", { name: "Download and continue" }).click();
       await expect(p.getByText("pallago couldn't download RetroArch.")).toBeVisible();
       await expect(p.getByRole("button", { name: "Try again" })).toBeVisible();
     } },
-  { name: "starting-failed", query: "screen=solo&scenario=startFail",
+  { name: "starting-failed", query: "screen=home&scenario=startFail",
     reach: async (p) => { await soloStart(p); await expect(p.getByRole("button", { name: "Try again" })).toBeVisible(); } },
-  { name: "starting-folder", query: "screen=solo&scenario=startNotFound",
+  { name: "starting-folder", query: "screen=home&scenario=startNotFound",
     reach: async (p) => { await soloStart(p); await expect(p.getByRole("button", { name: "Choose its folder…" })).toBeVisible(); } },
-  { name: "starting-checklist", query: "screen=solo&scenario=startChecklist",
+  { name: "starting-checklist", query: "screen=home&scenario=startChecklist",
     reach: async (p) => { await soloStart(p, "Pokemon Emerald"); await expect(p.getByRole("button", { name: "Choose file…" })).toBeVisible(); } },
-  { name: "starting-replace", query: "screen=solo&scenario=startReplace",
+  { name: "starting-replace", query: "screen=home&scenario=startReplace",
     reach: async (p) => { await soloStart(p); await expect(p.getByRole("button", { name: "Stop it and start this one" })).toBeVisible(); } },
   { name: "continue-files-missing", query: "screen=home&scenario=startFilesMissing",
     reach: async (p) => {
@@ -487,8 +494,8 @@ export const states: State[] = [
     } },
 
   // recipes:
-  { name: "library-pc-games", query: "screen=library&scenario=recipeReady",
-    reach: async (p) => { await p.getByRole("button", { name: /^Stardew Valley/ }).click(); await expect(p.getByRole("button", { name: "Play Stardew Valley" })).toBeVisible(); } },
+  { name: "library-pc-games", query: "screen=home&scenario=recipeReady",
+    reach: async (p) => { await p.getByRole("button", { name: /^Stardew Valley/ }).click(); await expect(p.getByRole("button", { name: "Play by myself" })).toBeVisible(); } },
   { name: "recipe-not-found", query: "screen=recipe&scenario=recipeNotFound",
     reach: (p) => expect(p.getByRole("button", { name: "Choose folder…" })).toBeVisible() },
   { name: "recipe-found", query: "screen=recipe",
@@ -592,8 +599,8 @@ export const states: State[] = [
       await expect(p.getByLabel("Address", { exact: true })).toHaveCount(0);
     } },
   // polish-library: the longest names these screens show, for the geometry check at the smallest window.
-  { name: "library-long-names", query: "screen=library&scenario=longNames",
-    reach: async (p) => { await p.getByRole("button", { name: /^Pokemon Emerald/ }).click(); await expect(p.getByRole("button", { name: "Choose another patch…" })).toBeVisible(); } },
+  { name: "library-long-names", query: "screen=home&scenario=longNames",
+    reach: async (p) => { await p.getByRole("button", { name: /^Pokemon Emerald/ }).click(); await p.getByText("Other ways to play").click(); await expect(p.getByRole("button", { name: "Play a patch file…" })).toBeVisible(); } },
   { name: "community-long-names", query: "screen=community&scenario=longNames",
     reach: (p) => expect(p.getByRole("button", { name: "Remove Ship of Harkinian: The Legend of Zelda Ocarina of Time" })).toBeVisible() },
   // twitch-screen: one state per Twitch fake scenario.
@@ -603,9 +610,7 @@ export const states: State[] = [
   { name: "overlay-over-tracker", query: "screen=tracker",
     reach: async (p) => { await p.getByRole("button", { name: "Stream overlay" }).click(); await expect(p.getByRole("button", { name: "Back" })).toBeVisible(); } },
 
-  // friends: Play with friends, from the fork to the start of the game.
-  { name: "friends-fork", query: "screen=friends",
-    reach: (p) => expect(p.getByRole("heading", { name: "Play with friends" })).toBeVisible() },
+  // friends: Play with friends, from a game's drawer to the start of the game.
   { name: "friends-pick", query: "screen=friendsPick",
     reach: (p) => expect(p.getByRole("list", { name: "Steps" }).getByRole("listitem")).toHaveCount(4) },
   { name: "friends-invite-empty", query: "screen=home",

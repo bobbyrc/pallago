@@ -8,14 +8,15 @@
   import Tile from "../lib/Tile.svelte";
   import { valuesOf } from "../lib/options";
   // friends:
-  import { FRIENDS_STEPS } from "../lib/routing";
+  import { FRIENDS_STEPS, type Pick } from "../lib/routing";
 
   // flows: Play by myself, steps 1 and 2: pick a game you own, then its settings and your name. Step 3 is Starting.
   // invited: `forFriend` ends in the file to send the friend who is setting up, not in a start.
   // friends: `withFriends` is the set-up path of Play with friends; its Next step goes on to Invite.
-  let { backend, shell, onDone, onStarted, onLibrary, forFriend = false, withFriends = false }: {
+  // library-home: `pick` is the game the Library chose; the screen opens at step 2 with it.
+  let { backend, shell, onDone, onStarted, onLibrary, forFriend = false, withFriends = false, pick = null }: {
     backend: Backend; shell: Shell; onDone: () => void; onStarted: (id: string) => void; onLibrary: () => void;
-    forFriend?: boolean; withFriends?: boolean;
+    forFriend?: boolean; withFriends?: boolean; pick?: Pick | null;
   } = $props();
 
   // Recipes that can be played now, and the ones that need a folder chosen first; the library works the same way.
@@ -81,16 +82,21 @@
     } catch (e) { folderError[r.id] = (e as Error).message; }
   }
 
-  function next() {
-    if (!chosen) return;
-    picked = { game: chosen.game, recipe: chosen.recipe };
+  // library-home: opens step 2 for a game; used by Next and by a pick from the Library.
+  function open(p: Pick) {
+    picked = { game: p.game, recipe: p.recipe };
     mode = "recommended";
     layout = null;
     layoutError = "";
     changes = {};
     startError = "";
-    if (!prefilled) void prefill(chosen.game);
+    if (!prefilled) void prefill(p.game);
     step = 2;
+  }
+
+  function next() {
+    if (!chosen) return;
+    open({ game: chosen.game, recipe: chosen.recipe });
   }
 
   // Once per screen: the name from the last game the player started, else the one they gave in a player file.
@@ -164,8 +170,13 @@
 
   function onKey(e: KeyboardEvent) {
     if (e.key !== "Escape") return;
-    if (step === 1 || step === 3) onDone(); else step = 1;
+    // library-home: with a pick from the Library, step 2 is the first step here, so Escape leaves.
+    if (step === 1 || step === 3 || (step === 2 && pick)) onDone(); else step = 1;
   }
+
+  // library-home: the Library's pick starts at step 2. Runs once, at creation.
+  // svelte-ignore state_referenced_locally
+  if (pick) open(pick);
 </script>
 
 <svelte:window onkeydown={onKey} />
@@ -267,7 +278,7 @@
 
     {#if startError}<p class="small hint" role="alert">{startError}</p>{/if}
     <div class="foot">
-      <button class="plain back" onclick={() => (step = 1)}><Icon name="chevronLeft" size={12} /> Back</button>
+      <button class="plain back" onclick={() => (pick ? onDone() : (step = 1))}><Icon name="chevronLeft" size={12} /> Back</button>
       <button class="accent-button" disabled={!canStart} onclick={start}>{forFriend ? "Make the file" : withFriends ? "Next" : "Start playing"}</button>
     </div>
   {:else if step === 3 && picked}
