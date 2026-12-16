@@ -325,6 +325,12 @@ async fn library_rescan(app: State<'_, App>) -> Result<(), String> {
     Ok(())
 }
 
+// library-frontend:
+#[tauri::command]
+async fn library_art(app: State<'_, App>, game: String) -> Result<Option<String>, String> {
+    Ok(app.library_art(game).await)
+}
+
 // community:
 use pallago_core::api::{CommunityView, PendingInstall};
 
@@ -753,6 +759,8 @@ fn main() {
             library_add_folder,
             library_remove_folder,
             library_rescan,
+            // library-frontend:
+            library_art,
             // community:
             community,
             community_retry,

@@ -225,3 +225,8 @@ options; **Preview** plays made-up items through them. The live feed behind them
 [`desktop/ui/src/overlay/README.md`](desktop/ui/src/overlay/README.md). In development, run
 `npm run build` in `desktop/ui` before `mise run app`, since Tauri serves the overlay pages from
 `dist/`.
+
+## Credits
+
+Box art in the Library comes from the [libretro-thumbnails](https://github.com/libretro-thumbnails)
+project, downloaded when a game is shown and cached on your computer; PC game art comes from Steam.

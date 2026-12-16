@@ -3,7 +3,7 @@
 //! only reads the folders: it never writes, copies, moves or renames a file there, and never follows
 //! a symlink. A ROM Play can't use as is (zipped or fixed) is copied into Pallago's own data folder.
 
-use crate::api::{LibraryFile, LibraryGame, LibraryView};
+use crate::api::{LibraryFile, LibraryGame, LibraryView, Platform};
 use crate::catalog::{CatalogError, CatalogRun};
 use crate::play_checklist::supported_game;
 use crate::seams::Os;
@@ -95,6 +95,20 @@ impl Fix {
             Fix::Skip(_) => Some("header removed"),
             Fix::Swap16 | Fix::Swap32 => Some("byte order fixed"),
         }
+    }
+}
+
+// library-frontend:
+/// The console a ROM's file ending belongs to; anything unknown (or no ending) is Other.
+pub fn platform_of(rom_file_ending: &str) -> Platform {
+    match rom_file_ending.to_ascii_lowercase().as_str() {
+        ".nes" => Platform::Nes,
+        ".sfc" | ".smc" => Platform::Snes,
+        ".z64" | ".n64" | ".v64" => Platform::N64,
+        ".gb" => Platform::Gb,
+        ".gbc" => Platform::Gbc,
+        ".gba" => Platform::Gba,
+        _ => Platform::Other,
     }
 }
 
@@ -371,7 +385,7 @@ fn transform<'a>(
     }
 }
 
-fn hex(hasher: Md5) -> String {
+pub(crate) fn hex(hasher: Md5) -> String {
     hasher
         .finalize()
         .iter()
@@ -629,6 +643,8 @@ pub fn view(
                 rom,
                 patch: patches.get(&game.game).filter(|p| exists(p)).cloned(),
                 patch_file_endings: game.patch_file_endings.clone(),
+                // library-frontend:
+                platform: platform_of(&game.rom_file_ending),
             }
         })
         .collect();
@@ -654,6 +670,23 @@ mod tests {
 
     // MD5s of the test files' contents.
     const LIBRARY_ROM: &str = "6f2dacf5bcb6d453fb8fc0490f89697f"; // "library rom"
+
+    // library-frontend:
+    #[test]
+    fn platform_comes_from_the_rom_ending() {
+        assert_eq!(platform_of(".nes"), Platform::Nes);
+        assert_eq!(platform_of(".sfc"), Platform::Snes);
+        assert_eq!(platform_of(".smc"), Platform::Snes);
+        assert_eq!(platform_of(".SFC"), Platform::Snes);
+        assert_eq!(platform_of(".z64"), Platform::N64);
+        assert_eq!(platform_of(".n64"), Platform::N64);
+        assert_eq!(platform_of(".v64"), Platform::N64);
+        assert_eq!(platform_of(".gb"), Platform::Gb);
+        assert_eq!(platform_of(".gbc"), Platform::Gbc);
+        assert_eq!(platform_of(".gba"), Platform::Gba);
+        assert_eq!(platform_of(".iso"), Platform::Other);
+        assert_eq!(platform_of(""), Platform::Other);
+    }
 
     fn emerald() -> RomGame {
         RomGame {

@@ -309,6 +309,10 @@ export interface LibraryFile {
   note: string | null;
 }
 
+// library-frontend: the console a game runs on, for the cover and its label.
+/** The console a game runs on, or PC. */
+export type Platform = "pc" | "nes" | "snes" | "n64" | "gb" | "gbc" | "gba" | "other";
+
 /** One game Archipelago patches a ROM for. */
 export interface LibraryGame {
   name: string;
@@ -324,6 +328,9 @@ export interface LibraryGame {
   patchFileEndings: string[];
   /** Play can start this game, ROM or not. */
   playSupported: boolean;
+  // library-frontend:
+  /** The console, from the ROM's file ending. */
+  platform: Platform;
 }
 
 export interface LibraryView {
@@ -465,6 +472,9 @@ export interface Backend {
   libraryRemoveFolder(path: string): Promise<void>;
   /** Scans the folders again. Asked while a scan runs, it resolves at once and that scan runs once more. */
   libraryRescan(): Promise<void>;
+  // library-frontend:
+  /** The cover for a ROM or PC game in the Library, as a data: URL; null shows the fallback tile. */
+  libraryArt(game: string): Promise<string | null>;
 
   // community: State also arrives as the "community" event.
   /** Starts loading the community list and checking the installed worlds when not done yet. */
