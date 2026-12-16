@@ -818,9 +818,10 @@ async fn a_rom_game_with_no_retroarch_asks_once_then_is_ready() {
         .find(|c| c.arguments.iter().any(|a| a == "-L"))
         .unwrap();
     let config = retroarch.arguments.iter().position(|a| a == "--config").unwrap();
+    // Path equality, not strings: the test app uses Linux paths, so on Windows they mix separators.
     assert_eq!(
-        retroarch.arguments[config + 1],
-        data.join("retroarch").join("retroarch.cfg").to_string_lossy()
+        Path::new(&retroarch.arguments[config + 1]),
+        data.join("retroarch").join("retroarch.cfg")
     );
     assert!(config < retroarch.arguments.iter().position(|a| a == "-L").unwrap());
     let bridge = configs
@@ -828,9 +829,9 @@ async fn a_rom_game_with_no_retroarch_asks_once_then_is_ready() {
         .find(|c| c.arguments.iter().any(|a| a.ends_with("ra_bizhawk_bridge.py")))
         .unwrap();
     let output = data.join("Games").join("AP_4711_P1_Bridge.gba");
-    assert!(bridge
-        .arguments
-        .ends_with(&["--rom".to_string(), output.to_string_lossy().into_owned()]));
+    let rom = bridge.arguments.iter().position(|a| a == "--rom").unwrap();
+    assert_eq!(rom + 2, bridge.arguments.len());
+    assert_eq!(Path::new(&bridge.arguments[rom + 1]), output);
 }
 
 // rom-onboarding:
