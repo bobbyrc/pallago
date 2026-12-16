@@ -5,6 +5,7 @@
   build/runtime/Archipelago/   pinned source + worlds/tracker, _speedups built, bytecode precompiled
   build/runtime/helper/*.py    every non-test helper script
   build/runtime/bridge/ra_bizhawk_bridge.py
+  build/runtime/bridge/ra_mmbn3_shim.py
   build/runtime/.complete      written last
 
 Run it through packaging/build-runtime.sh or packaging/build-runtime.ps1. Standard library only.
@@ -151,6 +152,7 @@ def main() -> int:
             shutil.copy(f, RT / "helper")
     (RT / "bridge").mkdir()
     shutil.copy(ROOT / "bridge" / "ra_bizhawk_bridge.py", RT / "bridge")  # beside helper/, as HelperConfig expects
+    shutil.copy(ROOT / "bridge" / "ra_mmbn3_shim.py", RT / "bridge")
 
     py = RT / "python" / ("python.exe" if sys.platform == "win32" else "bin/python3.13")
     # PYTHONDONTWRITEBYTECODE: otherwise the modules compileall itself imports get timestamp .pyc files first,

@@ -23,6 +23,17 @@ pub struct PatchInfo {
     pub result_file_ending: String,
 }
 
+/// How Archipelago's client for a game reaches the emulator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Link {
+    /// The shared BizHawk client, through pallago's bridge.
+    Bridge,
+    /// SNI, the Super Nintendo interface program.
+    Sni,
+    /// The game's own client program.
+    Own,
+}
+
 /// A game Pallago can start: which RetroArch core runs it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlayGame {
@@ -34,19 +45,23 @@ pub struct PlayGame {
     pub console: String,
     /// The core's name in RetroArch's own core downloader, for the manual fix.
     pub downloader: String,
+    /// How the game's Archipelago client reaches the emulator.
+    pub link: Link,
 }
 
 /// Every ROM game pallago can start: (Archipelago game, console, core file stem, core name,
-/// downloader name). The GBA rows are every world in the pinned Archipelago whose BizHawk client
+/// downloader name, link). The GBA rows are every world in the pinned Archipelago whose BizHawk client
 /// has `system = "GBA"`. Game Boy uses Gambatte, not mGBA, because RetroArch's GET_STATUS reports
-/// the core's system id, and the bridge maps memory by it.
-const GAMES: &[(&str, &str, &str, &str, &str)] = &[
+/// the core's system id, and the bridge maps memory by it. The sixth element is the Link: how that
+/// game's Archipelago client reaches the emulator.
+const GAMES: &[(&str, &str, &str, &str, &str, Link)] = &[
     (
         "Pokemon Emerald",
         "Game Boy Advance",
         "mgba",
         "mGBA",
         "Nintendo - Game Boy Advance (mGBA)",
+        Link::Bridge,
     ),
     (
         "Castlevania - Circle of the Moon",
@@ -54,6 +69,7 @@ const GAMES: &[(&str, &str, &str, &str, &str)] = &[
         "mgba",
         "mGBA",
         "Nintendo - Game Boy Advance (mGBA)",
+        Link::Bridge,
     ),
     (
         "Mario & Luigi Superstar Saga",
@@ -61,6 +77,7 @@ const GAMES: &[(&str, &str, &str, &str, &str)] = &[
         "mgba",
         "mGBA",
         "Nintendo - Game Boy Advance (mGBA)",
+        Link::Bridge,
     ),
     (
         "Yu-Gi-Oh! 2006",
@@ -68,6 +85,7 @@ const GAMES: &[(&str, &str, &str, &str, &str)] = &[
         "mgba",
         "mGBA",
         "Nintendo - Game Boy Advance (mGBA)",
+        Link::Bridge,
     ),
     (
         "Pokemon Red and Blue",
@@ -75,6 +93,7 @@ const GAMES: &[(&str, &str, &str, &str, &str)] = &[
         "gambatte",
         "Gambatte",
         "Nintendo - Game Boy / Color (Gambatte)",
+        Link::Bridge,
     ),
     // bridge-consoles: NES and N64 games through the BizHawk bridge.
     (
@@ -83,6 +102,7 @@ const GAMES: &[(&str, &str, &str, &str, &str)] = &[
         "fceumm",
         "FCEUmm",
         "Nintendo - NES / Famicom (FCEUmm)",
+        Link::Bridge,
     ),
     (
         "Mega Man 3",
@@ -90,6 +110,7 @@ const GAMES: &[(&str, &str, &str, &str, &str)] = &[
         "fceumm",
         "FCEUmm",
         "Nintendo - NES / Famicom (FCEUmm)",
+        Link::Bridge,
     ),
     (
         "Castlevania 64",
@@ -97,16 +118,45 @@ const GAMES: &[(&str, &str, &str, &str, &str)] = &[
         "mupen64plus_next",
         "Mupen64Plus-Next",
         "Nintendo - Nintendo 64 (Mupen64Plus-Next)",
+        Link::Bridge,
     ),
+    // own-clients:
+    (
+        "Links Awakening DX",
+        "Game Boy Color",
+        "sameboy",
+        "SameBoy",
+        "Nintendo - Game Boy / Color (SameBoy)",
+        Link::Own,
+    ),
+    (
+        "MegaMan Battle Network 3",
+        "Game Boy Advance",
+        "mgba",
+        "mGBA",
+        "Nintendo - Game Boy Advance (mGBA)",
+        Link::Own,
+    ),
+    (
+        "Gauntlet Legends",
+        "Nintendo 64",
+        "mupen64plus_next",
+        "Mupen64Plus-Next",
+        "Nintendo - Nintendo 64 (Mupen64Plus-Next)",
+        Link::Own,
+    ),
+    // The Legend of Zelda is left out: its Lua connector holds game logic nothing here could prove (docs/superpowers/specs/2026-12-16-own-clients.md).
 ];
 
 pub fn supported_game(game: &str, os: Os) -> Option<PlayGame> {
-    let &(_, console, stem, core_name, downloader) = GAMES.iter().find(|row| row.0 == game)?;
+    let &(_, console, stem, core_name, downloader, link) =
+        GAMES.iter().find(|row| row.0 == game)?;
     Some(PlayGame {
         core_file: platform::core_file(os, stem),
         core_name: core_name.into(),
         console: console.into(),
         downloader: downloader.into(),
+        link,
     })
 }
 
@@ -444,6 +494,24 @@ mod tests {
         assert_eq!(red.downloader, "Nintendo - Game Boy / Color (Gambatte)");
         assert_eq!(supported_game("Super Mario Land 2", Os::Linux), None);
         assert_eq!(supported_game("A Link to the Past", Os::Linux), None);
+    }
+
+    // own-clients:
+    #[test]
+    fn own_client_games_link_their_own_client() {
+        for (game, stem) in [
+            ("Links Awakening DX", "sameboy"),
+            ("MegaMan Battle Network 3", "mgba"),
+            ("Gauntlet Legends", "mupen64plus_next"),
+        ] {
+            for os in [Os::MacOs, Os::Windows, Os::Linux] {
+                let found = supported_game(game, os).unwrap_or_else(|| panic!("{game}"));
+                assert_eq!(found.link, Link::Own, "{game}");
+                assert_eq!(found.core_file, platform::core_file(os, stem), "{game}");
+            }
+        }
+        let emerald = supported_game("Pokemon Emerald", Os::MacOs).unwrap();
+        assert_eq!(emerald.link, Link::Bridge);
     }
 
     #[test]

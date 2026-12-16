@@ -11,15 +11,23 @@ CLI, one subcommand per call:
 A <rom> is the game file itself or a .zip holding exactly one game file.
   play.py client <address>              runs Archipelago's BizHawk Client headless against the room at <address>,
                                         talking to the game through the RetroArch bridge; runs until stopped
+  play.py own <game> <address> <player> <rom>
+                                        runs Archipelago's own client for <game> headless against the room at <address>
+                                        (slot <player>, patched <rom>); prints "Running handler for <game>" once the
+                                        client has reached the game; runs until stopped
 
 Every failure prints {"error": "<plain words>"} as the last line of stdout and exits 1.
 """
 
+import asyncio
 import hashlib
 import json
+import logging
 import os
 import sys
 import tempfile
+import threading
+import urllib.parse
 import zipfile
 
 
@@ -145,6 +153,126 @@ def client(address: str) -> None:
     launch(*client_args(address, dict(os.environ)))
 
 
+def gauntlet_address(player: str, address: str) -> str:
+    """The room address with the slot name in front of the host, where CommonClient reads it from a connect URL."""
+    name = urllib.parse.quote(player, safe="")
+    scheme, sep, rest = address.partition("://")
+    return f"{scheme}://{name}@{rest}" if sep else f"{name}@{address}"
+
+
+def own_args(game: str, address: str, player: str, environ: dict[str, str]) -> list[str]:
+    """The arguments for the game's client launch(). The room's password comes from the environment, as in client_args."""
+    if game == "Gauntlet Legends":
+        address = gauntlet_address(player, address)
+    args = ["--nogui", "--connect", address]
+    if game == "Links Awakening DX":
+        args.append("--no-magpie")  # Magpie listens on every interface; pallago keeps listeners on 127.0.0.1
+    if password := environ.get("PALLAGO_ROOM_PASSWORD"):
+        args += ["--password", password]
+    return args
+
+
+class LinkMarker(logging.Handler):
+    """Prints the link line once, on the first log record that starts with the client's marker."""
+
+    def __init__(self, game: str, marker: str, stream) -> None:
+        super().__init__()
+        self.game, self.marker, self.stream = game, marker, stream
+        self.sent = False
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if not self.sent and record.getMessage().startswith(self.marker):
+            self.sent = True
+            print(f"Running handler for {self.game}", file=self.stream, flush=True)
+
+
+def start_ladx(argv: list[str], rom: str) -> None:
+    from worlds.ladx.LinksAwakeningClient import launch
+    launch(*argv)
+
+
+GAUNTLET_LINE = "pallago: Gauntlet Legends is running in RetroArch"
+
+
+def mark_gauntlet_running(socket_class) -> None:
+    # The client's own "Connected to Retroarch" also follows a CONTENTLESS reply, so mark the game being loaded instead.
+    status = socket_class.status
+    marked = False
+
+    async def tapped(self):
+        nonlocal marked
+        reply = await status(self)
+        if not marked and reply and ("GET_STATUS PLAYING" in reply or "GET_STATUS PAUSED" in reply):
+            marked = True
+            logging.getLogger("Client").info(GAUNTLET_LINE)
+        return reply
+
+    socket_class.status = tapped
+
+
+def start_gauntlet(argv: list[str], rom: str) -> None:
+    from worlds.gl.GauntletLegendsClient import RetroSocket, launch
+    mark_gauntlet_running(RetroSocket)
+    launch(*argv)
+
+
+SHIM_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bridge")
+
+
+def serve_shim(shim, rom: str) -> None:
+    try:
+        asyncio.run(shim.serve(rom))
+    except Exception as e:
+        print(json.dumps({"error": f"pallago couldn't start the link to MegaMan Battle Network 3: {e}"}), flush=True)
+        os._exit(1)  # the app sees the client stop, and the shim dies with it
+
+
+def start_mmbn3(argv: list[str], rom: str) -> None:
+    # Mirrors MMBN3Client.py's __main__, minus its base-ROM check and patching, which pallago already did.
+    sys.path.insert(0, SHIM_DIR)
+    import ra_mmbn3_shim
+    threading.Thread(target=serve_shim, args=(ra_mmbn3_shim, rom), daemon=True).start()
+    import Utils
+    Utils.init_logging("MMBN3Client")
+    from CommonClient import get_base_parser, server_loop
+    from MMBN3Client import MMBN3Context, gba_sync_task
+
+    async def main() -> None:
+        args = get_base_parser().parse_args(argv)
+        ctx = MMBN3Context(args.connect, args.password)
+        ctx.server_task = asyncio.create_task(server_loop(ctx), name="Server Loop")
+        ctx.run_cli()
+        ctx.gba_sync_task = asyncio.create_task(gba_sync_task(ctx), name="GBA Sync")
+        await ctx.exit_event.wait()
+        ctx.server_address = None
+        await ctx.shutdown()
+        if ctx.gba_sync_task:
+            await ctx.gba_sync_task
+
+    asyncio.run(main())
+
+
+OWN_GAMES = {
+    # game: (the line its client logs once it has reached the game, how to start its client)
+    "Links Awakening DX": ("Connected to Retroarch", start_ladx),
+    "Gauntlet Legends": (GAUNTLET_LINE, start_gauntlet),
+    "MegaMan Battle Network 3": ("Successfully Connected to GBA", start_mmbn3),
+}
+
+
+def own(game: str, address: str, player: str, rom: str) -> None:
+    if game not in OWN_GAMES:
+        raise PlayError(f"pallago can't start {game} yet.")
+    marker, start = OWN_GAMES[game]
+    sys.argv = [sys.argv[0], "--nogui"]  # Utils reads --nogui from argv when first imported
+    use_user_dir()
+    # Archipelago's clients log to the "Client" logger. Utils.init_logging clears only the root handlers, so this one survives.
+    client_log = logging.getLogger("Client")
+    client_log.setLevel(logging.INFO)  # some clients never call init_logging, which would leave the root at WARNING
+    client_log.addHandler(LinkMarker(game, marker, sys.stdout))
+    start(own_args(game, address, player, dict(os.environ)), rom)
+
+
 def main(argv: list[str]) -> int:
     try:
         match argv:
@@ -158,8 +286,10 @@ def main(argv: list[str]) -> int:
                 print(json.dumps({"ok": True}))
             case ["client", address]:
                 client(address)
+            case ["own", game, address, player, rom]:
+                own(game, address, player, rom)
             case _:
-                raise PlayError("usage: play.py info|rom|patch|client ...")
+                raise PlayError("usage: play.py info|rom|patch|client|own ...")
     except PlayError as e:
         print(json.dumps({"error": str(e)}), flush=True)
         return 1

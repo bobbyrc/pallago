@@ -1,8 +1,10 @@
+import asyncio
 import contextlib
 import glob
 import hashlib
 import io
 import json
+import logging
 import os
 import re
 import subprocess
@@ -10,6 +12,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from unittest import mock
 
 import play
 
@@ -187,7 +190,7 @@ class GamesTableTest(unittest.TestCase):
         self.assertTrue(os.path.isdir(ARCHIPELAGO), f"No Archipelago checkout at {ARCHIPELAGO}; run `mise run setup`.")
         rows = self.table_rows()
         self.assertIn(("Pokemon Red and Blue", "Game Boy"), rows)
-        table = {game for game, console in rows if console == "Game Boy Advance"}
+        table = {game for game, console in rows if console == "Game Boy Advance"} - own_games()  # own clients: see OwnClientsTest
         archipelago = self.archipelago_gba_games()
         missing = sorted(archipelago - table)
         extra = sorted(table - archipelago)
@@ -233,7 +236,7 @@ class BridgeConsolesTableTest(unittest.TestCase):
         rows = self.table_rows()
         for console, archipelago in self.archipelago_games_by_console().items():
             expected = archipelago - set(self.NOT_STARTABLE)
-            table = {game for game, c in rows if c == console}
+            table = {game for game, c in rows if c == console} - own_games()  # own-clients: see OwnClientsTest
             missing = sorted(expected - table)
             extra = sorted(table - expected)
             self.assertFalse(
@@ -358,6 +361,160 @@ print(hasattr(Fake, "source_data"))
         self.assertIn(players_rom, saved, "patch() must not discard the player's own rom_file")
         self.assertNotIn(base, saved)
         self.assertEqual(run.stdout.strip().splitlines()[-1], "False")
+
+
+class OwnClientTest(unittest.TestCase):
+    def test_unknown_game_is_refused(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = play.main(["own", "Pokemon Emerald", "host:38281", "Bridge", "rom.gba"])
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(out.getvalue())["error"], "pallago can't start Pokemon Emerald yet.")
+
+    def test_gauntlet_address_carries_the_slot_name(self):
+        self.assertEqual(play.gauntlet_address("Name", "host:38281"), "Name@host:38281")
+        self.assertEqual(play.gauntlet_address("Name", "wss://archipelago.gg:1234"), "wss://Name@archipelago.gg:1234")
+
+    def test_gauntlet_address_quotes_the_slot_name(self):
+        self.assertEqual(play.gauntlet_address("Zoë Bob@x", "host:1"), "Zo%C3%AB%20Bob%40x@host:1")
+
+    def test_ladx_args_take_the_password_from_the_environment(self):
+        address = "archipelago.gg:38281"
+        self.assertEqual(play.own_args("Links Awakening DX", address, "Bridge", {}),
+                         ["--nogui", "--connect", address, "--no-magpie"])
+        self.assertEqual(play.own_args("Links Awakening DX", address, "Bridge", {"PALLAGO_ROOM_PASSWORD": ""}),
+                         ["--nogui", "--connect", address, "--no-magpie"])
+        self.assertEqual(play.own_args("Links Awakening DX", address, "Bridge", {"PALLAGO_ROOM_PASSWORD": "hunter2"}),
+                         ["--nogui", "--connect", address, "--no-magpie", "--password", "hunter2"])
+
+    def test_gauntlet_args_use_the_slot_in_the_address(self):
+        self.assertEqual(play.own_args("Gauntlet Legends", "wss://host:1", "Bridge", {"PALLAGO_ROOM_PASSWORD": "pw"}),
+                         ["--nogui", "--connect", "wss://Bridge@host:1", "--password", "pw"])
+
+    def test_mmbn3_args_have_no_magpie_flag(self):
+        self.assertEqual(play.own_args("MegaMan Battle Network 3", "host:1", "Bridge", {}),
+                         ["--nogui", "--connect", "host:1"])
+
+    def test_marker_relay_prints_the_line_once(self):
+        out = io.StringIO()
+        log = logging.getLogger("test_play.marker")
+        log.setLevel(logging.INFO)
+        log.propagate = False
+        handler = play.LinkMarker("Links Awakening DX", "Connected to Retroarch", out)
+        log.addHandler(handler)
+        self.addCleanup(log.removeHandler, handler)
+        log.info("Attempting to connect to Retroarch...")
+        log.info("Connected to Retroarch 1.22.2 (hello)")
+        log.info("Connected to Retroarch again")
+        self.assertEqual(out.getvalue(), "Running handler for Links Awakening DX\n")
+
+    def test_marker_relay_ignores_other_lines(self):
+        out = io.StringIO()
+        handler = play.LinkMarker("MegaMan Battle Network 3", "Successfully Connected to GBA", out)
+        log = logging.getLogger("test_play.other")
+        log.setLevel(logging.INFO)
+        log.propagate = False
+        log.addHandler(handler)
+        self.addCleanup(log.removeHandler, handler)
+        log.info("Connected to GBA")
+        log.info("Connecting as Bridge")
+        self.assertEqual(out.getvalue(), "")
+
+    def test_gauntlet_line_waits_for_a_playing_reply(self):
+        events = []
+
+        class Recorder(logging.Handler):
+            def emit(self, record):
+                events.append(record.getMessage())
+
+        class Socket:
+            replies = iter(["GET_STATUS CONTENTLESS", "GET_STATUS PLAYING nintendo_64,x,crc32=1",
+                            "GET_STATUS PLAYING nintendo_64,x,crc32=1"])
+
+            async def status(self):
+                reply = next(self.replies)
+                events.append(reply)
+                return reply
+
+        client_log = logging.getLogger("Client")
+        handler = Recorder()
+        client_log.addHandler(handler)
+        client_log.setLevel(logging.INFO)
+        self.addCleanup(client_log.removeHandler, handler)
+        play.mark_gauntlet_running(Socket)
+        for _ in range(3):
+            asyncio.run(Socket().status())
+        self.assertEqual(events, ["GET_STATUS CONTENTLESS", "GET_STATUS PLAYING nintendo_64,x,crc32=1", play.GAUNTLET_LINE,
+                                  "GET_STATUS PLAYING nintendo_64,x,crc32=1"])
+
+    def test_shim_failure_prints_one_line_and_exits(self):
+        class Shim:
+            @staticmethod
+            async def serve(rom):
+                raise OSError("port in use")
+
+        out = io.StringIO()
+        with mock.patch("play.os._exit") as exit_, contextlib.redirect_stdout(out):
+            play.serve_shim(Shim, "rom.gba")
+        self.assertEqual(out.getvalue(),
+                         json.dumps({"error": "pallago couldn't start the link to MegaMan Battle Network 3: port in use"}) + "\n")
+        exit_.assert_called_once_with(1)
+
+
+def own_games() -> set[str]:
+    """The games whose GAMES row says Link::Own: pallago starts Archipelago's own client for them."""
+    with open(PLAY_CHECKLIST, encoding="utf-8") as f:
+        block = re.search(r"const GAMES\b.*?\];", f.read(), re.DOTALL)
+    if block is None:
+        raise AssertionError("couldn't find `const GAMES` in play_checklist.rs")
+    rows = re.findall(r'\(\s*"([^"]+)",\s*"[^"]*",\s*"[^"]*",\s*"[^"]*",\s*"[^"]*",\s*(Link::\w+)\s*,?\s*\)',
+                      block.group(0))
+    return {game for game, link in rows if link == "Link::Own"}
+
+
+class OwnClientsTest(unittest.TestCase):
+    """Every ROM game Archipelago patches must be startable: a GAMES row with Link::Own, or left out on purpose."""
+
+    LEFT_OUT = {"The Legend of Zelda"}  # its Lua connector holds game logic nothing here could prove
+
+    def rom_games(self) -> set[str]:
+        """The games catalog.py's `roms` lists: the ones Archipelago patches a ROM for."""
+        with tempfile.TemporaryDirectory() as d:
+            env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+            env.update(SKIP_REQUIREMENTS_UPDATE="1", PYTHONPATH=ARCHIPELAGO, PALLAGO_AP_USER_DIR=d)
+            run = subprocess.run([sys.executable, os.path.join(HELPER, "catalog.py"), "roms"],
+                                 capture_output=True, text=True, env=env, cwd=ARCHIPELAGO, timeout=300)
+        self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+        return {g["game"] for g in json.loads(run.stdout)["games"]}
+
+    def games_with_a_bizhawk_or_sni_client(self) -> set[str]:
+        """Games whose world folder has a BizHawk or SNI client; pallago starts those through its own bridges."""
+        games = set()
+        for world in glob.glob(os.path.join(ARCHIPELAGO, "worlds", "*")):
+            if not os.path.isdir(world) or os.path.basename(world).startswith("_"):
+                continue
+            texts = []
+            for path in glob.glob(os.path.join(world, "*.py")):
+                with open(path, encoding="utf-8") as f:
+                    texts.append(f.read())
+            if not any(re.search(r"^class \w+\((BizHawkClient|SNIClient)\)", text, re.M) for text in texts):
+                continue
+            for text in texts:
+                games.update(re.findall(r'^\s*game(?:: str)? = "([^"]+)"', text, re.M))
+        return games
+
+    def test_every_rom_game_is_startable_or_left_out(self):
+        self.assertTrue(os.path.isdir(ARCHIPELAGO), f"No Archipelago checkout at {ARCHIPELAGO}; run `mise run setup`.")
+        expected = own_games() | self.LEFT_OUT
+        detected = self.rom_games() - self.games_with_a_bizhawk_or_sni_client()
+        missing = sorted(detected - expected)
+        stale = sorted(expected - detected)
+        self.assertFalse(
+            missing or stale,
+            f"ROM games Archipelago patches with no BizHawk or SNI client that pallago neither starts (Link::Own in "
+            f"desktop/crates/pallago-core/src/play_checklist.rs) nor leaves out (LEFT_OUT here): {missing or 'none'}. "
+            f"Rows or LEFT_OUT entries that no longer match a ROM game: {stale or 'none'}.",
+        )
 
 
 if __name__ == "__main__":

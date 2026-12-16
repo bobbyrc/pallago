@@ -848,6 +848,7 @@ mod tests {
             core_name: "mGBA".into(),
             console: "Game Boy Advance".into(),
             downloader: "Nintendo - Game Boy Advance (mGBA)".into(),
+            link: crate::play_checklist::Link::Bridge,
         };
         let own = "/home/p/.local/share/pallago/retroarch";
         let app = "/home/p/.local/share/pallago/retroarch/squashfs-root/AppRun";
@@ -1077,6 +1078,7 @@ mod tests {
             core_name: "mGBA".into(),
             console: "Game Boy Advance".into(),
             downloader: "Nintendo - Game Boy Advance (mGBA)".into(),
+            link: crate::play_checklist::Link::Bridge,
         };
         let core = "/home/p/.config/retroarch/cores/mgba_libretro.so";
         let p = paths(Os::Linux, "/home/p", env(&[]), &[core]);
@@ -1094,6 +1096,7 @@ mod tests {
             core_name: "mGBA".into(),
             console: "Game Boy Advance".into(),
             downloader: "Nintendo - Game Boy Advance (mGBA)".into(),
+            link: crate::play_checklist::Link::Bridge,
         };
         let core = "/home/p/.config/retroarch/cores/mgba_libretro.so";
         let info = "/home/p/.config/retroarch/cores/mgba_libretro.info";

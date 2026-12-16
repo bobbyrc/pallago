@@ -20,6 +20,10 @@ pub const LINK_TIMEOUT: Duration = Duration::from_secs(90);
 /// player's config is untouched.
 pub const NETWORK_CONFIG: &str = "network_cmd_enable = \"true\"\nnetwork_cmd_port = \"55355\"\nconfig_save_on_exit = \"false\"\n";
 
+// own-clients: the Gauntlet Legends client sets this core option itself when it opens RetroArch; pallago
+// supplies it for the session only, so a player's RetroArch folders are never written.
+const GAUNTLET_CORE_OPTIONS: &str = "mupen64plus-CountPerOp = \"1\"\n";
+
 /// The BizHawk client logs this once it has reached the game through the bridge and recognised the ROM.
 pub const LINKED_MARKER: &str = "Running handler for";
 
@@ -88,6 +92,10 @@ pub struct PlayPlan {
     pub config: Option<PathBuf>,
     /// The start's set-up already wrote `output`, so the Patch step is marked done without running.
     pub patched: bool,
+    // own-clients:
+    /// Set for a game whose own Archipelago client talks to RetroArch (Link::Own): no bridge runs, and the
+    /// client is `play.py own <game> <address> <player> <patched rom>`.
+    pub own_game: Option<String>,
 }
 
 /// Joins the room at (address, player name, password). `None` once joined, else the error to show.
@@ -237,9 +245,17 @@ impl PlaySupervisor {
             .arguments
             .extend(["--rom".to_string(), path_string(&plan.output)]);
         let mut client = plan.play.clone();
-        client
-            .arguments
-            .extend(["client".to_string(), plan.address.clone()]);
+        // own-clients: an own-client game's client is started with its game name instead.
+        client.arguments.extend(match &plan.own_game {
+            Some(game) => vec![
+                "own".to_string(),
+                game.clone(),
+                plan.address.clone(),
+                plan.player_name.clone(),
+                path_string(&plan.output),
+            ],
+            None => vec!["client".to_string(), plan.address.clone()],
+        });
         client
             .environment
             .insert("PYTHONUNBUFFERED".into(), "1".into());
@@ -249,9 +265,13 @@ impl PlaySupervisor {
                 .environment
                 .insert(PASSWORD_ENV.into(), password.clone());
         }
-        let started = self
-            .start(&bridge, BRIDGE_CLOSED, mine, false, None)
-            .and_then(|()| self.start(&client, CLIENT_CLOSED, mine, true, None));
+        // own-clients: an own-client game has no bridge; its client is the only process.
+        let started = match &plan.own_game {
+            Some(_) => self.start(&client, CLIENT_CLOSED, mine, true, None),
+            None => self
+                .start(&bridge, BRIDGE_CLOSED, mine, false, None)
+                .and_then(|()| self.start(&client, CLIENT_CLOSED, mine, true, None)),
+        };
         if let Err(error) = started {
             return self.fail(
                 LaunchStep::Link,
@@ -401,6 +421,18 @@ impl PlaySupervisor {
             std::fs::create_dir_all(folder)?;
         }
         std::fs::write(&plan.network_config, NETWORK_CONFIG)?;
+        // own-clients: Gauntlet's options file sits next to the network config and is named in it.
+        if plan.own_game.as_deref() == Some("Gauntlet Legends") {
+            let options = plan
+                .network_config
+                .with_file_name("gauntlet-core-options.cfg");
+            std::fs::write(&options, GAUNTLET_CORE_OPTIONS)?;
+            let config = format!(
+                "{NETWORK_CONFIG}global_core_options = \"true\"\ncore_options_path = \"{}\"\n",
+                path_string(&options)
+            );
+            std::fs::write(&plan.network_config, config)?;
+        }
         // rom-onboarding: pallago's own RetroArch takes its config first, before the core.
         let mut args = Vec::new();
         if let Some(config) = &plan.config {
@@ -592,6 +624,7 @@ mod tests {
             password: String::new(),
             config: None,
             patched: false,
+            own_game: None,
         }
     }
 
@@ -1141,5 +1174,142 @@ mod tests {
         assert!(launcher.channels()[0].is_stopped());
         assert_eq!(quits.load(Ordering::SeqCst), 1);
         assert!(!supervisor.is_running());
+    }
+    // own-clients:
+    #[tokio::test(start_paused = true)]
+    async fn own_client_game_starts_without_the_bridge() {
+        let launcher = patching_launcher();
+        let quits = Arc::new(AtomicUsize::new(0));
+        let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
+        let mut plan = plan(Os::Linux);
+        plan.own_game = Some("Links Awakening DX".into());
+        let (address, player, output) = (
+            plan.address.clone(),
+            plan.player_name.clone(),
+            path_string(&plan.output),
+        );
+        let run = tokio::spawn({
+            let s = supervisor.clone();
+            async move { s.play(plan, joins(None)).await }
+        });
+        wait_for_launches(&launcher, 3).await;
+        launcher.channels()[2].push("Running handler for Links Awakening DX");
+        assert!(run.await.unwrap());
+        assert_eq!(launcher.launches(), 3);
+        assert_eq!(supervisor.steps(), vec![StepState::Done; 4]);
+        let configs = launcher.configs();
+        assert_eq!(
+            configs[2].arguments,
+            strings(&[
+                "/h/play.py",
+                "own",
+                "Links Awakening DX",
+                &address,
+                &player,
+                &output
+            ])
+        );
+        assert!(!launcher.channels()[1..].iter().any(|c| c.is_stopped()));
+
+        supervisor.stop();
+        assert!(launcher.channels()[1..].iter().all(|c| c.is_stopped()));
+    }
+
+    // own-clients:
+    #[tokio::test(start_paused = true)]
+    async fn own_client_closing_before_the_link_fails_the_link() {
+        let launcher = patching_launcher();
+        let quits = Arc::new(AtomicUsize::new(0));
+        let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
+        let mut plan = plan(Os::Linux);
+        plan.own_game = Some("Links Awakening DX".into());
+        let run = tokio::spawn({
+            let s = supervisor.clone();
+            async move { s.play(plan, joins(None)).await }
+        });
+        wait_for_launches(&launcher, 3).await;
+        launcher.channels()[2].finish();
+        assert!(!run.await.unwrap());
+        assert_eq!(
+            supervisor.steps()[2],
+            StepState::Failed {
+                message: CLIENT_CLOSED.to_string()
+            }
+        );
+        assert!(launcher.channels()[1].is_stopped());
+        assert_eq!(quits.load(Ordering::SeqCst), 1);
+    }
+
+    // own-clients:
+    #[tokio::test(start_paused = true)]
+    async fn stop_while_an_own_client_waits_for_the_link_stops_it() {
+        let launcher = patching_launcher();
+        let quits = Arc::new(AtomicUsize::new(0));
+        let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
+        let mut plan = plan(Os::Linux);
+        plan.own_game = Some("MegaMan Battle Network 3".into());
+        let run = tokio::spawn({
+            let s = supervisor.clone();
+            async move { s.play(plan, joins(None)).await }
+        });
+        wait_for_launches(&launcher, 3).await;
+        supervisor.stop();
+        assert!(launcher.channels()[2].is_stopped());
+        assert!(!run.await.unwrap());
+    }
+
+    // own-clients:
+    #[tokio::test]
+    async fn network_config_names_gauntlets_core_options_only_for_gauntlet() {
+        let quits = Arc::new(AtomicUsize::new(0));
+        let launcher = FakeLauncher::new();
+        let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
+
+        let mut gauntlet = plan(Os::Linux);
+        gauntlet.own_game = Some("Gauntlet Legends".into());
+        let options = gauntlet
+            .network_config
+            .with_file_name("gauntlet-core-options.cfg");
+        supervisor.open_retroarch(&gauntlet, 0).unwrap();
+        let written = std::fs::read_to_string(&gauntlet.network_config).unwrap();
+        assert_eq!(
+            written,
+            format!(
+                "{NETWORK_CONFIG}global_core_options = \"true\"\ncore_options_path = \"{}\"\n",
+                path_string(&options)
+            )
+        );
+        assert_eq!(
+            std::fs::read_to_string(&options).unwrap(),
+            GAUNTLET_CORE_OPTIONS
+        );
+
+        let mut other_own = plan(Os::Linux);
+        other_own.own_game = Some("Links Awakening DX".into());
+        supervisor.open_retroarch(&other_own, 0).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&other_own.network_config).unwrap(),
+            NETWORK_CONFIG
+        );
+        assert!(
+            !other_own
+                .network_config
+                .with_file_name("gauntlet-core-options.cfg")
+                .exists()
+        );
+
+        let bridge = plan(Os::Linux);
+        supervisor.open_retroarch(&bridge, 0).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&bridge.network_config).unwrap(),
+            NETWORK_CONFIG
+        );
+        assert!(
+            !bridge
+                .network_config
+                .with_file_name("gauntlet-core-options.cfg")
+                .exists()
+        );
+        supervisor.stop();
     }
 }

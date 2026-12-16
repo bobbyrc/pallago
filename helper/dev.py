@@ -3,7 +3,7 @@
 
   dev.py setup              build helper/.dev (Archipelago, Universal Tracker, Python venv)
   dev.py test [args...]     run the helper unittest suite
-  dev.py bridge-test [args] run bridge/test_bridge.py (needs AP_SRC, set here from setup)
+  dev.py bridge-test [args] run bridge/test_bridge.py and bridge/test_mmbn3_shim.py (needs AP_SRC, set here from setup)
 
 Run it through helper/setup-dev.sh, helper/setup-dev.ps1, helper/test.sh or helper/test.ps1.
 """
@@ -112,7 +112,7 @@ def run_tests(extra: list[str]) -> int:
 
 def run_bridge_tests(extra: list[str]) -> int:
     env = {**os.environ, "AP_SRC": str(AP)}
-    cmd = [str(venv_python(DEV)), "-m", "unittest", "test_bridge", *extra]
+    cmd = [str(venv_python(DEV)), "-m", "unittest", "test_bridge", "test_mmbn3_shim", *extra]
     return subprocess.run(cmd, cwd=REPO / "bridge", env=env).returncode
 
 
