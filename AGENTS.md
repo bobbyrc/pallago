@@ -73,6 +73,12 @@ re-litigate one.
   released). Flatpak and distro builds ship their own read-only info files, so pallago installs it
   only for the other builds. The folders in `platform.rs` are measured on real installs by
   `retroarch-paths.yml`; change them only with that workflow green.
+- **pallago's own RetroArch (`<data>/retroarch`) must never write to the player's RetroArch
+  folders.** RetroArch ignores `savefile_directory` and `savestate_directory` when the folder doesn't
+  exist and falls back to `~/Documents/RetroArch`, so `write_config` creates every folder first. On
+  macOS it would also unpack its bundled assets into `~/Library/Application Support/RetroArch`, so
+  the config turns that off and uses RGUI. Never test with a copy of the player's `retroarch.cfg`:
+  duplicate keys resolve to the player's folders.
 - **RetroArch ignores a single `QUIT`** while `quit_press_twice` is on, so pallago sends it twice.
 - **Pins:** change versions in `helper/pins.env`. Editing pins, the helper or the runtime scripts
   makes the next installer build rebuild the runtime, which takes minutes.
