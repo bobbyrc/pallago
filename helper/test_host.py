@@ -1,14 +1,18 @@
+import hashlib
 import http.server
 import io
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 
 import host
 
@@ -309,6 +313,112 @@ class ServeTests(unittest.TestCase):
         code = host.main(["inspect", "/nonexistent/x.yaml"], out, io.StringIO())
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out.getvalue())["problems"][0]["file"], "/nonexistent/x.yaml")
+
+
+# snes-sni: worlds that read their base ROM while generating. host.py runs as pallago runs it, in its
+# own process with its own user folder, under a timeout so a file dialog fails the test instead of hanging.
+GENERATE_TIMEOUT = 120
+PLAY_CHECKLIST = os.path.join(HERE, "..", "desktop", "crates", "pallago-core", "src", "play_checklist.rs")
+ROM_DIR_ENV = "PALLAGO_TEST_ROM_DIR"
+
+
+def run_generate(directory: str, files: list[str], roms: dict[str, str] | None = None) -> tuple[dict, float]:
+    """The last event of `host.py generate` and how long it took."""
+    args = [sys.executable, os.path.join(HERE, "host.py"), "generate", "--out", os.path.join(directory, "out")]
+    for game, path in (roms or {}).items():
+        args += ["--rom", game, path]
+    env = {**os.environ, "PALLAGO_AP_USER_DIR": os.path.join(directory, "user")}
+    start = time.monotonic()
+    run = subprocess.run(args + files, capture_output=True, env=env, stdin=subprocess.DEVNULL, timeout=GENERATE_TIMEOUT)
+    lines = run.stdout.decode().strip().splitlines()
+    return (json.loads(lines[-1]) if lines else {"event": "none", "stderr": run.stderr.decode()[-2000:]}), time.monotonic() - start
+
+
+def one_player(directory: str, name: str, game: str) -> str:
+    return player_file(directory, f"{name}.yaml", f"name: {name}\ngame: {json.dumps(game)}\n{json.dumps(game)}: {{}}\n")
+
+
+def games_table() -> list[str]:
+    with open(PLAY_CHECKLIST, encoding="utf-8") as f:
+        block = re.search(r"const GAMES\b.*?\];", f.read(), re.DOTALL)
+    return re.findall(r'\(\s*"([^"]+)",\s*"[^"]+",', block.group(0))
+
+
+def real_rom(game: str) -> str | None:
+    """A ROM for game from $PALLAGO_TEST_ROM_DIR: a plain file whose MD5 is one Archipelago knows for it."""
+    folder = os.environ.get(ROM_DIR_ENV)
+    if not folder:
+        return None
+    import catalog
+    hashes = next((g["hashes"] for g in catalog.list_roms()["games"] if g["game"] == game), [])
+    for name in sorted(os.listdir(folder)):
+        path = os.path.join(folder, name)
+        if os.path.isfile(path):
+            with open(path, "rb") as f:
+                if hashlib.md5(f.read()).hexdigest() in hashes:
+                    return path
+    return None
+
+
+class GenerateRomTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+
+    def test_a_world_missing_its_rom_fails_at_once_in_plain_words(self):
+        event, took = run_generate(self.dir.name, [one_player(self.dir.name, "Mario", "Super Mario World")])
+        self.assertEqual(event, {"event": "error", "player": "Mario", "message": host.NEEDS_ROM.format(what="Super Mario World")})
+        self.assertLess(took, 60)
+
+    def test_a_friends_game_missing_its_rom_names_the_player(self):
+        files = [emerald(self.dir.name, "Ash"), one_player(self.dir.name, "Misty", "Super Mario World")]
+        event, _ = run_generate(self.dir.name, files)
+        self.assertEqual(event["message"], host.NEEDS_ROM.format(what="Misty's Super Mario World"))
+        self.assertEqual(event["player"], "Misty")
+
+    def test_the_rom_given_stays_out_of_host_yaml_which_lands_in_the_user_folder(self):
+        rom = os.path.join(self.dir.name, "given-rom.gba")
+        with open(rom, "wb") as f:
+            f.write(b"\0" * 16)
+        dev_yaml = os.path.join(os.getcwd(), "host.yaml")  # the tests run inside the Archipelago checkout
+        before = open(dev_yaml, "rb").read() if os.path.exists(dev_yaml) else None
+        event, _ = run_generate(self.dir.name, [emerald(self.dir.name, "Ash")], {"Pokemon Emerald": rom})
+        self.assertEqual(event["event"], "generated", event)
+        with open(os.path.join(self.dir.name, "user", "host.yaml"), encoding="utf-8") as f:
+            self.assertNotIn("given-rom", f.read())
+        self.assertEqual(open(dev_yaml, "rb").read() if os.path.exists(dev_yaml) else None, before)
+
+
+class GamesTableGenerateTest(unittest.TestCase):
+    """Every game pallago lists (GAMES in play_checklist.rs) must load and shuffle on its own with default
+    options in pallago's runtime. A world that reads its base ROM while generating must fail fast in plain
+    words without one, and generate with a real one. A Link to the Past, Lufia II and MegaMan Battle Network 3
+    check the ROM's MD5, and Super Mario World decompresses graphics from it, so no synthetic ROM passes
+    them (measured): their success case runs only when $PALLAGO_TEST_ROM_DIR holds the real ROM."""
+
+    def generate(self, game: str) -> tuple[str, dict, dict | None]:
+        with tempfile.TemporaryDirectory() as d:
+            files = [one_player(d, "P1", game)]
+            event, _ = run_generate(d, files)
+        with_rom = None
+        if event.get("message") == host.NEEDS_ROM.format(what=game) and (rom := real_rom(game)):
+            with tempfile.TemporaryDirectory() as d:
+                with_rom, _ = run_generate(d, [one_player(d, "P1", game)], {game: rom})
+        return game, event, with_rom
+
+    def test_every_listed_game_generates(self):
+        games = games_table()
+        self.assertGreaterEqual(len(games), 16)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(self.generate, games))
+        for game, event, with_rom in results:
+            with self.subTest(game=game):
+                if event.get("event") == "generated":
+                    continue
+                self.assertEqual(event, {"event": "error", "player": "P1", "message": host.NEEDS_ROM.format(what=game)})
+                if with_rom is None:
+                    self.skipTest(f"{game} reads its real base ROM while generating; set {ROM_DIR_ENV} to a folder holding it")
+                self.assertEqual(with_rom["event"], "generated", with_rom)
 
 
 if __name__ == "__main__":

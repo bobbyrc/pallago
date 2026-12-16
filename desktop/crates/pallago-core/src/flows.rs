@@ -1542,8 +1542,10 @@ impl App {
                     }
                 };
                 let folder = folder.to_path_buf();
+                // snes-sni: worlds that read their base ROM while generating get the one pallago found.
+                let roms = self.inner.found_roms();
                 tokio::spawn(async move {
-                    host.create_into(route, folder).await;
+                    host.create_into(route, folder, &roms).await;
                 });
             }
         }

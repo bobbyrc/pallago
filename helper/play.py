@@ -104,6 +104,14 @@ def use_rom_file(game: str, path: str):
     return group, previous
 
 
+def restore_rom_file(group, previous) -> None:
+    """Undoes use_rom_file: restores what host.yaml had, so a player's own rom_file survives too."""
+    if previous is _UNSET:
+        vars(group).pop("rom_file", None)
+    else:
+        vars(group)["rom_file"] = previous
+
+
 def patch(patch_file: str, rom: str, output: str) -> None:
     manifest = read_manifest(patch_file)
     rom_bytes = read_rom(manifest, rom)
@@ -127,11 +135,7 @@ def patch(patch_file: str, rom: str, output: str) -> None:
                 container.patch(output)
             finally:
                 # The override must not outlive the temp file, or Archipelago's autosave can write a dead path into host.yaml.
-                # Restore what host.yaml had, so a player's own rom_file survives too.
-                if previous is _UNSET:
-                    vars(group).pop("rom_file", None)
-                else:
-                    vars(group)["rom_file"] = previous
+                restore_rom_file(group, previous)
         return
     # Feed the player's ROM in directly instead of through host.yaml's rom_file setting.
     handler.source_data = rom_bytes

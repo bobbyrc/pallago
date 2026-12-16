@@ -736,7 +736,9 @@ impl Inner {
 
     fn host_create(self: &Arc<Self>, route: HostRoute) {
         let inner = self.clone();
-        tokio::spawn(async move { inner.host.create(route).await });
+        // snes-sni: worlds that read their base ROM while generating get the one pallago found.
+        let roms = self.found_roms();
+        tokio::spawn(async move { inner.host.create(route, &roms).await });
     }
 
     // ---------- Play ----------
@@ -1948,6 +1950,13 @@ fn overlay_preview(inner: &Arc<Inner>) -> Result<(), String> {
 
 // library:
 impl Inner {
+    // snes-sni: the ROM pallago found for each game, for worlds that read theirs while generating.
+    fn found_roms(&self) -> std::collections::BTreeMap<String, PathBuf> {
+        let roms = lock(&self.settings).roms.clone();
+        let library = lock(&self.library);
+        library::found_roms(library.games.as_deref().unwrap_or_default(), &roms)
+    }
+
     fn library_view(&self) -> api::LibraryView {
         let (folders, roms, copies, patches) = {
             let settings = lock(&self.settings);
