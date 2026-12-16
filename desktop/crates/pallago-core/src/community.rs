@@ -182,6 +182,23 @@ pub fn release_repo(url: &str) -> Option<String> {
     ok.then(|| format!("{}/{}", parts[0], parts[1]))
 }
 
+// rom-onboarding:
+/// An official RetroArch build on libretro's buildbot: https, exactly this host and the `/stable/`
+/// path, no `.`/`..` or empty segments. RetroArch publishes binaries only there.
+pub fn retroarch_stable_build(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://buildbot.libretro.com/stable/") else {
+        return false;
+    };
+    if url.contains(['?', '#', '@', '\\']) {
+        return false;
+    }
+    let parts: Vec<&str> = rest.split('/').collect();
+    parts.len() >= 2
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && *p != "." && *p != "..")
+}
+
 /// A redirect Pallago follows while downloading: https on GitHub's release hosts only.
 pub fn redirect_allowed(url: &reqwest::Url) -> bool {
     url.scheme() == "https" && url.host_str().is_some_and(|h| DOWNLOAD_HOSTS.contains(&h))
@@ -249,7 +266,7 @@ pub async fn download_checked(
     got: &(dyn Fn(u64) + Send + Sync),
 ) -> Result<Vec<u8>, DownloadError> {
     let refused = |m: String| Err(DownloadError::Refused(m));
-    if release_repo(url).is_none() {
+    if release_repo(url).is_none() && !retroarch_stable_build(url) {
         return refused(format!(
             "pallago only downloads games from GitHub releases, and {what} isn't one."
         ));
@@ -268,7 +285,8 @@ pub async fn download_checked(
         }
         Err(FetchError::Offline) => {
             return refused(
-                "Couldn't reach GitHub. Check your connection and try again.".to_string(),
+                "Couldn't reach the download server. Check your connection and try again."
+                    .to_string(),
             );
         }
     };
@@ -783,6 +801,62 @@ mod tests {
                 .unwrap_err()
                 .contains("connection")
         );
+    }
+
+    #[test]
+    fn retroarch_stable_build_is_only_the_buildbot_stable_tree() {
+        let stable =
+            "https://buildbot.libretro.com/stable/1.22.2/apple/osx/universal/RetroArch_Metal.dmg";
+        assert!(retroarch_stable_build(stable));
+        for bad in [
+            "http://buildbot.libretro.com/stable/1.22.2/apple/osx/universal/RetroArch_Metal.dmg",
+            "https://buildbot.libretro.com/nightly/1.22.2/apple/osx/universal/RetroArch_Metal.dmg",
+            "https://buildbot.libretro.com.evil.example/stable/1.22.2/x.dmg",
+            "https://evilbuildbot.libretro.com/stable/1.22.2/x.dmg",
+            "https://buildbot.libretro.com@evil.example/stable/1.22.2/x.dmg",
+            "https://buildbot.libretro.com/stable/1.22.2/../x.dmg",
+            "https://buildbot.libretro.com/stable/",
+            "https://buildbot.libretro.com/stable/1.22.2",
+            "https://buildbot.libretro.com/stable/1.22.2/x.dmg?y",
+            "https://buildbot.libretro.com/stable/1.22.2/x.dmg#y",
+            "https://buildbot.libretro.com/stable/1.22.2\\x.dmg",
+        ] {
+            assert!(!retroarch_stable_build(bad), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn download_checked_takes_retroarch_only_from_the_stable_tree() {
+        let bytes = b"retroarch".to_vec();
+        let url = "https://buildbot.libretro.com/stable/1.22.2/linux/x86_64/RetroArch.7z";
+        let fetch = FakeFetch::new();
+        fetch.answer(url, 200, bytes.clone());
+        let got = download_checked(
+            fetch.as_ref(),
+            url,
+            bytes.len() as u64,
+            &sha256_hex(&bytes),
+            MAX_WORLD_SIZE,
+            "RetroArch",
+            &|_| {},
+        )
+        .await;
+        assert_eq!(got.unwrap(), bytes);
+
+        let nightly = url.replace("/stable/", "/nightly/");
+        fetch.answer(&nightly, 200, bytes.clone());
+        let refused = download_checked(
+            fetch.as_ref(),
+            &nightly,
+            bytes.len() as u64,
+            &sha256_hex(&bytes),
+            MAX_WORLD_SIZE,
+            "RetroArch",
+            &|_| {},
+        )
+        .await;
+        assert!(matches!(refused, Err(DownloadError::Refused(_))));
+        assert!(!fetch.asked().contains(&nightly));
     }
 
     #[test]

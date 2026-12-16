@@ -91,6 +91,10 @@ pub struct RetroArchPaths {
     pub os: Os,
     pub home: PathBuf,
     pub env: BTreeMap<String, String>,
+    // rom-onboarding:
+    /// `<app data>/retroarch`, where pallago installs RetroArch for a player who has none. None in
+    /// tests that don't need it; the app sets it from its data folder.
+    pub own_dir: Option<PathBuf>,
     pub file_exists: Arc<dyn Fn(&Path) -> bool + Send + Sync>,
 }
 
@@ -101,16 +105,51 @@ impl RetroArchPaths {
             os: Os::current(),
             home: std::env::home_dir().unwrap_or_default(),
             env: env_map(),
+            own_dir: None,
             file_exists: Arc::new(|p: &Path| p.exists()),
         }
     }
 
-    /// The first install that exists: the chosen one, else the usual places. Returns the app
-    /// (macOS) or the program file (elsewhere), not the executable inside the app.
+    /// The first install that exists: the chosen one, else the usual places, else pallago's own.
+    /// Returns the app (macOS) or the program file (elsewhere), not the executable inside the app.
     pub fn retroarch(&self, chosen: Option<&Path>) -> Option<PathBuf> {
         self.candidates(chosen)
             .into_iter()
             .find(|app| (self.file_exists)(&executable_of(self.os, app)))
+            .or_else(|| self.own_retroarch())
+    }
+
+    /// The RetroArch pallago installed into its own folder, if that install finished: its
+    /// `installed.json` and the program both exist. Returns the app (macOS) or the program file.
+    pub fn own_retroarch(&self) -> Option<PathBuf> {
+        let dir = self.own_dir.as_ref()?.to_string_lossy().into_owned();
+        let install = match self.os {
+            Os::MacOs => join(self.os, &dir, &["RetroArch.app"]),
+            Os::Windows => join(self.os, &dir, &["RetroArch-Win64", "retroarch.exe"]),
+            Os::Linux => join(self.os, &dir, &["squashfs-root", "AppRun"]),
+        };
+        let marker = join(self.os, &dir, &["installed.json"]);
+        ((self.file_exists)(&marker) && (self.file_exists)(&executable_of(self.os, &install)))
+            .then_some(install)
+    }
+
+    /// Whether `retroarch` is the install pallago made for itself (under `own_dir`).
+    pub fn is_own(&self, retroarch: &Path) -> bool {
+        self.own_dir.as_ref().is_some_and(|dir| {
+            let prefix = format!("{}{}", dir.to_string_lossy(), separator(self.os));
+            retroarch.to_string_lossy().starts_with(&prefix)
+        })
+    }
+
+    /// Where pallago keeps its own RetroArch, with `parts` appended. None without `own_dir`.
+    fn own_join(&self, parts: &[&str]) -> Option<PathBuf> {
+        let dir = self.own_dir.as_ref()?.to_string_lossy().into_owned();
+        Some(join(self.os, &dir, parts))
+    }
+
+    /// The config file of pallago's own RetroArch.
+    pub fn own_config(&self) -> Option<PathBuf> {
+        self.own_join(&["retroarch.cfg"])
     }
 
     fn candidates(&self, chosen: Option<&Path>) -> Vec<PathBuf> {
@@ -161,6 +200,9 @@ impl RetroArchPaths {
 
     /// The folder RetroArch loads cores from. `None` on Windows without an install to sit beside.
     pub fn cores_dir(&self, retroarch: Option<&Path>) -> Option<PathBuf> {
+        if retroarch.is_some_and(|r| self.is_own(r)) {
+            return self.own_join(&["cores"]);
+        }
         let home = self.home.to_string_lossy();
         match self.os {
             Os::MacOs => Some(join(
@@ -201,6 +243,7 @@ impl RetroArchPaths {
     /// distro packages (a Linux executable under `/usr/` but not `/usr/local/`).
     pub fn ships_core_info(&self, retroarch: Option<&Path>) -> bool {
         self.os == Os::Linux
+            && !retroarch.is_some_and(|r| self.is_own(r))
             && retroarch.is_some_and(|exe| {
                 is_flatpak(exe) || (exe.starts_with("/usr") && !exe.starts_with("/usr/local"))
             })
@@ -220,6 +263,9 @@ impl RetroArchPaths {
     ///
     /// The Windows and Linux rows are asserted in CI, not just read from source.
     pub fn info_dir(&self, retroarch: Option<&Path>) -> Option<PathBuf> {
+        if retroarch.is_some_and(|r| self.is_own(r)) {
+            return self.own_join(&["info"]);
+        }
         if self.ships_core_info(retroarch) {
             return None;
         }
@@ -276,14 +322,14 @@ pub fn is_flatpak(retroarch: &Path) -> bool {
         .is_some_and(|name| name == "org.libretro.RetroArch")
 }
 
-/// The file name of the mGBA core on this OS.
-pub fn core_file(os: Os) -> String {
+/// The file name of the core `stem` (like "mgba") on this OS.
+pub fn core_file(os: Os, stem: &str) -> String {
     let ext = match os {
         Os::MacOs => "dylib",
         Os::Windows => "dll",
         Os::Linux => "so",
     };
-    format!("mgba_libretro.{ext}")
+    format!("{stem}_libretro.{ext}")
 }
 
 /// The zip RetroArch's own core downloader fetches for this OS (and this Mac's chip).
@@ -419,13 +465,30 @@ pub fn retroarch_command(os: Os, retroarch: &Path, args: Vec<String>) -> (PathBu
 }
 
 /// The command that opens RetroArch with no game: through LaunchServices (`open -a`) on macOS, like the Swift app's NSWorkspace call; elsewhere as `retroarch_command` with no arguments (which covers Flatpak).
-pub fn open_retroarch_command(os: Os, retroarch: &Path) -> (PathBuf, Vec<String>) {
+pub fn open_retroarch_command(
+    os: Os,
+    retroarch: &Path,
+    config: Option<&Path>,
+) -> (PathBuf, Vec<String>) {
+    // rom-onboarding: a config is passed to RetroArch itself; on macOS it goes after `--args`.
     match os {
-        Os::MacOs => (
-            PathBuf::from("open"),
-            vec!["-a".into(), retroarch.to_string_lossy().into_owned()],
-        ),
-        _ => retroarch_command(os, retroarch, vec![]),
+        Os::MacOs => {
+            let mut args = vec!["-a".into(), retroarch.to_string_lossy().into_owned()];
+            if let Some(config) = config {
+                args.extend([
+                    "--args".into(),
+                    "--config".into(),
+                    config.to_string_lossy().into_owned(),
+                ]);
+            }
+            (PathBuf::from("open"), args)
+        }
+        _ => {
+            let args = config.map_or(vec![], |c| {
+                vec!["--config".into(), c.to_string_lossy().into_owned()]
+            });
+            retroarch_command(os, retroarch, args)
+        }
     }
 }
 
@@ -470,7 +533,22 @@ mod tests {
             os,
             home: PathBuf::from(home),
             env,
+            own_dir: None,
             file_exists: Arc::new(move |p: &Path| present.contains(p)),
+        }
+    }
+
+    /// `paths`, with pallago's own RetroArch folder at `own`.
+    fn paths_with_own(
+        os: Os,
+        home: &str,
+        env: BTreeMap<String, String>,
+        own: &str,
+        present: &[&str],
+    ) -> RetroArchPaths {
+        RetroArchPaths {
+            own_dir: Some(PathBuf::from(own)),
+            ..paths(os, home, env, present)
         }
     }
 
@@ -649,9 +727,139 @@ mod tests {
 
     #[test]
     fn core_file_per_os() {
-        assert_eq!(core_file(Os::MacOs), "mgba_libretro.dylib");
-        assert_eq!(core_file(Os::Windows), "mgba_libretro.dll");
-        assert_eq!(core_file(Os::Linux), "mgba_libretro.so");
+        assert_eq!(core_file(Os::MacOs, "mgba"), "mgba_libretro.dylib");
+        assert_eq!(core_file(Os::Windows, "mgba"), "mgba_libretro.dll");
+        assert_eq!(core_file(Os::Linux, "mgba"), "mgba_libretro.so");
+        assert_eq!(core_file(Os::Linux, "gambatte"), "gambatte_libretro.so");
+    }
+
+    #[test]
+    fn own_retroarch_needs_its_marker_and_its_program() {
+        // (os, pallago's folder, the install path returned, the program that must exist)
+        let cases = [
+            (
+                Os::MacOs,
+                "/Users/p/Library/Application Support/pallago/retroarch",
+                "/Users/p/Library/Application Support/pallago/retroarch/RetroArch.app",
+                "/Users/p/Library/Application Support/pallago/retroarch/RetroArch.app/Contents/MacOS/RetroArch",
+            ),
+            (
+                Os::Windows,
+                r"C:\Users\p\AppData\Roaming\pallago\retroarch",
+                r"C:\Users\p\AppData\Roaming\pallago\retroarch\RetroArch-Win64\retroarch.exe",
+                r"C:\Users\p\AppData\Roaming\pallago\retroarch\RetroArch-Win64\retroarch.exe",
+            ),
+            (
+                Os::Linux,
+                "/home/p/.local/share/pallago/retroarch",
+                "/home/p/.local/share/pallago/retroarch/squashfs-root/AppRun",
+                "/home/p/.local/share/pallago/retroarch/squashfs-root/AppRun",
+            ),
+        ];
+        for (os, own, install, program) in cases {
+            let marker = format!("{own}{}installed.json", separator(os));
+            let home = "/home/p";
+            let only_program = paths_with_own(os, home, env(&[]), own, &[program]);
+            assert_eq!(only_program.own_retroarch(), None, "{os:?}");
+            let only_marker = paths_with_own(os, home, env(&[]), own, &[&marker]);
+            assert_eq!(only_marker.own_retroarch(), None, "{os:?}");
+            let both = paths_with_own(os, home, env(&[]), own, &[&marker, program]);
+            assert_eq!(both.own_retroarch(), Some(PathBuf::from(install)), "{os:?}");
+            assert_eq!(both.retroarch(None), Some(PathBuf::from(install)), "{os:?}");
+            // Without an own_dir there is no own install, even when the files exist.
+            let none = paths(os, home, env(&[]), &[&marker, program]);
+            assert_eq!(none.own_retroarch(), None, "{os:?}");
+        }
+    }
+
+    #[test]
+    fn a_player_install_wins_over_the_own_one() {
+        let own = "/Users/p/Library/Application Support/pallago/retroarch";
+        let marker = format!("{own}/installed.json");
+        let own_app = format!("{own}/RetroArch.app/Contents/MacOS/RetroArch");
+        let player = "/Applications/RetroArch.app/Contents/MacOS/RetroArch";
+        let present = [marker.as_str(), own_app.as_str(), player];
+        let p = paths_with_own(Os::MacOs, "/Users/p", env(&[]), own, &present);
+        assert_eq!(
+            p.retroarch(None),
+            Some(PathBuf::from("/Applications/RetroArch.app"))
+        );
+    }
+
+    #[test]
+    fn own_install_has_its_own_cores_info_and_config() {
+        let mac_own = "/Users/p/Library/Application Support/pallago/retroarch";
+        let mac = paths_with_own(Os::MacOs, "/Users/p", env(&[]), mac_own, &[]);
+        let mac_app =
+            Path::new("/Users/p/Library/Application Support/pallago/retroarch/RetroArch.app");
+        assert!(mac.is_own(mac_app));
+        assert!(!mac.is_own(Path::new("/Applications/RetroArch.app")));
+        assert_eq!(
+            mac.cores_dir(Some(mac_app)),
+            Some(PathBuf::from(format!("{mac_own}/cores")))
+        );
+        assert_eq!(
+            mac.info_dir(Some(mac_app)),
+            Some(PathBuf::from(format!("{mac_own}/info")))
+        );
+        assert_eq!(
+            mac.own_config(),
+            Some(PathBuf::from(format!("{mac_own}/retroarch.cfg")))
+        );
+
+        let win_own = r"C:\Users\p\AppData\Roaming\pallago\retroarch";
+        let win = paths_with_own(Os::Windows, r"C:\Users\p", env(&[]), win_own, &[]);
+        let win_exe = Path::new(
+            r"C:\Users\p\AppData\Roaming\pallago\retroarch\RetroArch-Win64\retroarch.exe",
+        );
+        assert!(win.is_own(win_exe));
+        assert_eq!(
+            win.cores_dir(Some(win_exe))
+                .as_deref()
+                .and_then(Path::to_str),
+            Some(r"C:\Users\p\AppData\Roaming\pallago\retroarch\cores")
+        );
+        assert_eq!(
+            win.info_dir(Some(win_exe))
+                .as_deref()
+                .and_then(Path::to_str),
+            Some(r"C:\Users\p\AppData\Roaming\pallago\retroarch\info")
+        );
+
+        // Under /usr, the own install would look like a distro build, which ships its own info.
+        let linux_own = "/usr/share/pallago/retroarch";
+        let linux_app = Path::new("/usr/share/pallago/retroarch/squashfs-root/AppRun");
+        let linux = paths_with_own(Os::Linux, "/home/p", env(&[]), linux_own, &[]);
+        assert!(!linux.ships_core_info(Some(linux_app)));
+        assert_eq!(
+            linux.cores_dir(Some(linux_app)),
+            Some(PathBuf::from("/usr/share/pallago/retroarch/cores"))
+        );
+        assert_eq!(
+            linux.info_dir(Some(linux_app)),
+            Some(PathBuf::from("/usr/share/pallago/retroarch/info"))
+        );
+    }
+
+    #[test]
+    fn own_core_needs_the_core_and_its_info_in_own_folders() {
+        let game = PlayGame {
+            core_file: "mgba_libretro.so".into(),
+            core_name: "mGBA".into(),
+            console: "Game Boy Advance".into(),
+            downloader: "Nintendo - Game Boy Advance (mGBA)".into(),
+        };
+        let own = "/home/p/.local/share/pallago/retroarch";
+        let app = "/home/p/.local/share/pallago/retroarch/squashfs-root/AppRun";
+        let core = format!("{own}/cores/mgba_libretro.so");
+        let info = format!("{own}/info/mgba_libretro.info");
+        let only_core = paths_with_own(Os::Linux, "/home/p", env(&[]), own, &[&core]);
+        assert_eq!(only_core.core(&game, Some(Path::new(app))), None);
+        let both = paths_with_own(Os::Linux, "/home/p", env(&[]), own, &[&core, &info]);
+        assert_eq!(
+            both.core(&game, Some(Path::new(app))),
+            Some(PathBuf::from(&core))
+        );
     }
 
     #[test]
@@ -700,16 +908,50 @@ mod tests {
     #[test]
     fn open_retroarch_command_opens_the_app_with_launch_services_on_macos() {
         let (program, args) =
-            open_retroarch_command(Os::MacOs, Path::new("/Applications/RetroArch.app"));
+            open_retroarch_command(Os::MacOs, Path::new("/Applications/RetroArch.app"), None);
         assert_eq!(program, PathBuf::from("open"));
         assert_eq!(args, ["-a", "/Applications/RetroArch.app"]);
     }
 
     #[test]
     fn open_retroarch_command_linux_runs_the_binary_without_arguments() {
-        let (program, args) = open_retroarch_command(Os::Linux, Path::new("/usr/bin/retroarch"));
+        let (program, args) =
+            open_retroarch_command(Os::Linux, Path::new("/usr/bin/retroarch"), None);
         assert_eq!(program, PathBuf::from("/usr/bin/retroarch"));
         assert!(args.is_empty());
+    }
+
+    // rom-onboarding:
+    #[test]
+    fn open_retroarch_command_macos_passes_the_config_after_args() {
+        let (program, args) = open_retroarch_command(
+            Os::MacOs,
+            Path::new("/Applications/RetroArch.app"),
+            Some(Path::new("/data/retroarch.cfg")),
+        );
+        assert_eq!(program, PathBuf::from("open"));
+        assert_eq!(
+            args,
+            [
+                "-a",
+                "/Applications/RetroArch.app",
+                "--args",
+                "--config",
+                "/data/retroarch.cfg"
+            ]
+        );
+    }
+
+    // rom-onboarding:
+    #[test]
+    fn open_retroarch_command_linux_passes_the_config() {
+        let (program, args) = open_retroarch_command(
+            Os::Linux,
+            Path::new("/usr/bin/retroarch"),
+            Some(Path::new("/data/retroarch.cfg")),
+        );
+        assert_eq!(program, PathBuf::from("/usr/bin/retroarch"));
+        assert_eq!(args, ["--config", "/data/retroarch.cfg"]);
     }
 
     #[test]
@@ -833,6 +1075,8 @@ mod tests {
         let game = PlayGame {
             core_file: "mgba_libretro.so".into(),
             core_name: "mGBA".into(),
+            console: "Game Boy Advance".into(),
+            downloader: "Nintendo - Game Boy Advance (mGBA)".into(),
         };
         let core = "/home/p/.config/retroarch/cores/mgba_libretro.so";
         let p = paths(Os::Linux, "/home/p", env(&[]), &[core]);
@@ -848,6 +1092,8 @@ mod tests {
         let game = PlayGame {
             core_file: "mgba_libretro.so".into(),
             core_name: "mGBA".into(),
+            console: "Game Boy Advance".into(),
+            downloader: "Nintendo - Game Boy Advance (mGBA)".into(),
         };
         let core = "/home/p/.config/retroarch/cores/mgba_libretro.so";
         let info = "/home/p/.config/retroarch/cores/mgba_libretro.info";

@@ -16,6 +16,9 @@ pub struct PatchInfo {
     pub server: String,
     #[serde(default)]
     pub base_checksum: String,
+    // rom-onboarding: every base ROM MD5 the patch accepts; base_checksum is the first.
+    #[serde(default)]
+    pub base_checksums: Vec<String>,
     #[serde(default)]
     pub result_file_ending: String,
 }
@@ -25,19 +28,64 @@ pub struct PatchInfo {
 pub struct PlayGame {
     /// The core's file name in RetroArch's cores folder.
     pub core_file: String,
-    /// What the player sees.
+    /// What the player sees, like "mGBA".
     pub core_name: String,
+    /// The console, as the player says it, like "Game Boy Advance".
+    pub console: String,
+    /// The core's name in RetroArch's own core downloader, for the manual fix.
+    pub downloader: String,
 }
 
-/// shortcut: Emerald only; other games need the bridge's memory map for their console first.
+/// Every ROM game pallago can start: (Archipelago game, console, core file stem, core name,
+/// downloader name). The GBA rows are every world in the pinned Archipelago whose BizHawk client
+/// has `system = "GBA"`. Game Boy uses Gambatte, not mGBA, because RetroArch's GET_STATUS reports
+/// the core's system id, and the bridge maps memory by it.
+const GAMES: &[(&str, &str, &str, &str, &str)] = &[
+    (
+        "Pokemon Emerald",
+        "Game Boy Advance",
+        "mgba",
+        "mGBA",
+        "Nintendo - Game Boy Advance (mGBA)",
+    ),
+    (
+        "Castlevania - Circle of the Moon",
+        "Game Boy Advance",
+        "mgba",
+        "mGBA",
+        "Nintendo - Game Boy Advance (mGBA)",
+    ),
+    (
+        "Mario & Luigi Superstar Saga",
+        "Game Boy Advance",
+        "mgba",
+        "mGBA",
+        "Nintendo - Game Boy Advance (mGBA)",
+    ),
+    (
+        "Yu-Gi-Oh! 2006",
+        "Game Boy Advance",
+        "mgba",
+        "mGBA",
+        "Nintendo - Game Boy Advance (mGBA)",
+    ),
+    (
+        "Pokemon Red and Blue",
+        "Game Boy",
+        "gambatte",
+        "Gambatte",
+        "Nintendo - Game Boy / Color (Gambatte)",
+    ),
+];
+
 pub fn supported_game(game: &str, os: Os) -> Option<PlayGame> {
-    match game {
-        "Pokemon Emerald" => Some(PlayGame {
-            core_file: platform::core_file(os),
-            core_name: "mGBA".into(),
-        }),
-        _ => None,
-    }
+    let &(_, console, stem, core_name, downloader) = GAMES.iter().find(|row| row.0 == game)?;
+    Some(PlayGame {
+        core_file: platform::core_file(os, stem),
+        core_name: core_name.into(),
+        console: console.into(),
+        downloader: downloader.into(),
+    })
 }
 
 /// The ROM the player chose, as far as it has been checked.
@@ -96,7 +144,7 @@ pub fn play_checklist(patch: &PatchInfo, setup: &PlaySetup, os: Os) -> Vec<Check
         done: setup.core.is_some(),
         title: format!("{} for RetroArch", game.core_name),
         detail: if setup.core.is_none() {
-            "The part of RetroArch that plays Game Boy Advance games.".into()
+            format!("The part of RetroArch that plays {} games.", game.console)
         } else {
             "Installed".into()
         },
@@ -169,6 +217,7 @@ mod tests {
             player_name: "Bridge".into(),
             server: String::new(),
             base_checksum: "605b89b67018abcea91e693a4dd25be3".into(),
+            base_checksums: vec!["605b89b67018abcea91e693a4dd25be3".into()],
             result_file_ending: ".gba".into(),
         }
     }
@@ -179,8 +228,23 @@ mod tests {
 
     #[test]
     fn decodes_play_info() {
-        let line = r#"{"game": "Pokemon Emerald", "player_name": "Bridge", "server": "", "base_checksum": "605b89b67018abcea91e693a4dd25be3", "result_file_ending": ".gba"}"#;
+        let line = r#"{"game": "Pokemon Emerald", "player_name": "Bridge", "server": "", "base_checksum": "605b89b67018abcea91e693a4dd25be3", "base_checksums": ["605b89b67018abcea91e693a4dd25be3"], "result_file_ending": ".gba"}"#;
         assert_eq!(serde_json::from_str::<PatchInfo>(line).unwrap(), emerald());
+    }
+
+    // rom-onboarding: a patch that accepts two base ROMs decodes both, with the first as base_checksum.
+    #[test]
+    fn decodes_every_base_checksum() {
+        let line = r#"{"game": "Castlevania - Circle of the Moon", "player_name": "Bridge", "server": "", "base_checksum": "50a1089600603a94e15ecf287f8d5a1f", "base_checksums": ["50a1089600603a94e15ecf287f8d5a1f", "87a1bd6577b6702f97a60fc55772ad74"], "result_file_ending": ".gba"}"#;
+        let patch = serde_json::from_str::<PatchInfo>(line).unwrap();
+        assert_eq!(patch.base_checksum, "50a1089600603a94e15ecf287f8d5a1f");
+        assert_eq!(
+            patch.base_checksums,
+            [
+                "50a1089600603a94e15ecf287f8d5a1f",
+                "87a1bd6577b6702f97a60fc55772ad74"
+            ]
+        );
     }
 
     #[test]
@@ -242,6 +306,7 @@ mod tests {
             player_name: "Link".into(),
             server: String::new(),
             base_checksum: String::new(),
+            base_checksums: vec![],
             result_file_ending: String::new(),
         };
         let items = play_checklist(&patch, &PlaySetup::default(), Os::MacOs);
@@ -263,6 +328,7 @@ mod tests {
             os: Os::MacOs,
             home: PathBuf::from("/Users/p"),
             env: Default::default(),
+            own_dir: None,
             file_exists: Arc::new(move |p: &Path| present.contains(p)),
         };
         let found = paths.retroarch(None);
@@ -284,6 +350,7 @@ mod tests {
             os: Os::MacOs,
             home: PathBuf::from("/Users/p"),
             env: Default::default(),
+            own_dir: None,
             file_exists: Arc::new(|_: &Path| false),
         };
         assert_eq!(nothing.retroarch(None), None);
@@ -319,5 +386,59 @@ mod tests {
             "mgba_libretro.dll"
         );
         assert_eq!(supported_game("A Link to the Past", Os::Linux), None);
+    }
+
+    #[test]
+    fn every_listed_game_is_supported_with_its_core() {
+        let cases = [
+            ("Pokemon Emerald", "Game Boy Advance", "mgba_libretro"),
+            (
+                "Castlevania - Circle of the Moon",
+                "Game Boy Advance",
+                "mgba_libretro",
+            ),
+            (
+                "Mario & Luigi Superstar Saga",
+                "Game Boy Advance",
+                "mgba_libretro",
+            ),
+            ("Yu-Gi-Oh! 2006", "Game Boy Advance", "mgba_libretro"),
+            ("Pokemon Red and Blue", "Game Boy", "gambatte_libretro"),
+        ];
+        for (game, console, stem) in cases {
+            for (os, ext) in [
+                (Os::MacOs, "dylib"),
+                (Os::Windows, "dll"),
+                (Os::Linux, "so"),
+            ] {
+                let found = supported_game(game, os).unwrap_or_else(|| panic!("{game}"));
+                assert_eq!(found.console, console, "{game}");
+                assert_eq!(found.core_file, format!("{stem}.{ext}"), "{game}");
+            }
+        }
+        let red = supported_game("Pokemon Red and Blue", Os::Windows).unwrap();
+        assert_eq!(red.core_file, "gambatte_libretro.dll");
+        assert_eq!(red.core_name, "Gambatte");
+        assert_eq!(red.downloader, "Nintendo - Game Boy / Color (Gambatte)");
+        assert_eq!(supported_game("Super Mario Land 2", Os::Linux), None);
+        assert_eq!(supported_game("A Link to the Past", Os::Linux), None);
+    }
+
+    #[test]
+    fn game_boy_core_row_names_the_console() {
+        let patch = PatchInfo {
+            game: "Pokemon Red and Blue".into(),
+            player_name: "Red".into(),
+            server: "archipelago.gg:38281".into(),
+            base_checksum: String::new(),
+            base_checksums: vec![],
+            result_file_ending: String::new(),
+        };
+        let items = play_checklist(&patch, &PlaySetup::default(), Os::MacOs);
+        let core = items.iter().find(|i| i.row == ChecklistRow::Core).unwrap();
+        assert_eq!(
+            core.detail,
+            "The part of RetroArch that plays Game Boy games."
+        );
     }
 }

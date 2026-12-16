@@ -369,6 +369,37 @@ export const states: State[] = [
       await p.getByRole("button", { name: "Allow and continue" }).click();
       await expect(p.getByRole("progressbar", { name: "Copying files" })).toBeVisible();
     } },
+  // rom-onboarding: a ROM game's set-up stages, and the question to download RetroArch first.
+  { name: "starting-retroarch-ask", query: "screen=solo&scenario=romNoRetroArch",
+    reach: async (p) => {
+      await soloStart(p, "Pokemon Emerald");
+      await expect(p.getByRole("button", { name: "Download and continue" })).toBeVisible();
+    } },
+  { name: "starting-retroarch-download", query: "screen=solo&scenario=romNoRetroArch&hold=raDownload",
+    reach: async (p) => {
+      await soloStart(p, "Pokemon Emerald");
+      await p.getByRole("button", { name: "Download and continue" }).click();
+      await expect(p.getByRole("progressbar", { name: "Downloading RetroArch 1.22.2" })).toBeVisible();
+    } },
+  { name: "starting-core-install", query: "screen=solo&scenario=romNoRetroArch&hold=coreInstall",
+    reach: async (p) => {
+      await soloStart(p, "Pokemon Emerald");
+      await p.getByRole("button", { name: "Download and continue" }).click();
+      await expect(p.getByRole("progressbar", { name: "Installing mGBA" })).toBeVisible();
+    } },
+  // rom-onboarding: romPatch makes Pokemon Emerald ROM-ready, as the other ROM scenarios do.
+  { name: "starting-rom-patch", query: "screen=solo&scenario=romPatch&hold=romPatch",
+    reach: async (p) => {
+      await soloStart(p, "Pokemon Emerald");
+      await expect(p.getByRole("progressbar", { name: "Patching your ROM" })).toBeVisible();
+    } },
+  { name: "starting-retroarch-failed", query: "screen=solo&scenario=romDownloadFails",
+    reach: async (p) => {
+      await soloStart(p, "Pokemon Emerald");
+      await p.getByRole("button", { name: "Download and continue" }).click();
+      await expect(p.getByText("pallago couldn't download RetroArch.")).toBeVisible();
+      await expect(p.getByRole("button", { name: "Try again" })).toBeVisible();
+    } },
   { name: "starting-failed", query: "screen=solo&scenario=startFail",
     reach: async (p) => { await soloStart(p); await expect(p.getByRole("button", { name: "Try again" })).toBeVisible(); } },
   { name: "starting-folder", query: "screen=solo&scenario=startNotFound",

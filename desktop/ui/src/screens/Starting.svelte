@@ -46,7 +46,8 @@
   // runfix-progress: a stage shows only while the set-up step runs and no question is open; the download
   // before "Allow and continue" would otherwise stay on screen while pallago waits for the answer.
   const settingUp = $derived(view?.steps.some((s) => s.step === "setUp" && s.state.kind === "running") === true && !view?.ask);
-  const stage = $derived(settingUp && recipeId ? stages[recipeId] ?? null : null);
+  // rom-onboarding: a ROM game's stage comes on the view itself; a recipe's comes from its own events.
+  const stage = $derived(settingUp ? (view?.setup ?? (recipeId ? stages[recipeId] ?? null : null)) : null);
   $effect(() => { if (!settingUp) stages = {}; });
 
   onMount(() => {
@@ -306,7 +307,7 @@
           <button class="plain small muted" onclick={() => answer(false)}>Not now</button>
         </div>
       </div>
-    {:else}
+    {:else if ask.kind === "allow"}
       {@const plan = ask.plan}
       <div class="ask" role="group" aria-label="pallago needs to add files to your {game} folder.">
         <b>pallago needs to add files to your {game} folder.</b>
@@ -323,6 +324,20 @@
         </details>
         <div class="row">
           <button class="accent-button" onclick={() => answer(true)}>Allow and continue</button>
+          <button class="plain small muted" onclick={() => answer(false)}>Not now</button>
+        </div>
+      </div>
+    {:else if ask.kind === "installRetroArch"}
+      <!-- rom-onboarding: no RetroArch on this computer; pallago downloads the official build after this OK. -->
+      <div class="ask" role="group" aria-label="pallago needs RetroArch to run {game}.">
+        <b>pallago needs RetroArch to run {game}.</b>
+        <p class="small muted">RetroArch is the free emulator that plays the game. pallago downloads the official RetroArch {ask.version} ({Math.round(ask.size / 1048576)} MB) and keeps it in its own folder. If you install RetroArch yourself later, pallago uses yours.</p>
+        <details class="files">
+          <summary>Where it goes</summary>
+          <p class="small muted">{ask.folder}</p>
+        </details>
+        <div class="row">
+          <button class="accent-button" onclick={() => answer(true)}>Download and continue</button>
           <button class="plain small muted" onclick={() => answer(false)}>Not now</button>
         </div>
       </div>

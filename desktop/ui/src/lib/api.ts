@@ -859,7 +859,9 @@ export interface StartStepView {
 }
 
 /** A question the start waits on; `gameAnswer` answers it. */
-export type StartAsk = { kind: "replace"; message: string } | { kind: "allow"; plan: RecipePlan };
+// rom-onboarding: installRetroArch asks before pallago downloads RetroArch for a ROM game; size is in bytes.
+export type StartAsk = { kind: "replace"; message: string } | { kind: "allow"; plan: RecipePlan }
+  | { kind: "installRetroArch"; version: string; size: number; folder: string };
 
 /** The Archipelago terms and values, shown only under Details. */
 export interface GameDetails {
@@ -899,4 +901,6 @@ export interface StartView {
   // runfix-flow:
   /** Online, set up and the tracker is in the game; gameLaunch starts it. Stays true after launch. */
   ready: boolean;
+  // rom-onboarding: the ROM game's set-up stage while the set-up step runs, else null.
+  setup: RecipeProgress | null;
 }

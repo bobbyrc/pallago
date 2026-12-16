@@ -1037,6 +1037,9 @@ pub enum StartAsk {
     Replace { message: String },
     /// Setting the PC game up changes its folder: allow this plan?
     Allow { plan: RecipePlan },
+    // rom-onboarding:
+    /// No RetroArch on this computer: may pallago download the official build into `folder`?
+    InstallRetroArch { version: String, size: u64, folder: String },
 }
 
 /// The Archipelago terms and values, shown only under Details.
@@ -1087,6 +1090,9 @@ pub struct StartView {
     // runfix-flow:
     /// Online, set up and the tracker is in the game: `game_launch` starts it. Stays true after launch.
     pub ready: bool,
+    // rom-onboarding:
+    /// The ROM game's set-up stage while the set-up step runs, else None.
+    pub setup: Option<RecipeProgress>,
 }
 
 #[cfg(test)]
@@ -1116,6 +1122,36 @@ mod tests {
             serde_json::to_value(&goal).unwrap(),
             json!({"kind": "moment", "value": {"kind": "goal", "game": "Pokemon Emerald", "slotName": "Bridge", "checks": 3, "total": 4, "itemsSent": 2}})
         );
+    }
+
+    // rom-onboarding:
+    #[test]
+    fn install_retroarch_ask_and_setup_stage_serialize() {
+        let ask = StartAsk::InstallRetroArch {
+            version: "1.22.2".into(),
+            size: 179_361_448,
+            folder: "/data/retroarch".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&ask).unwrap(),
+            json!({"kind": "installRetroArch", "version": "1.22.2", "size": 179361448, "folder": "/data/retroarch"})
+        );
+        let view = StartView {
+            game_id: "g".into(),
+            game: "Pokemon Emerald".into(),
+            steps: Vec::new(),
+            ask: None,
+            running: true,
+            done: false,
+            details: None,
+            in_game: None,
+            invite: None,
+            friend_files: Vec::new(),
+            ready: false,
+            setup: None,
+        };
+        let value = serde_json::to_value(&view).unwrap();
+        assert_eq!(value["setup"], Value::Null);
     }
 }
 // twitch:

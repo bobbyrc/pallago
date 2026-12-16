@@ -698,7 +698,7 @@ describe("Play with friends", () => {
 describe("Starting set-up progress", () => {
   const stepView = (setUp: StepState["kind"]): StartView => ({
     gameId: "g1", game: "Stardew Valley", running: true, done: false, ask: null, details: null, inGame: null,
-    invite: null, friendFiles: [], ready: false,
+    invite: null, friendFiles: [], ready: false, setup: null,
     steps: [{ step: "setUp", title: "Setting up Stardew Valley", detail: "", state: { kind: setUp } as StepState, fix: null }],
   });
   function mount() {

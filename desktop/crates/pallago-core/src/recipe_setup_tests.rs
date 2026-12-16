@@ -817,7 +817,10 @@ async fn downloads_are_checked_and_cached() {
     let error = fetch_downloads(fetch.as_ref(), &recipe, &names, &folders.cache)
         .await
         .unwrap_err();
-    assert!(error.contains("Couldn't reach GitHub"), "{error}");
+    assert!(
+        error.contains("Couldn't reach the download server"),
+        "{error}"
+    );
     // The right bytes are kept by their SHA-256 and not fetched again.
     fetch.answer(&url, 200, mod_zip());
     let got = fetch_downloads(fetch.as_ref(), &recipe, &names, &folders.cache)
