@@ -16,7 +16,6 @@ import argparse
 import asyncio
 import contextlib
 import json
-import socket
 
 from ra_bizhawk_bridge import RetroArch, RetroArchError, parse_read, parse_status
 
@@ -269,12 +268,7 @@ class Shim:
 async def serve(rom_path: str, retroarch_port: int = 55355, port: int = 28922) -> None:
     with open(rom_path, "rb") as f:
         rom = f.read()
-    ra = RetroArch("127.0.0.1", retroarch_port)
-    ra.sock.close()  # the shared class binds every interface; a loopback-bound socket can't receive datagrams from other hosts
-    ra.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    ra.sock.setblocking(False)
-    ra.sock.bind(("127.0.0.1", 0))
-    shim = Shim(ra, rom)
+    shim = Shim(RetroArch("127.0.0.1", retroarch_port), rom)
     server = await asyncio.start_server(shim.serve_client, "127.0.0.1", port)  # raises OSError if the port is taken
     print(f"shim: listening on 127.0.0.1:{port}, RetroArch at 127.0.0.1:{retroarch_port}")
     items_task = asyncio.create_task(shim.item_loop())  # one task for the shim's lifetime, whichever client is connected
