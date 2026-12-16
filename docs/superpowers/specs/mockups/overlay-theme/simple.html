@@ -35,10 +35,10 @@
   /* ---------- Cards: every card the same size, two lines ---------- */
   .cards { display: flex; flex-direction: column; gap: 6px; width: 440px; }
   .card { display: grid; grid-template-columns: 22px minmax(0, 1fr); column-gap: 10px; align-items: center;
-    box-sizing: border-box; width: 440px; height: 52px; padding: 0 14px; background: var(--surface); color: var(--text); border-radius: 10px; }
-  .card .sym { grid-row: 1 / 3; justify-self: center; color: var(--dim); }
+    box-sizing: border-box; width: 440px; height: 40px; padding: 0 14px; background: var(--surface); color: var(--text); border-radius: 10px; }
+  .card .sym { justify-self: center; color: var(--dim); }
   .card .top, .card .where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .card .top { display: flex; gap: 5px; font-size: 15px; line-height: 19px; }
+  .card .top { display: flex; gap: 6px; font-size: 16px; line-height: 20px; }
   .card .item { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .card .who { flex: none; }
   .card .item { font-weight: 600; }
@@ -93,7 +93,7 @@ const dir = q.get("dir") || "cards";
 const bg = q.get("bg") || "busy";
 document.getElementById("frame").className = "v-" + dir;
 document.getElementById("label").textContent =
-  { cards: "1 · Equal cards with a gap (recommended)", rows: "2 · Equal rows in one panel" }[dir] + " — " + (bg === "busy" ? "busy scene" : "dark scene");
+  { cards: "Simple, as approved", rows: "2 · Equal rows in one panel" }[dir] + " — " + (bg === "busy" ? "busy scene" : "dark scene");
 
 // ---------- Game scene stand-ins ----------
 let seed = bg === "busy" ? 7 : 11;
@@ -159,7 +159,7 @@ const cards = [
 ];
 const size = { progression: 18, useful: 16, filler: 10, trap: 16 };
 document.getElementById("cards").innerHTML = `<div class="cards">${cards.map(([item, kind, who, where]) =>
-  `<div class="card ${kind}">${sym(kind, size[kind])}<div class="top"><span class="item">${item}</span> <span class="who">${who}</span></div><div class="where">${where}</div></div>`).join("")}</div>`;
+  `<div class="card ${kind}">${sym(kind, size[kind])}<div class="top"><span class="item">${item}</span> <span class="who">${who}</span></div></div>`).join("")}</div>`;
 
 document.getElementById("stuck").innerHTML = `<div class="states">
   <div class="meter"><div class="big">Stuck for 4:12</div><div class="small">Waiting on <b>Hookshot</b> (Mara) · <b>Bow</b> (Alex)</div></div>
