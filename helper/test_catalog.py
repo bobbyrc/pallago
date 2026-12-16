@@ -233,5 +233,23 @@ class Write(unittest.TestCase):
             catalog.run(["bogus"], io.StringIO())
 
 
+# library-frontend:
+class LibraryArt(unittest.TestCase):
+    def test_library_art_lists_exactly_the_catalog_roms(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+            env.update(SKIP_REQUIREMENTS_UPDATE="1", PYTHONPATH=os.getcwd(), PALLAGO_AP_USER_DIR=d)
+            run = subprocess.run([sys.executable, os.path.join(HELPER, "catalog.py"), "roms"],
+                                 capture_output=True, text=True, env=env, timeout=300)
+        self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+        reply = json.loads(run.stdout)
+        art = os.path.join(HELPER, "..", "desktop", "crates", "pallago-core", "data", "library-art.json")
+        with open(art, encoding="utf-8") as f:
+            names = json.load(f)
+        self.assertEqual(sorted({g["game"] for g in reply["games"]}), sorted(names),
+                         "library-art.json must list exactly the catalog's ROM games: "
+                         "add a new game with its libretro-thumbnails name, or null for no art")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -10,6 +10,8 @@ import type {
   OverlayView,
   // recipes:
   RecipeProgress, RecipeRemoval, RecipeRow, RecipeView,
+  // library-frontend:
+  Platform,
   // polish:
   Moment,
   // twitch:
@@ -522,6 +524,15 @@ export class Fake {
         await fake.wait(1, "scan");
         fake.libraryView = { ...fake.libraryView, scanning: false };
         fake.emit({ kind: "library", value: fake.libraryView });
+      },
+      // library-frontend: hold=art keeps a cover loading; libraryArtFail has none; other platforms and SMZ3 have none.
+      async libraryArt(game) {
+        fake.record("libraryArt", [game]);
+        if (fake.hold === "art") return new Promise<string | null>(() => {});
+        const platform = fake.libraryView.games.find((g) => g.name === game)?.platform ?? (game === "Stardew Valley" ? "pc" : "other");
+        const style = ART[platform];
+        if (fake.scenario === "libraryArtFail" || game === "SMZ3" || !style) return null;
+        return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(coverSvg(game, style));
       },
       // community: the list loads in one step (hold=list keeps it loading); an install takes one (hold=install).
       async community() {
@@ -1391,11 +1402,70 @@ const LIBRARY_GAMES: [string, string][] = [
   ["The Legend of Zelda", ".aptloz"], ["Yoshi's Island", ".apyi"], ["Yu-Gi-Oh! 2006", ".apygo06"],
 ];
 
-/** Scenarios: none (no folders), `libraryMixed`, `libraryPlay` (Emerald's patch remembered), `libraryUnrecognised`. */
+// library-frontend: the console each game runs on, by the ROM's ending; any other name is "other".
+const PLATFORM_OF: Record<string, Platform> = {
+  "A Link to the Past": "snes", "Castlevania - Circle of the Moon": "gba", "Castlevania 64": "n64",
+  "EarthBound": "snes", "Gauntlet Legends": "n64", "Kirby's Dream Land 3": "snes",
+  "Links Awakening DX": "gbc", "Lufia II Ancient Cave": "snes", "Mario & Luigi Superstar Saga": "gba",
+  "Mega Man 2": "nes", "Mega Man 3": "nes", "MegaMan Battle Network 3": "gba",
+  "Pokemon Emerald": "gba", "Pokemon Red and Blue": "gb", "SMZ3": "snes",
+  "Super Mario Land 2": "gb", "Super Mario World": "snes", "Super Metroid": "snes",
+  "The Legend of Zelda": "nes", "Yoshi's Island": "snes", "Yu-Gi-Oh! 2006": "gba",
+};
+
+// library-frontend: the generated covers' colours and the label printed at their top.
+const ART: Partial<Record<Platform, { from: string; to: string; label: string }>> = {
+  pc: { from: "#2f5d3a", to: "#7fb069", label: "PC" },
+  nes: { from: "#5b1f1f", to: "#c0392b", label: "NES" },
+  snes: { from: "#2c2a5e", to: "#7d6ed6", label: "SUPER NINTENDO" },
+  n64: { from: "#1d4d2b", to: "#3fa34d", label: "NINTENDO 64" },
+  gb: { from: "#3d4a1f", to: "#9bbc0f", label: "GAME BOY" },
+  gbc: { from: "#4a1f5e", to: "#b45fd6", label: "GAME BOY COLOR" },
+  gba: { from: "#1f3a5e", to: "#4f8fd6", label: "GAME BOY ADVANCE" },
+};
+
+/** A 300x400 cover: a gradient, the console at the top, the game's name on a white band at the bottom. */
+function coverSvg(game: string, style: { from: string; to: string; label: string }): string {
+  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  let lines = [game];
+  if (game.length > 18) {
+    // Split at the space nearest the middle, if there is one.
+    const mid = game.length / 2;
+    let best = -1;
+    for (let i = 0; i < game.length; i++) if (game[i] === " " && (best < 0 || Math.abs(i - mid) < Math.abs(best - mid))) best = i;
+    if (best >= 0) lines = [game.slice(0, best), game.slice(best + 1)];
+  }
+  const names = lines.map((line, i) => `<text x="150" y="${lines.length === 1 ? 346 : 325 + i * 26}" text-anchor="middle" font-family="sans-serif" font-weight="700" font-size="22" fill="#222">${esc(line)}</text>`).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400">`
+    + `<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${style.from}"/><stop offset="1" stop-color="${style.to}"/></linearGradient></defs>`
+    + `<rect width="300" height="400" fill="url(#g)"/>`
+    + `<text x="150" y="40" text-anchor="middle" font-family="sans-serif" font-size="16" letter-spacing="2" fill="#fff">${esc(style.label)}</text>`
+    + `<rect x="18" y="300" width="264" height="76" rx="10" fill="#fff" opacity="0.92"/>`
+    + names + `</svg>`;
+}
+
+// library-frontend: the 379 games `libraryLong` adds, names and states cycled so every kind shows.
+function longGames(): LibraryGame[] {
+  const words = ["Star Quest", "Dungeon Run", "Sky Racer", "Puzzle Tower", "Ghost Manor", "Robot Rally", "Ocean Dive", "Castle Siege"];
+  const platforms: Platform[] = ["nes", "snes", "n64", "gb", "gbc", "gba"];
+  return Array.from({ length: 379 }, (_, i) => {
+    const n = i + 1;
+    const name = `${words[i % words.length]} ${n}`;
+    const rom: LibraryFile | null = n % 7 === 0 ? { path: `/home/player/ROMs/Long/${name}.rom`, entry: null, note: null } : null;
+    return {
+      name, checkable: true, rom, playReady: rom !== null, patch: null, patchFileEndings: [`.ap${platforms[i % platforms.length]}`],
+      playSupported: n % 7 === 0 || n % 5 === 0, platform: platforms[i % platforms.length],
+    };
+  });
+}
+
+/** Scenarios: none (no folders), `libraryMixed`, `libraryPlay` (Emerald's patch remembered), `libraryUnrecognised`,
+ *  `libraryArtFail` (libraryMixed, with no cover art), `libraryLong` (libraryMixed plus 379 more games, 400 in all). */
 function initialLibrary(scenario: string): LibraryView {
   const games: LibraryGame[] = LIBRARY_GAMES.map(([name, ending]) => ({
     name, checkable: true, rom: null, playReady: false, patch: null, patchFileEndings: [ending],
     playSupported: name === "Pokemon Emerald",
+    platform: PLATFORM_OF[name] ?? "other",   // library-frontend
   }));
   const view: LibraryView = { folders: [], scanning: false, games, error: null, unrecognised: [], unrecognisedCount: 0 };
   if (!scenario.startsWith("library")) return view;
@@ -1411,11 +1481,19 @@ function initialLibrary(scenario: string): LibraryView {
     game.playReady = game.name === "Pokemon Emerald";
     if (game.playReady && scenario === "libraryPlay") game.patch = "/home/player/Downloads/AP_12345_P1_Bridge.apemerald";
   }
+  // library-frontend: Red and Blue is playable with no ROM here; Yu-Gi-Oh! 2006 has no checksum, so no file matches.
+  games.find((g) => g.name === "Pokemon Red and Blue")!.playSupported = true;
+  games.find((g) => g.name === "Yu-Gi-Oh! 2006")!.checkable = false;
   const unrecognised = scenario === "libraryUnrecognised"
     ? Array.from({ length: 120 }, (_, i) => file(`/Volumes/Backup/Games/Unsorted/Homebrew ${String(i + 1).padStart(3, "0")}.gba`))
     : [file("/home/player/ROMs/SNES/Chrono Trigger (USA).sfc"), file("/Volumes/Backup/Games/SNES.zip", "Chrono Trigger (Japan).sfc")];
   view.unrecognised = unrecognised.slice(0, 100);
   view.unrecognisedCount = unrecognised.length;
+  // library-frontend: libraryLong adds the generated games, kept in the same alphabetical order.
+  if (scenario === "libraryLong") {
+    games.push(...longGames());
+    games.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+  }
   return view;
 }
 

@@ -234,13 +234,32 @@ export const states: State[] = [
   { name: "library-scanning", query: "screen=library&scenario=libraryMixed&hold=scan",
     reach: (p) => expect(p.getByText("Looking for ROMs…")).toBeVisible() },
   { name: "library-mixed", query: "screen=library&scenario=libraryMixed",
-    reach: (p) => expect(p.getByText(/^Found 3 ROMs/)).toBeVisible() },
-  { name: "library-play", query: "screen=library&scenario=libraryPlay",
-    reach: async (p) => { await expect(p.getByText(/^Found 3 ROMs/)).toBeVisible(); await p.getByRole("button", { name: "Play Pokemon Emerald" }).scrollIntoViewIfNeeded(); } },
-  { name: "library-unrecognised", query: "screen=library&scenario=libraryUnrecognised",
-    reach: async (p) => { await expect(p.getByText(/^Found 3 ROMs/)).toBeVisible(); await p.getByText("and 20 more").scrollIntoViewIfNeeded(); } },
-  { name: "library-zip", query: "screen=library&scenario=libraryMixed",
-    reach: async (p) => { await expect(p.getByText(/^Found 3 ROMs/)).toBeVisible(); await p.getByText(/in SNES\.zip · header removed/).scrollIntoViewIfNeeded(); } },
+    reach: async (p) => { await expect(p.getByRole("button", { name: /^Pokemon Emerald/ })).toBeVisible(); await expect(p.getByRole("button", { name: /^Stardew Valley/ })).toBeVisible(); } },
+  { name: "library-filtered", query: "screen=library&scenario=libraryMixed",
+    reach: async (p) => {
+      await p.getByRole("navigation", { name: "Platforms" }).getByRole("button", { name: /^Game Boy Advance/ }).click();
+      await p.getByText("Ready to play", { exact: true }).click();
+      await expect(p.getByRole("button", { name: /^Pokemon Emerald/ })).toBeVisible();
+      await expect(p.getByRole("button", { name: /^Castlevania - Circle of the Moon/ })).toHaveCount(0);
+    } },
+  { name: "library-search-empty", query: "screen=library&scenario=libraryMixed",
+    reach: async (p) => { await p.getByRole("searchbox", { name: "Search games" }).fill("zelda ocarina"); await expect(p.getByText(/No games match/)).toBeVisible(); } },
+  { name: "library-detail-rom", query: "screen=library&scenario=libraryPlay",
+    reach: async (p) => {
+      await p.getByRole("button", { name: /^Pokemon Emerald/ }).click();
+      await expect(p.getByRole("dialog", { name: "Pokemon Emerald" })).toBeVisible();
+      await expect(p.getByRole("button", { name: "Choose another patch…" })).toBeVisible();
+    } },
+  { name: "library-detail-zip", query: "screen=library&scenario=libraryMixed",
+    reach: async (p) => { await p.getByRole("button", { name: /^Super Metroid/ }).click(); await expect(p.getByText(/in SNES\.zip · header removed/)).toBeVisible(); } },
+  { name: "library-art-loading", query: "screen=library&scenario=libraryMixed&hold=art",
+    reach: (p) => expect(p.getByRole("button", { name: /^Pokemon Emerald/ })).toBeVisible() },
+  { name: "library-art-failed", query: "screen=library&scenario=libraryArtFail",
+    reach: (p) => expect(p.getByRole("button", { name: /^Pokemon Emerald/ })).toBeVisible() },
+  { name: "library-long", query: "screen=library&scenario=libraryLong",
+    reach: async (p) => { await expect(p.locator(".game-card")).toHaveCount(401); await p.locator(".shelves").evaluate((el) => el.scrollTo(0, 3000)); } },
+  { name: "library-folders", query: "screen=library&scenario=libraryUnrecognised",
+    reach: async (p) => { await p.getByRole("button", { name: /^ROM folders/ }).click(); await p.getByText("and 20 more").scrollIntoViewIfNeeded(); await expect(p.getByText("and 20 more")).toBeVisible(); } },
 
   // community:
   { name: "community-list", query: "screen=community&scenario=community",
@@ -438,7 +457,7 @@ export const states: State[] = [
 
   // recipes:
   { name: "library-pc-games", query: "screen=library&scenario=recipeReady",
-    reach: async (p) => { await p.getByRole("button", { name: "Play Stardew Valley" }).scrollIntoViewIfNeeded(); await expect(p.getByRole("button", { name: "Play Stardew Valley" })).toBeVisible(); } },
+    reach: async (p) => { await p.getByRole("button", { name: /^Stardew Valley/ }).click(); await expect(p.getByRole("button", { name: "Play Stardew Valley" })).toBeVisible(); } },
   { name: "recipe-not-found", query: "screen=recipe&scenario=recipeNotFound",
     reach: (p) => expect(p.getByRole("button", { name: "Choose folder…" })).toBeVisible() },
   { name: "recipe-found", query: "screen=recipe",
@@ -543,7 +562,7 @@ export const states: State[] = [
     } },
   // polish-library: the longest names these screens show, for the geometry check at the smallest window.
   { name: "library-long-names", query: "screen=library&scenario=longNames",
-    reach: async (p) => { await expect(p.getByText(/^Found 3 ROMs/)).toBeVisible(); await p.getByRole("button", { name: "Play Pokemon Emerald" }).scrollIntoViewIfNeeded(); } },
+    reach: async (p) => { await p.getByRole("button", { name: /^Pokemon Emerald/ }).click(); await expect(p.getByRole("button", { name: "Choose another patch…" })).toBeVisible(); } },
   { name: "community-long-names", query: "screen=community&scenario=longNames",
     reach: (p) => expect(p.getByRole("button", { name: "Remove Ship of Harkinian: The Legend of Zelda Ocarina of Time" })).toBeVisible() },
   // twitch-screen: one state per Twitch fake scenario.

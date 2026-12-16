@@ -12,6 +12,8 @@ pub mod data_folder;
 pub mod helper;
 pub mod host;
 pub mod library;
+// library-frontend:
+pub mod library_art;
 pub mod packets;
 pub mod platform;
 pub mod play_checklist;

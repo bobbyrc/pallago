@@ -85,6 +85,8 @@ function tauriBackend(): Backend {
     libraryAddFolder: (path) => c("libraryAddFolder", { path }),
     libraryRemoveFolder: (path) => c("libraryRemoveFolder", { path }),
     libraryRescan: () => c("libraryRescan"),
+    // library-frontend:
+    libraryArt: (game) => c("libraryArt", { game }),
     // community:
     community: () => c("community"),
     communityRetry: () => c("communityRetry"),

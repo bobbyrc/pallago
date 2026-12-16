@@ -451,6 +451,9 @@ pub struct LibraryGame {
     pub patch_file_endings: Vec<String>,
     /// Play can start this game (play_checklist `supported_game`), ROM or not.
     pub play_supported: bool,
+    // library-frontend:
+    /// The console, from the ROM's file ending.
+    pub platform: Platform,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -468,6 +471,12 @@ pub struct LibraryView {
     /// All of them, counting those past the first 100.
     pub unrecognised_count: usize,
 }
+
+// library-frontend:
+/// The console a game runs on, or PC; picks the Library shelf, the art source and the fallback tile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Platform { Pc, Nes, Snes, N64, Gb, Gbc, Gba, Other }
 
 // community:
 // ---------- Community games ----------
@@ -614,6 +623,9 @@ pub trait Backend {
     async fn library_remove_folder(&self, path: String);
     /// Scans the folders again. Asked while a scan runs, it returns at once and that scan runs once more.
     async fn library_rescan(&self);
+    // library-frontend:
+    /// The cover for a ROM or PC game in the Library, as a data: URL; None shows the fallback tile.
+    async fn library_art(&self, game: String) -> Option<String>;
 
     // community: State also arrives as `Event::Community`.
     /// Starts loading the community list and checking the installed worlds when not done yet.

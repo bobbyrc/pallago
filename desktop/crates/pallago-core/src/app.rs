@@ -70,6 +70,9 @@ pub struct Deps {
     pub host_start_deadline: Duration,
     pub link_timeout: Duration,
     pub join_timeout: Duration,
+    // library-frontend:
+    /// Downloads box art; the real one follows no redirects off GitHub's hosts and stops at MAX_ART.
+    pub art_fetch: Arc<dyn crate::seams::Fetch>,
     // community:
     /// Fetches the community list and downloads worlds; the real one allows GitHub's hosts only.
     pub community_fetch: Arc<dyn crate::seams::Fetch>,
@@ -108,6 +111,10 @@ impl Deps {
             host_start_deadline: Duration::from_secs(120),
             link_timeout: LINK_TIMEOUT,
             join_timeout: Duration::from_secs(30),
+            // library-frontend:
+            art_fetch: Arc::new(crate::community::CommunityFetch::with_limit(
+                crate::library_art::MAX_ART as u64,
+            )),
             community_fetch: Arc::new(crate::community::CommunityFetch::new()),
             recipe_fetch: Arc::new(crate::community::CommunityFetch::with_limit(
                 crate::recipe::MAX_RECIPE_DOWNLOAD,
@@ -162,6 +169,10 @@ struct Inner {
     // library:
     library_run: Option<CatalogRun>,
     library: Mutex<LibraryState>,
+    // library-frontend:
+    /// Caps the cover downloads running at once.
+    art_slots: tokio::sync::Semaphore,
+    art_fetch: Arc<dyn crate::seams::Fetch>,
     // community:
     community_fetch: Arc<dyn crate::seams::Fetch>,
     /// The bundled Archipelago's version; None without the helper.
@@ -258,6 +269,7 @@ impl App {
             host_start_deadline,
             link_timeout,
             join_timeout,
+            art_fetch,
             community_fetch,
             recipe_fetch,
             recipe_runner,
@@ -366,6 +378,9 @@ impl App {
                 supervisor,
                 library_run,
                 library: Mutex::new(LibraryState::default()),
+                // library-frontend:
+                art_slots: tokio::sync::Semaphore::new(4),
+                art_fetch,
                 community_fetch,
                 ap_version,
                 worlds_dir,
@@ -1180,6 +1195,18 @@ impl Backend for App {
         self.inner.library_rescan().await;
     }
 
+    // library-frontend:
+    async fn library_art(&self, game: String) -> Option<String> {
+        let url = self.inner.library_art_url(&game)?;
+        let _permit = self.inner.art_slots.acquire().await.ok()?;
+        crate::library_art::art(
+            &*self.inner.art_fetch,
+            &self.inner.data_dir.join("art"),
+            &url,
+        )
+        .await
+    }
+
     // community:
     async fn community(&self) -> api::CommunityView {
         community_start(&self.inner, false);
@@ -1786,6 +1813,28 @@ impl Inner {
             }
         }
         self.emit_library();
+    }
+
+    // library-frontend:
+    /// The cover's URL: a game in the scanned list is a ROM game; any other game comes from its
+    /// bundled recipe's Steam app.
+    fn library_art_url(&self, game: &str) -> Option<String> {
+        let platform = lock(&self.library)
+            .games
+            .iter()
+            .flatten()
+            .find(|g| g.game == game)
+            .map(|g| library::platform_of(&g.rom_file_ending));
+        match platform {
+            Some(platform) => crate::library_art::rom_art_url(game, platform),
+            None => self
+                .recipe_texts
+                .iter()
+                .filter_map(|text| crate::recipe::parse(text, self.os).ok())
+                .find(|recipe| recipe.game == game)?
+                .steam_app
+                .map(crate::library_art::steam_art_url),
+        }
     }
 }
 
@@ -2730,6 +2779,7 @@ mod tests {
                 host_start_deadline: Duration::from_secs(120),
                 link_timeout: Duration::from_secs(5),
                 join_timeout: Duration::from_secs(2),
+                art_fetch: self.fetch.clone(),
                 community_fetch: self.fetch.clone(),
                 recipe_fetch: self.fetch.clone(),
                 recipe_runner: self.recipe_runner.clone(),
@@ -3824,6 +3874,22 @@ mod tests {
         assert_eq!(view.games[0].rom, None);
         assert!(view.unrecognised.is_empty());
         assert!(rom.exists(), "the Library never touches a ROM");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // library-frontend:
+    #[tokio::test]
+    async fn library_art_for_a_pc_game_asks_for_its_steam_cover() {
+        let dir = temp_dir("library-art-steam");
+        let mut parts = Parts::new(&dir);
+        parts.recipes = vec![crate::recipe::BUNDLED[0].to_string()];
+        let sink = Recorder::new();
+        let app = new_app(&dir, None, &sink, &parts);
+        assert_eq!(app.library_art("Stardew Valley".into()).await, None);
+        assert_eq!(
+            parts.fetch.asked(),
+            vec![crate::library_art::steam_art_url(413150)]
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 
