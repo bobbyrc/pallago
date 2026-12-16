@@ -13,7 +13,9 @@ whole batch between two frames. A batch that guards a write additionally pauses 
 GET_STATUS sent right after PAUSE_TOGGLE can still say PLAYING and a frame still runs, but from the
 first reply that says PAUSED, memory stops changing (verified with a ROM that counts nonstop).
 
-Usage: python3 ra_bizhawk_bridge.py [--retroarch-port 55355]
+Usage: python3 ra_bizhawk_bridge.py [--retroarch-port 55355] [--rom patched.gb]
+The ROM domain comes from the --rom file when given, since RetroArch only maps the ROM banks the game
+has switched in (Game Boy); without it the ROM domain is read from RetroArch (GBA).
 """
 
 import argparse
@@ -26,16 +28,20 @@ SCRIPT_VERSION = 1
 BIZHAWK_PORTS = range(43055, 43060)
 
 # RetroArch GET_STATUS system id -> BizHawk emu.getsystemid()
-SYSTEMS = {"game_boy_advance": "GBA"}
+SYSTEMS = {"game_boy_advance": "GBA", "game_boy": "GB"}
 
 # (system, BizHawk domain) -> base address in the core's memory map (what READ_CORE_MEMORY addresses)
-# shortcut: GBA only, add GB/NES/N64 domains when porting those games.
+# shortcut: GBA and GB only, add NES/N64 domains when porting those games.
 DOMAINS = {
     ("GBA", "System Bus"): 0x0000_0000,
     ("GBA", "EWRAM"): 0x0200_0000,
     ("GBA", "IWRAM"): 0x0300_0000,
     ("GBA", "ROM"): 0x0800_0000,
     ("GBA", "SRAM"): 0x0E00_0000,
+    # shortcut: DMG WRAM only (one bank), all Pokemon Red and Blue uses; add banking for CGB games.
+    ("GB", "System Bus"): 0x0000,
+    ("GB", "WRAM"): 0xC000,
+    ("GB", "HRAM"): 0xFF80,
 }
 
 CHUNK = 1024  # bytes per READ/WRITE_CORE_MEMORY; RetroArch 1.22 + mGBA answers 2048, times out at 4096
@@ -112,15 +118,17 @@ def parse_read(reply: str, addr: int, n: int) -> bytes:
 
 
 class Bridge:
-    def __init__(self, ra: RetroArch):
+    def __init__(self, ra: RetroArch, rom: bytes | None = None):
         self.ra = ra
+        self.rom = rom  # the patched ROM file; when set, the ROM domain is served from it, not RetroArch
         self.system, self.crc = "", ""
 
     def plan(self, req: dict) -> dict:
         """Decodes one request into an op; a bad request becomes an ERROR response, not a dropped batch."""
         op = {"req": req, "type": req["type"]}
         try:
-            if op["type"] in ("READ", "GUARD", "WRITE"):
+            op["file"] = self.rom is not None and req.get("domain") == "ROM" and op["type"] in ("READ", "GUARD", "WRITE")
+            if op["type"] in ("READ", "GUARD", "WRITE") and not op["file"]:
                 key = (SYSTEMS.get(self.system), req["domain"])
                 if key not in DOMAINS:
                     raise ValueError(f"unsupported memory domain {req['domain']!r} on {self.system}")
@@ -132,13 +140,16 @@ class Bridge:
                 op["size"] = len(op["expected"])
             elif op["type"] == "WRITE":
                 op["data"] = base64.b64decode(req["value"])
+            if op["file"] and op["type"] in ("READ", "GUARD"):
+                # Past the end of the file reads as zeros, like unmapped RetroArch memory.
+                op["data"] = self.rom[req["address"]:req["address"] + op["size"]].ljust(op["size"], b"\0")
         except Exception as exc:
             op["err"] = str(exc)
         return op
 
     async def snapshot(self, ops: list[dict]) -> str:
-        """One frame: GET_STATUS plus every READ/GUARD read. Fills op["data"]; returns the run state."""
-        reads = [op for op in ops if op["type"] in ("READ", "GUARD") and "err" not in op]
+        """One frame: GET_STATUS plus every RAM READ/GUARD read. Fills op["data"]; returns the run state."""
+        reads = [op for op in ops if op["type"] in ("READ", "GUARD") and "err" not in op and not op["file"]]
         cmds = ["GET_STATUS"] + [f"READ_CORE_MEMORY {a:x} {n}" for op in reads for a, n in chunks(op["addr"], op["size"])]
         cmds += [f"SHOW_MSG {op['req']['message']}" for op in ops if op["type"] == "DISPLAY_MESSAGE"]
         replies = await self.ra.send(cmds)
@@ -198,8 +209,10 @@ class Bridge:
             if failed is not None:
                 res.append(failed)
                 continue
-            if op["type"] == "READ" and writes:
+            if op["type"] == "READ" and writes and not op["file"]:
                 op["err"] = "READ after WRITE in one batch is not supported by the RetroArch bridge"
+            if op["type"] == "WRITE" and op["file"]:
+                op["err"] = "ROM is read-only"
             r = self.respond(op)
             if op["type"] == "GUARD" and "err" not in op:
                 guarded = True
@@ -256,8 +269,13 @@ async def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--retroarch-host", default="127.0.0.1")
     ap.add_argument("--retroarch-port", type=int, default=55355)
+    ap.add_argument("--rom", help="the patched ROM file the core loaded; ROM reads come from it")
     args = ap.parse_args()
-    bridge = Bridge(RetroArch(args.retroarch_host, args.retroarch_port))
+    rom = None
+    if args.rom:
+        with open(args.rom, "rb") as f:
+            rom = f.read()
+    bridge = Bridge(RetroArch(args.retroarch_host, args.retroarch_port), rom)
     for port in BIZHAWK_PORTS:
         try:
             server = await asyncio.start_server(bridge.serve_client, "127.0.0.1", port)

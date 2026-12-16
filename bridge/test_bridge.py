@@ -9,6 +9,7 @@ import os
 import socket
 import unittest
 
+import make_test_rom
 import ra_bizhawk_bridge as rb
 
 
@@ -30,12 +31,14 @@ class FakeRetroArch(asyncio.DatagramProtocol):
         self.paused = False
         self.stale_status = False  # like RetroArch, the first GET_STATUS after a toggle shows the old state
         self.writes_while_running = 0
+        self.log = []  # every command received, in order
 
     def connection_made(self, transport):
         self.transport = transport
 
     def datagram_received(self, data, addr):
         cmd, *args = data.decode().split()
+        self.log.append(cmd)
         if cmd == "PAUSE_TOGGLE":
             self.paused, self.stale_status = not self.paused, True
             return
@@ -68,9 +71,9 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         loop = asyncio.get_running_loop()
         self.fake = FakeRetroArch()
         self.udp, _ = await loop.create_datagram_endpoint(lambda: self.fake, local_addr=("127.0.0.1", 0))
-        ra_port = self.udp.get_extra_info("sockname")[1]
+        self.ra_port = self.udp.get_extra_info("sockname")[1]
         self.server = await asyncio.start_server(
-            rb.Bridge(rb.RetroArch("127.0.0.1", ra_port)).serve_client, "127.0.0.1", 43055)
+            rb.Bridge(rb.RetroArch("127.0.0.1", self.ra_port)).serve_client, "127.0.0.1", 43055)
         self.ctx = self.bh.BizHawkContext()
         self.assertTrue(await self.bh.connect(self.ctx))
 
@@ -79,6 +82,16 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         self.server.close()
         await self.server.wait_closed()
         self.udp.close()
+
+    async def use_rom(self, rom: bytes | None):
+        """Restarts the bridge with a ROM file loaded, the way main() does with --rom."""
+        self.bh.disconnect(self.ctx)
+        self.server.close()
+        await self.server.wait_closed()
+        self.server = await asyncio.start_server(
+            rb.Bridge(rb.RetroArch("127.0.0.1", self.ra_port), rom).serve_client, "127.0.0.1", 43055)
+        self.ctx = self.bh.BizHawkContext()
+        self.assertTrue(await self.bh.connect(self.ctx))
 
     async def test_handshake(self):
         self.assertEqual(await self.bh.get_script_version(self.ctx), 1)
@@ -143,6 +156,55 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         self.fake.content = ""
         with self.assertRaises(self.bh.RequestFailedError):
             await self.bh.ping(self.ctx)
+
+    async def test_game_boy_system_and_wram(self):
+        self.fake.content = "game_boy,Test,crc32=1a2b3c4d"
+        await self.use_rom(None)
+        self.assertEqual(await self.bh.get_system(self.ctx), "GB")
+        self.fake.mem[0xC000 + 0x1A84:0xC000 + 0x1A86] = b"\x12\x34"
+        (data,) = await self.bh.read(self.ctx, [(0x1A84, 2, "WRAM")])
+        self.assertEqual(data, b"\x12\x34")
+        await self.bh.write(self.ctx, [(0x10, [5], "WRAM")])
+        self.assertEqual(self.fake.mem[0xC010], 5)
+
+    async def test_rom_from_file_is_read_without_retroarch(self):
+        self.fake.content = "game_boy,Test,crc32=1a2b3c4d"
+        rom = make_test_rom.gb_rom()
+        await self.use_rom(rom)
+        self.fake.log.clear()
+        (name,) = await self.bh.read(self.ctx, [(0xFFDB, 21, "ROM")])
+        self.assertEqual(name, b"ARCHIPELAGO-SEED-NAME")
+        self.assertNotIn("READ_CORE_MEMORY", self.fake.log)
+
+    async def test_rom_read_past_end_is_zeros(self):
+        self.fake.content = "game_boy,Test,crc32=1a2b3c4d"
+        rom = make_test_rom.gb_rom()
+        await self.use_rom(rom)
+        (data,) = await self.bh.read(self.ctx, [(0xFFF8, 16, "ROM")])
+        self.assertEqual(data, rom[0xFFF8:] + bytes(8))
+
+    async def test_rom_write_from_file_is_error_and_changes_nothing(self):
+        self.fake.content = "game_boy,Test,crc32=1a2b3c4d"
+        rom = make_test_rom.gb_rom()
+        await self.use_rom(rom)
+        self.fake.log.clear()
+        with self.assertRaises(ExceptionGroup):
+            await self.bh.write(self.ctx, [(0x134, [0x41], "ROM")])
+        self.assertNotIn("WRITE_CORE_MEMORY", self.fake.log)
+        (name,) = await self.bh.read(self.ctx, [(0x134, 11, "ROM")])
+        self.assertEqual(name, b"POKEMON RED")
+
+    async def test_guard_on_rom_file_gates_wram_write(self):
+        self.fake.content = "game_boy,Test,crc32=1a2b3c4d"
+        await self.use_rom(make_test_rom.gb_rom())
+        ok = await self.bh.guarded_write(self.ctx, [(0x20, [1, 2], "WRAM")],
+                                         [(0xFFDB, list(b"ARCHIPELAGO"), "ROM")])
+        self.assertTrue(ok)
+        self.assertEqual(self.fake.mem[0xC020:0xC022], b"\x01\x02")
+        ok = await self.bh.guarded_write(self.ctx, [(0x20, [9, 9], "WRAM")],
+                                         [(0xFFDB, list(b"NOPE"), "ROM")])
+        self.assertFalse(ok)
+        self.assertEqual(self.fake.mem[0xC020:0xC022], b"\x01\x02")  # untouched
 
 
 class UnreachableRetroArchTest(unittest.IsolatedAsyncioTestCase):
