@@ -820,14 +820,14 @@ async fn a_rom_game_with_no_retroarch_asks_once_then_is_ready() {
     let config = retroarch.arguments.iter().position(|a| a == "--config").unwrap();
     assert_eq!(
         retroarch.arguments[config + 1],
-        data.join("retroarch/retroarch.cfg").to_string_lossy()
+        data.join("retroarch").join("retroarch.cfg").to_string_lossy()
     );
     assert!(config < retroarch.arguments.iter().position(|a| a == "-L").unwrap());
     let bridge = configs
         .iter()
         .find(|c| c.arguments.iter().any(|a| a.ends_with("ra_bizhawk_bridge.py")))
         .unwrap();
-    let output = data.join("Games/AP_4711_P1_Bridge.gba");
+    let output = data.join("Games").join("AP_4711_P1_Bridge.gba");
     assert!(bridge
         .arguments
         .ends_with(&["--rom".to_string(), output.to_string_lossy().into_owned()]));
