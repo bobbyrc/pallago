@@ -622,7 +622,8 @@ mod tests {
                     );
                 if folder_like {
                     assert!(
-                        value.starts_with("/data/retroarch/"),
+                        // Path comparison, so Windows' `\` from join matches too.
+                        Path::new(value).starts_with(own) && Path::new(value) != own,
                         "{os:?} {key} = {value}"
                     );
                     seen.push(key.to_string());
