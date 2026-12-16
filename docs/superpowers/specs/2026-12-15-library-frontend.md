@@ -1,6 +1,6 @@
 # Library as an emulation front end
 
-Status: draft for approval, 2026-12-15. Stream: library-frontend.
+Status: approved 2026-12-15, with the owner's decisions recorded at the end. Stream: library-frontend.
 
 ## Intent
 
@@ -184,20 +184,16 @@ Screens:
 - Keyboard spec: Tab into the grid, arrows move, Enter opens the detail, Escape closes and focus
   returns to the card. Axe checks stay green.
 - `mise run test` green; I look at every new screenshot in light and dark myself.
-- Not verified without the owner: real downloads in the running app against the live hosts (I can
-  run `mise run app` here and watch covers arrive, which writes only to the dev data folder; that
-  is pallago's data folder on this Mac, so I'll ask first).
+- Live check (decision 4): the debug binary with `HOME` in a temp dir, covers downloading from the
+  live hosts into that temp dir's data folder.
 
-## Decisions for the owner
+## Decisions (approved 2026-12-15)
 
-1. **PC art shape.** Steam's portrait library capsule (600 × 900, same shape as box art) or the
-   header image the brief named (460 × 215, landscape, would be cropped or letterboxed in a 3:4
-   card). *Recommend portrait.*
-2. **Default status filter.** All, sorted ready first (shows the whole library, as the goal says),
-   or Ready to play. *Recommend All.*
-3. **Games pallago can't start yet** (most ROM games until rom-onboarding lands). Show them only
-   under All with a "Not in pallago yet" pill, or hide them unless searched. *Recommend show under
-   All*: the owner's goal is seeing everything available.
-4. **Running the real app once to watch covers download**, which writes cached covers into
-   pallago's data folder on this Mac (`~/Library/Application Support/pallago/art/`). *Recommend
-   yes*; the files are only cache and can be deleted.
+1. **PC art:** Steam's portrait library capsule, `library_600x900.jpg`, replacing the header
+   image the brief named.
+2. **Default status filter:** All, sorted ready first.
+3. **Games pallago can't start yet:** shown under All with a "Not in pallago yet" pill, driven only
+   by `play_supported`, so games rom-onboarding makes startable change with no Library edit.
+4. **Live check:** never against the real data folder. Build, launch the debug binary with `HOME`
+   set to a fresh temp dir, confirm the art cache lands there, stop that process by PID and delete
+   the dir. If the app can't run that way, the live check is skipped and reported as not verified.
