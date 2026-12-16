@@ -1,0 +1,196 @@
+<!doctype html>
+<!--
+  Mockup for docs/superpowers/specs/2026-12-16-overlay-theme.md: two variants of the "Simple" overlay
+  theme, all four widgets at their real canvas size on a 1920x1080 frame, over a busy or a dark game
+  scene. Open with ?dir=cards|rows&bg=busy|dark (defaults: cards, busy). The game scenes are
+  drawn here from random tiles; they stand in for gameplay and copy no real game.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Quiet overlay theme mockup</title>
+<style>
+  html, body { margin: 0; background: #111; }
+  #frame { position: relative; width: 1920px; height: 1080px; overflow: hidden; font-family: system-ui, sans-serif; }
+  #scene { position: absolute; inset: 0; }
+  .widget { position: absolute; }
+  .w-stuck { left: 40px; top: 40px; width: 380px; }
+  .w-map { right: 40px; top: 40px; width: 640px; height: 400px; }
+  .w-cards { left: 40px; bottom: 40px; width: 440px; height: 420px; outline: 1px dashed rgb(255 255 255 / 0.5); display: flex; flex-direction: column; justify-content: flex-end; }
+  .w-recap { right: 40px; bottom: 40px; width: 480px; height: 560px; display: flex; flex-direction: column; justify-content: flex-end; }
+  .label { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); padding: 4px 10px; border-radius: 6px;
+    background: #fff; color: #111; font: 600 14px system-ui, sans-serif; }
+  svg.sym { flex: none; }
+
+  /* ---------- Shared quiet palette ---------- */
+  :root {
+    --surface: rgb(16 18 22 / 0.78);
+    --text: #eceef1;
+    --dim: #b9bec6;
+    --gold: #f0d48a;
+    --coral: #e9a097;
+    --line: rgb(236 238 241 / 0.45);
+  }
+
+  /* ---------- Cards: every card the same size, two lines ---------- */
+  .cards { display: flex; flex-direction: column; gap: 6px; width: 440px; }
+  .card { display: grid; grid-template-columns: 22px minmax(0, 1fr); column-gap: 10px; align-items: center;
+    box-sizing: border-box; width: 440px; height: 40px; padding: 0 14px; background: var(--surface); color: var(--text); border-radius: 10px; }
+  .card .sym { justify-self: center; color: var(--dim); }
+  .card .top, .card .where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card .top { display: flex; gap: 6px; font-size: 16px; line-height: 20px; }
+  .card .item { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .card .who { flex: none; }
+  .card .item { font-weight: 600; }
+  .card .who { color: var(--dim); }
+  .card .where { font-size: 13px; line-height: 17px; color: var(--dim); }
+  .card.progression .sym, .card.progression .item { color: var(--gold); }
+  .card.trap .sym { color: var(--coral); }
+  .card.filler .item { font-weight: 400; }
+  /* Variant: rows of one shared panel */
+  .v-rows .cards { gap: 0; background: var(--surface); border-radius: 10px; overflow: hidden; }
+  .v-rows .card { background: none; border-radius: 0; }
+  .v-rows .card + .card { border-top: 1px solid rgb(236 238 241 / 0.12); }
+
+  /* ---------- Stuck meter: fixed 380 x 56, two lines in every state ---------- */
+  .meter { display: flex; flex-direction: column; justify-content: center; box-sizing: border-box; width: 380px; height: 56px;
+    padding: 0 14px; border-radius: 10px; background: var(--surface); color: var(--text); }
+  .meter > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .meter .big { font-size: 15px; line-height: 19px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .meter .small { font-size: 13px; line-height: 17px; color: var(--dim); }
+  .meter .small b { color: var(--text); font-weight: 600; }
+  .states { display: flex; flex-direction: column; gap: 8px; }
+  .states .note { font: 12px system-ui; color: #fff; text-shadow: 0 0 3px #000; }
+
+  /* ---------- Recap: fixed width, rows of fixed height ---------- */
+  .recap { box-sizing: border-box; width: 480px; padding: 12px 16px; border-radius: 10px; background: var(--surface); color: var(--text); }
+  .recap h1 { margin: 0 0 4px; font-size: 13px; line-height: 24px; font-weight: 600; color: var(--dim); }
+  .recap dl { margin: 0; display: grid; grid-template-columns: 150px minmax(0, 1fr); grid-auto-rows: 26px; align-items: center; font-size: 15px; }
+  .recap dt { color: var(--dim); }
+  .recap dd { margin: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Map text */
+  .map text { font-family: system-ui, sans-serif; }
+  .map .name { fill: var(--text); font-size: 14px; font-weight: 600; }
+  .map .game { fill: var(--dim); font-size: 12px; }
+  .map .latest { fill: var(--gold); font-size: 14px; font-weight: 600; }
+  .map .more { fill: var(--dim); font-size: 13px; }
+  .map text { paint-order: stroke; stroke: rgb(24 26 31); stroke-width: 4px; stroke-linejoin: round; }
+</style>
+</head>
+<body>
+<div id="frame">
+  <canvas id="scene" width="1920" height="1080"></canvas>
+  <div class="label" id="label"></div>
+  <div class="widget w-stuck" id="stuck"></div>
+  <div class="widget w-map" id="map"></div>
+  <div class="widget w-cards" id="cards"></div>
+  <div class="widget w-recap" id="recap"></div>
+</div>
+<script>
+const q = new URLSearchParams(location.search);
+const dir = q.get("dir") || "cards";
+const bg = q.get("bg") || "busy";
+document.getElementById("frame").className = "v-" + dir;
+document.getElementById("label").textContent =
+  { cards: "Simple, as approved", rows: "2 · Equal rows in one panel" }[dir] + " — " + (bg === "busy" ? "busy scene" : "dark scene");
+
+// ---------- Game scene stand-ins ----------
+let seed = bg === "busy" ? 7 : 11;
+const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const pick = (a) => a[Math.floor(rnd() * a.length)];
+const g = document.getElementById("scene").getContext("2d");
+const T = 48;
+if (bg === "busy") {
+  // Grass, a sand path, a lake, snow at the top-left, trees, flowers, a HUD: bright and noisy.
+  for (let y = 0; y < 1080; y += T) for (let x = 0; x < 1920; x += T) {
+    let c = pick(["#4caf50", "#5cbf5a", "#43a047", "#66bb6a"]);
+    if (y < 300 && x < 700) c = pick(["#f4f7fb", "#e6edf5", "#ffffff", "#dbe6f0"]);
+    if (Math.abs(y - 620 - Math.sin(x / 200) * 90) < 70) c = pick(["#e9d39a", "#f2dfaa", "#dcc283"]);
+    if ((x - 1500) ** 2 / 3 + (y - 820) ** 2 < 230 ** 2) c = pick(["#2f8fe0", "#3a9cef", "#2584d3"]);
+    if (y > 820 && x < 600) c = pick(["#fff3c4", "#ffe9a3", "#fdf6dc"]);
+    g.fillStyle = c; g.fillRect(x, y, T, T);
+    g.fillStyle = "rgb(255 255 255 / 0.18)"; g.fillRect(x + 6, y + 6, 8, 4);
+  }
+  for (let i = 0; i < 70; i++) {
+    const x = rnd() * 1920, y = rnd() * 1080, r = 20 + rnd() * 26;
+    g.fillStyle = "#1b5e20"; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+    g.fillStyle = "#2e7d32"; g.beginPath(); g.arc(x - r / 3, y - r / 3, r / 2, 0, 7); g.fill();
+  }
+  for (let i = 0; i < 400; i++) { g.fillStyle = pick(["#ff5252", "#ffeb3b", "#ffffff", "#e040fb", "#ff9800"]); g.fillRect(rnd() * 1920, rnd() * 1080, 6, 6); }
+  for (let i = 0; i < 80; i++) { g.fillStyle = "#ffffff"; g.fillRect(1300 + rnd() * 400, 620 + rnd() * 400, 18, 3); }
+  // A hero and a few creatures.
+  for (const [x, y, c] of [[960, 560, "#d32f2f"], [1180, 470, "#7e57c2"], [760, 700, "#ff7043"], [300, 520, "#8d6e63"]]) {
+    g.fillStyle = c; g.fillRect(x, y, 40, 48); g.fillStyle = "#ffe0b2"; g.fillRect(x + 8, y - 24, 24, 24);
+    g.fillStyle = "#000"; g.fillRect(x + 12, y - 16, 4, 4); g.fillRect(x + 24, y - 16, 4, 4);
+  }
+  // HUD: hearts and a rupee-style counter, bright on purpose.
+  for (let i = 0; i < 10; i++) { g.fillStyle = "#e53935"; g.fillRect(720 + i * 34, 24, 26, 22); g.fillStyle = "#ffcdd2"; g.fillRect(724 + i * 34, 27, 6, 5); }
+  g.fillStyle = "#fff"; g.font = "bold 34px monospace"; g.fillText("x 128", 1080, 50);
+} else {
+  // A dark dungeon: stone tiles, a few torches.
+  for (let y = 0; y < 1080; y += T) for (let x = 0; x < 1920; x += T) {
+    g.fillStyle = pick(["#1c1d22", "#22232a", "#191a1f", "#25262e", "#1f2026"]); g.fillRect(x, y, T, T);
+    g.fillStyle = "#121317"; g.fillRect(x, y, T, 2); g.fillRect(x, y, 2, T);
+  }
+  for (const [x, y] of [[520, 220], [1360, 540], [300, 880], [960, 300], [1700, 900]]) {
+    const grad = g.createRadialGradient(x, y, 4, x, y, 220);
+    grad.addColorStop(0, "rgb(255 170 60 / 0.55)"); grad.addColorStop(1, "rgb(255 170 60 / 0)");
+    g.fillStyle = grad; g.fillRect(x - 220, y - 220, 440, 440);
+    g.fillStyle = "#ffcc66"; g.fillRect(x - 6, y - 14, 12, 18);
+  }
+  g.fillStyle = "#6a6f7a"; g.fillRect(940, 600, 40, 48); g.fillStyle = "#c9b79c"; g.fillRect(948, 576, 24, 24);
+}
+
+// ---------- Widgets (the fake feed's data) ----------
+const SYM = {
+  progression: ["M12 1.8l3.1 6.6 7.2.8-5.4 4.9 1.5 7.1L12 17.6l-6.4 3.6 1.5-7.1-5.4-4.9 7.2-.8z", true],
+  useful: ["M6 3h12l4.5 6L12 21.5 1.5 9zM4.3 9h15.4M9 3l-1.6 6L12 21.5 16.6 9 15 3", false],
+  filler: ["M12 6.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11z", true],
+  trap: ["M12 2.5 23 21.5H1zM12 9.5v5.5M12 17.5v1", false],
+};
+const sym = (k, s) => `<svg class="sym" viewBox="0 0 24 24" width="${s}" height="${s}"><path d="${SYM[k][0]}" fill="${SYM[k][1] ? "currentColor" : "none"}" stroke="currentColor" stroke-width="${SYM[k][1] ? 0 : 2}" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+const cards = [
+  ["Hookshot", "progression", "from Mara", "A Link to the Past · Kakariko Well"],
+  ["Bomb Bag", "useful", "to Alex", "Pokemon Emerald · Deku Tree - Slingshot Chest"],
+  ["Rupees (5)", "filler", "from Sam", "Super Metroid · Brinstar - Missile"],
+  ["Ice Trap", "trap", "from Alex", "Pokemon Emerald · Petalburg Woods - Item"],
+  ["Progressive Hookshot Upgrade (Longshot)", "useful", "from Bartholomew", "The Legend of the Long Game Name · Gerudo Training Ground - Hidden Ice Poe Chest"],
+];
+const size = { progression: 18, useful: 16, filler: 10, trap: 16 };
+document.getElementById("cards").innerHTML = `<div class="cards">${cards.map(([item, kind, who, where]) =>
+  `<div class="card ${kind}">${sym(kind, size[kind])}<div class="top"><span class="item">${item}</span> <span class="who">${who}</span></div></div>`).join("")}</div>`;
+
+document.getElementById("stuck").innerHTML = `<div class="states">
+  <div class="meter"><div class="big">Stuck for 4:12</div><div class="small">Waiting on <b>Hookshot</b> (Mara) · <b>Bow</b> (Alex)</div></div>
+  <div class="note">The same meter in its other states:</div>
+  <div class="meter"><div class="big">12 checks in logic</div></div>
+  <div class="meter"><div class="big">112 of 273 checks done</div></div>
+  <div class="meter"><div class="big">Goal reached</div></div></div>`;
+
+document.getElementById("recap").innerHTML = `<section class="recap"><h1>Session recap</h1><dl>
+  <dt>Checks</dt><dd>48 → 112 of 273</dd><dt>Best gift</dt><dd>Hookshot from Mara</dd>
+  <dt>Longest stuck</dt><dd>23:00</dd><dt>Most items from</dt><dd>Mara (14)</dd><dt>Items sent out</dt><dd>12</dd></dl></section>
+  <section class="recap" style="margin-top: 10px"><h1>Session recap, with lines left out</h1><dl>
+  <dt>Checks</dt><dd>0 → 3 of 273</dd><dt>Items sent out</dt><dd>2</dd></dl></section>`;
+
+// Map: a small ring; voyages are thin straight lines (gold for progression), no travelling dots.
+const nodes = [["You", "Ocarina of Time", "41% · sent 12", true, false], ["Mara", "A Link to the Past", "sent 9"], ["Alex", "Pokemon Emerald", "sent 15"],
+  ["Sam", "Super Metroid", "sent 4"], ["Jun", "Hollow Knight", "done · sent 20", false, true]];
+const CX = 320, CY = 200, RX = 215, RY = 120;
+const at = nodes.map((_, i) => { const a = Math.PI / 2 + (i * 2 * Math.PI) / nodes.length; return [CX + RX * Math.cos(a), CY + RY * Math.sin(a)]; });
+const voy = [[1, 0, "progression"], [0, 2, "useful"], [3, 0, "filler"], [4, 3, "progression"]];
+const panel = `<rect x="0" y="0" width="640" height="400" rx="14" fill="rgb(16 18 22 / 0.78)"/>`;
+document.getElementById("map").innerHTML = `<svg class="map" viewBox="0 0 640 400" width="640" height="400">${panel}
+  <text x="${CX}" y="28" text-anchor="middle" class="latest">★ Jun → Sam · Morph Ball</text>
+  ${voy.map(([a, b, k]) => `<line x1="${at[a][0]}" y1="${at[a][1]}" x2="${at[b][0]}" y2="${at[b][1]}" stroke="${k === "progression" ? "var(--gold)" : "var(--line)"}" stroke-width="1.5"/>
+    <g transform="translate(${at[a][0] + (at[b][0] - at[a][0]) * 0.6 - 7} ${at[a][1] + (at[b][1] - at[a][1]) * 0.6 - 7})" style="color: ${k === "progression" ? "var(--gold)" : "var(--text)"}">
+      <circle cx="7" cy="7" r="10" fill="rgb(24 26 31)"/>${sym(k, 14)}</g>`).join("")}
+  ${nodes.map(([n, game, extra, own, done], i) => `
+    <circle cx="${at[i][0]}" cy="${at[i][1]}" r="${own ? 7 : 5}" fill="${own ? "var(--text)" : "var(--dim)"}" ${done ? 'fill-opacity="0.5"' : ""}/>
+    <text x="${at[i][0]}" y="${at[i][1] + 22}" text-anchor="middle" class="name">${done ? "✓ " : ""}${n}</text>
+    <text x="${at[i][0]}" y="${at[i][1] + 37}" text-anchor="middle" class="game">${game} · ${extra}</text>`).join("")}
+  <text x="626" y="388" text-anchor="end" class="more">+3 more</text></svg>`;
+</script>
+</body>
+</html>
