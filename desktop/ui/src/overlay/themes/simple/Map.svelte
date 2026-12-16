@@ -7,15 +7,16 @@
   let { nodes, more, voyages, latest, motion }: MapProps = $props();
 
   const W = 640, H = 400, CX = 320, CY = 205, RX = 220, RY = 125;
-  // Up to six players, neighbours on the ring are far enough apart for 200 px labels.
-  const LABEL = $derived(nodes.length <= 6 ? 200 : 96);
+  // Label width by crowding: neighbours on the ring stay clear of each other up to 20 players; past that only the streamer is named.
+  const crowded = $derived(nodes.length > 12);
+  const LABEL = $derived(nodes.length <= 6 ? 200 : crowded ? 56 : 96);
   const SYMBOL_COLOUR = { progression: "#f0d48a", trap: "#e9a097", useful: "#eceef1", filler: "#eceef1" };
   // The streamer first, at the bottom; the rest around the ring.
   const spots = $derived(new Map(nodes.map((n, i) => {
     const angle = Math.PI / 2 + (i * 2 * Math.PI) / Math.max(1, nodes.length);
     return [n.slot, { x: CX + RX * Math.cos(angle), y: CY + RY * Math.sin(angle) }];
   })));
-  const clampX = (x: number) => Math.min(W - 4 - LABEL / 2, Math.max(4 + LABEL / 2, x));
+  const clampX = (x: number, w: number) => Math.min(W - 4 - w / 2, Math.max(4 + w / 2, x));
 </script>
 
 {#if nodes.length}
@@ -43,12 +44,17 @@
       {/each}
     </svg>
 
+    <!-- Crowded, the streamer's two-line label sits lower to clear its neighbours' one-line labels. -->
     {#each nodes as node (node.slot)}
       {@const p = spots.get(node.slot)!}
-      <div class="label" style:left="{clampX(p.x)}px" style:top="{p.y + (node.own ? 10 : 8)}px" style:width="{LABEL}px">
-        <div class="name">{#if node.finished}<span class="done">✓</span> {/if}<span>{node.name}</span></div>
-        <div class="game">{[node.game, node.own && node.percent !== null ? `${node.percent}%` : null, node.finished ? "done" : null, node.sent ? `sent ${node.sent}` : null].filter(Boolean).join(" · ")}</div>
-      </div>
+      {#if nodes.length <= 20 || node.own}
+        <div class="label" style:left="{clampX(p.x, node.own && crowded ? 96 : LABEL)}px" style:top="{p.y + (node.own ? (crowded ? 18 : 10) : 8)}px" style:width="{node.own && crowded ? 96 : LABEL}px">
+          <div class="name">{#if node.finished}<span class="done">✓</span> {/if}<span>{node.name}</span></div>
+          {#if !crowded || node.own}
+            <div class="game">{[node.game, node.own && node.percent !== null ? `${node.percent}%` : null, node.finished ? "done" : null, node.sent ? `sent ${node.sent}` : null].filter(Boolean).join(" · ")}</div>
+          {/if}
+        </div>
+      {/if}
     {/each}
 
     {#if latest}<div class="latest">{`★ ${latest.sender} → ${latest.receiver} · ${latest.item}`}</div>{/if}

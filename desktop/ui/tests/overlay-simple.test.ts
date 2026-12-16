@@ -102,6 +102,44 @@ describe("simple map", () => {
     for (const label of labels) expect(label.style.width).toBe("96px");
   });
 
+  it("names everyone on one narrow line past twelve players, and only the streamer past twenty", () => {
+    const many = (count: number) => [you(), ...Array.from({ length: count - 1 }, (_, i) => node(i + 2, { name: `Player ${i}` }))];
+    const fifteen = render(Map, { motion: false, more: 0, voyages: [], latest: null, nodes: many(15) });
+    const labels = [...fifteen.container.querySelectorAll<HTMLElement>(".label")];
+    expect(labels).toHaveLength(15);
+    expect(labels.filter((l) => l.style.width === "56px")).toHaveLength(14);
+    expect(fifteen.container.querySelectorAll(".game")).toHaveLength(1);
+    expect(screen.getByText("Ocarina of Time · 41%")).toBeTruthy();
+    fifteen.unmount();
+    const thirty = render(Map, { motion: false, more: 0, voyages: [], latest: null, nodes: many(30) });
+    expect(thirty.container.querySelectorAll(".label")).toHaveLength(1);
+    expect(screen.getByText("You")).toBeTruthy();
+    expect(thirty.container.querySelectorAll("g.node")).toHaveLength(30);
+  });
+
+  it("never overlaps two labels, from 2 to 50 players", () => {
+    for (let count = 2; count <= 50; count++) {
+      const nodes = [you(), ...Array.from({ length: count - 1 }, (_, i) => node(i + 2, { name: `Player ${i}` }))];
+      const { container, unmount } = render(Map, { motion: false, more: 0, voyages: [], latest: null, nodes });
+      // Boxes in canvas pixels: each label is centred on its left, 16 px a line.
+      const boxes = [...container.querySelectorAll<HTMLElement>(".label")].map((l) => {
+        const x = parseFloat(l.style.left), y = parseFloat(l.style.top), w = parseFloat(l.style.width);
+        const h = 16 * l.children.length;
+        return { x0: x - w / 2, x1: x + w / 2, y0: y, y1: y + h };
+      });
+      for (const [i, a] of boxes.entries()) {
+        expect(a.x0, `${count} players`).toBeGreaterThanOrEqual(0);
+        expect(a.x1, `${count} players`).toBeLessThanOrEqual(640);
+        expect(a.y1, `${count} players`).toBeLessThanOrEqual(400);
+        for (const b of boxes.slice(i + 1)) {
+          const hit = a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+          expect(hit, `${count} players: labels overlap`).toBe(false);
+        }
+      }
+      unmount();
+    }
+  });
+
   it("marks the streamer's node while it pulses", () => {
     const { container } = render(Map, { motion: false, more: 0, voyages: [], latest: null, nodes: [you({ pulse: true }), node(2)] });
     expect(container.querySelector("g.node.pulse")).toBeTruthy();

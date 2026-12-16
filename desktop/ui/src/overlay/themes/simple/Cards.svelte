@@ -6,6 +6,7 @@
 
   let { cards, motion }: CardsProps = $props();
   const FIT = 9; // 9 cards of 40 px with 6 px gaps fill the 420 px canvas
+  // At nine cards a leaving card would fade above the newest nine and be cut by the canvas top, so it leaves at once.
   const shown = $derived(cards.slice(-FIT));
   const SIZE = { progression: 18, useful: 16, trap: 16, filler: 10 };
   const who = (c: Card) => c.role === "received" ? `from ${c.otherPlayer}` : c.role === "sent" ? `to ${c.otherPlayer}` : "found";
@@ -13,7 +14,7 @@
 
 <ul class="cards">
   {#each shown as card (card.id)}
-    <li class="card {card.kind}" transition:fade={{ duration: motion ? 200 : 0 }}>
+    <li class="card {card.kind}" in:fade={{ duration: motion ? 200 : 0 }} out:fade={{ duration: motion && cards.length < FIT ? 200 : 0 }}>
       <span class="symbol"><ItemSymbol kind={card.kind} size={SIZE[card.kind]} title /></span>
       <span class="item">{card.item}</span>
       <span class="who">{who(card)}</span>

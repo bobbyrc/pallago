@@ -106,7 +106,8 @@ Per widget, with every state the other themes cover:
   card's accessible text. A long item name is cut with an ellipsis so "from <player>" stays
   whole. Progression: star and name in gold. Trap: coral triangle, name in the normal colour.
   Useful: grey gem. Filler: a small grey dot and a regular-weight name, same size card. Cards sit
-  at the bottom of the canvas, oldest at the top; at most 9 (see Fit).
+  at the bottom of the canvas, oldest at the top; at most 9 (see Fit). With nine on screen a leaving
+  card goes at once instead of fading, so no card is ever drawn cut by the canvas edge.
 - **Map.** One translucent panel over the whole 640x400 canvas; players on a ring, the streamer at
   the bottom with a larger white dot, others with small grey dots; finished players get "✓" before
   the name and a faded dot; name over "game · 41% · sent 12" in small dim type, with a halo in the
@@ -117,7 +118,9 @@ Per widget, with every state the other themes cover:
   streamer found their own item) turns the streamer's dot ring gold for its duration, without
   scaling. "+N more" bottom right in dim type. The latest progression item is the one line at the
   top, in gold. Labels have a fixed width, centred on the node and cut with an ellipsis: 200 px for
-  up to 6 players, 96 px for more, so the default 12 players do not overlap.
+  up to 6 players, 96 px up to 12 (the default). From 13 to 20 the others' labels are 56 px and show
+  the name only; past 20 only the streamer is named and the others are dots. The streamer's label
+  always has its game line (crowded, it sits a little lower to clear its neighbours).
 - **Stuck.** Always 380x56, text vertically centred. Stuck: "Stuck for 4:12" (tabular figures)
   over "Waiting on **Hookshot** (Mara) · **Bow** (Alex)", dim, the locations left out so it stays
   one line. Moving: "12 checks in logic". Unknown: "112 of 273 checks done". Finished: "Goal
