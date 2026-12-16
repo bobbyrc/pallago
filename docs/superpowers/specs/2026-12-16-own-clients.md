@@ -1,6 +1,6 @@
 # ROM games that bring their own client: design
 
-Date: 2026-12-16. Status: proposed (waiting on the coordinator and the owner's decisions below).
+Date: 2026-12-16. Status: approved 2026-12-15.
 
 ## Intent
 
@@ -154,7 +154,7 @@ session a player's own Mupen64Plus-Next options (resolution and the like) are no
 only that one option and the core's defaults. The same lines serve pallago's own RetroArch, since
 `--appendconfig` is passed to both. The spike above proved RetroArch takes core options from that file.
 
-## Owner decisions
+## Owner decisions (decided 2026-12-15: 1a and 2a)
 
 1. **Gauntlet Legends** (recommended first):
    a. Build it, with the core option set through pallago's session-only config as above.
@@ -200,3 +200,17 @@ only that one option and the core's defaults. The same lines serve pallago's own
   generated seed, through the shim and the real client against a local room: link, a location check
   reaching the room, and an item sent from the room arriving in game RAM.
 - `mise run test`, CI green. No screen changes are expected, so no new screenshots.
+
+## Decided 2026-12-15
+
+1. **Gauntlet Legends: build it (1a)**, with `mupen64plus-CountPerOp = "1"` supplied through
+   pallago's session-only `--appendconfig` and a pallago-owned core options file. Nothing is written
+   to a player's own RetroArch folders, proven by a temp-HOME run that lists them before and after.
+   It is listed with a synthetic check only.
+2. **The Legend of Zelda: left out (2a)**, for the reason in the feasibility section. A port would
+   be a `bridge/ra_tloz_shim.py` on 127.0.0.1:52980 reimplementing `connector_tloz.lua`'s item
+   routines, bonus items, shop flags and triforce count against NES RAM (RetroArch's NES core
+   memory map, which `bridge-consoles` measures), proven with a PRG0 ROM.
+3. The MMBN3 shim binds 127.0.0.1 only and stops with the game on every exit path, tested against
+   fakes. Mupen64Plus-Next's core mapping is shared with `bridge-consoles` (Castlevania 64): whichever
+   merges second reuses the first's rather than keeping two.
