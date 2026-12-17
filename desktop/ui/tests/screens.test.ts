@@ -396,7 +396,7 @@ describe("First screen drawer", () => {
     await fireEvent.click(await button(/^Pokemon Emerald/));
     expect(await button("Add a ROM folder…")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Play by myself" })).toBeNull();
-    await fireEvent.click(card("A Link to the Past"));
+    await fireEvent.click(card("Kirby's Dream Land 3"));
     expect(await screen.findByText("pallago can't set this game up yet. You can still join a room for it and track it here.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Play by myself" })).toBeNull();
   });
@@ -586,10 +586,10 @@ describe("Library order", () => {
   it("says Not supported only for games Play can't start", async () => {
     start("", "home");
     await screen.findByRole("button", { name: /^Pokemon Emerald/ });
-    expect(card("A Link to the Past").textContent).toContain("Not supported");
+    expect(card("Kirby's Dream Land 3").textContent).toContain("Not supported");
     expect(card("Pokemon Emerald").textContent).not.toContain("Not supported");
     expect(card("Pokemon Emerald").textContent).toContain("Needs ROM");
-    expect(card("A Link to the Past").querySelectorAll(".pill")).toHaveLength(1);
+    expect(card("Kirby's Dream Land 3").querySelectorAll(".pill")).toHaveLength(1);
   });
 });
 

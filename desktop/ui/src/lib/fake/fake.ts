@@ -1542,7 +1542,9 @@ function longGames(): LibraryGame[] {
 
 // rom-onboarding: mirrors GAMES in desktop/crates/pallago-core/src/play_checklist.rs.
 const ROM_GAMES = new Set(["Pokemon Emerald", "Castlevania - Circle of the Moon", "Mario & Luigi Superstar Saga",
-  "Yu-Gi-Oh! 2006", "Pokemon Red and Blue"]);
+  "Yu-Gi-Oh! 2006", "MegaMan Battle Network 3", "Pokemon Red and Blue", "Links Awakening DX", "Mega Man 2", "Mega Man 3",
+  "Super Metroid", "Super Mario World", "EarthBound", "Lufia II Ancient Cave", "A Link to the Past", "Castlevania 64",
+  "Gauntlet Legends"]);
 // snes-sni: the scenarios whose SNES start (Super Metroid) asks to download SNI; romNoRetroArchNoSni also asks for RetroArch.
 const SNI_SCENARIOS = ["romNoSni", "romSniDownloadFails", "romNoRetroArchNoSni"];
 
@@ -1552,7 +1554,7 @@ function initialLibrary(scenario: string): LibraryView {
   const games: LibraryGame[] = LIBRARY_GAMES.map(([name, ending]) => ({
     name, title: GAME_INFO[name]?.title ?? name, description: GAME_INFO[name]?.description ?? "",
     checkable: ending !== "", rom: null, playReady: false, patch: null, patchFileEndings: ending ? [ending] : [],
-    playSupported: name === "Pokemon Emerald",
+    playSupported: false,
     platform: PLATFORM_OF[name] ?? "other",   // library-frontend
   }));
   // rom-onboarding: the games in play_checklist.rs's GAMES table can start, so none says "Not in pallago yet".
@@ -1572,7 +1574,6 @@ function initialLibrary(scenario: string): LibraryView {
     if (game.playReady && scenario === "libraryPlay") game.patch = "/home/player/Downloads/AP_12345_P1_Bridge.apemerald";
   }
   // library-frontend: Red and Blue is playable with no ROM here; Yu-Gi-Oh! 2006 has no checksum, so no file matches.
-  games.find((g) => g.name === "Pokemon Red and Blue")!.playSupported = true;
   games.find((g) => g.name === "Yu-Gi-Oh! 2006")!.checkable = false;
   const unrecognised = scenario === "libraryUnrecognised"
     ? Array.from({ length: 120 }, (_, i) => file(`/Volumes/Backup/Games/Unsorted/Homebrew ${String(i + 1).padStart(3, "0")}.gba`))
