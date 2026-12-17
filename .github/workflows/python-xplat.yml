@@ -52,7 +52,7 @@ jobs:
       - name: Packaging tests
         if: (success() || failure()) && steps.setup.outcome == 'success'
         working-directory: packaging
-        run: uv run --no-project --python 3.13 python -m unittest -v test_fuse
+        run: uv run --no-project --python 3.13 python -m unittest -v test_fuse test_build_runtime
 
       # Best effort: the bridge against a real RetroArch + mGBA, with the homemade ROM (no commercial ROM).
       - name: Live check (RetroArch, Linux)

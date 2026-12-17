@@ -24,8 +24,14 @@ DEV = HELPER / ".dev"
 AP = DEV / "Archipelago"
 UT_URL = "https://github.com/FarisTheAncient/Archipelago.git"
 AP_URL = "https://github.com/ArchipelagoMW/Archipelago.git"
-# Packages that the Archipelago requirements file pulls in but that Pallago does not run.
-SKIPPED_REQUIREMENTS = re.compile(rb"(?i)^(kivy|kivymd|pyshortcuts|pymem)([^A-Za-z0-9_.-]|$)")
+# Packages that Archipelago's requirements files pull in but that pallago does not run. pallago imports worlds,
+# shuffles, hosts and tracks; it never runs Archipelago's game clients or its Kivy launcher.
+#   kivy, kivymd, pyshortcuts: the launcher and its desktop shortcuts.
+#   pymem, pymemoryeditor, dolphin-memory-engine: read and write a running game's memory, for a client only
+#     (kh2, jakanddaxter, tww's TWWClient.py).
+#   mpyq: StarCraft II replay reading for the sc2 client (worlds/_sc2common); it has no wheel for any target.
+SKIPPED_REQUIREMENTS = re.compile(
+    rb"(?i)^(kivy|kivymd|pyshortcuts|pymem|pymemoryeditor|dolphin-memory-engine|mpyq)([^A-Za-z0-9_.-]|$)")
 
 
 def read_pins(path: Path) -> dict[str, str]:
@@ -50,12 +56,13 @@ def filter_requirements(data: bytes) -> bytes:
     return b"".join(line for line in io.BytesIO(data) if not SKIPPED_REQUIREMENTS.match(line))
 
 
-def runtime_requirements(data: bytes, pins: dict[str, str]) -> bytes:
-    """The filtered requirements plus the pinned packages pallago adds itself (snes-sni: requests, which
-    Archipelago gets only through the skipped Kivy)."""
-    data = filter_requirements(data)
-    if data and not data.endswith(b"\n"):
-        data += b"\n"
+def runtime_requirements(ap: Path, pins: dict[str, str]) -> bytes:
+    """What both runtimes install: Archipelago's requirements and every world's own requirements.txt, filtered,
+    plus the pinned packages pallago adds itself (snes-sni: requests, which Archipelago gets only through the
+    skipped Kivy)."""
+    files = [ap / "requirements.txt", *sorted(ap.glob("worlds/*/requirements.txt"))]
+    # A blank line after each file ends a trailing "\\" continuation (worlds/soe's file ends with one).
+    data = b"".join(filter_requirements(f.read_bytes()).rstrip(b"\r\n") + b"\n\n" for f in files)
     return data + f"requests=={pins['REQUESTS_VERSION']}\n".encode()
 
 
@@ -94,7 +101,7 @@ def setup() -> int:
     if not py.exists():
         subprocess.run(["uv", "venv", "--python", pins["PYTHON_VERSION"], str(DEV / "venv")], check=True)
 
-    data = runtime_requirements((AP / "requirements.txt").read_bytes(), pins)
+    data = runtime_requirements(AP, pins)
     (DEV / "requirements.txt").write_bytes(data)
     stamp = f"archipelago={pins['AP_COMMIT']} ut={pins['UT_COMMIT']} requirements={hashlib.sha256(data).hexdigest()}"
     installed = DEV / ".requirements-installed"

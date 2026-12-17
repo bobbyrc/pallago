@@ -22,14 +22,40 @@ class FilterRequirements(unittest.TestCase):
         self.assertEqual(dev.filter_requirements(data), b"kivy-foo\nwebsockets>=13\r\n")
 
 
-# snes-sni: requests came only through Kivy, which pallago skips; the Super Metroid world imports it.
+def archipelago(tmp: str, files: dict[str, bytes]) -> Path:
+    for name, data in files.items():
+        (Path(tmp) / name).parent.mkdir(parents=True, exist_ok=True)
+        (Path(tmp) / name).write_bytes(data)
+    return Path(tmp)
+
+
 class RuntimeRequirements(unittest.TestCase):
+    PINS = {"REQUESTS_VERSION": "2.34.2"}
+
+    # snes-sni: requests came only through Kivy, which pallago skips; the Super Metroid world imports it.
     def test_adds_the_pinned_requests_after_the_filtered_list(self):
-        pins = {"REQUESTS_VERSION": "2.34.2"}
-        self.assertEqual(dev.runtime_requirements(b"kivy>=2\nwebsockets>=13", pins),
-                         b"websockets>=13\nrequests==2.34.2\n")
-        self.assertEqual(dev.runtime_requirements(b"websockets>=13\r\n", pins),
-                         b"websockets>=13\r\nrequests==2.34.2\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            ap = archipelago(tmp, {"requirements.txt": b"kivy>=2\nwebsockets>=13"})
+            self.assertEqual(dev.runtime_requirements(ap, self.PINS), b"websockets>=13\n\nrequests==2.34.2\n")
+
+    def test_includes_every_worlds_requirements_and_skips_client_only_packages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ap = archipelago(tmp, {
+                "requirements.txt": b"websockets>=13\r\n",
+                "worlds/soe/requirements.txt": b"pyevermizer==0.50.1 \\\n  --hash=sha256:aa \\\n",
+                "worlds/tww/requirements.txt": b"dolphin-memory-engine>=1.3.0\ncryptography>=45.0.7\n",
+                "worlds/jakanddaxter/requirements.txt": b"PyMemoryEditor>=2.0.1\n",
+                "worlds/_sc2common/requirements.txt": b"mpyq>=0.2.5\nportpicker>=1.5.2\n",
+                "worlds/zillion/requirements.txt": b"zilliandomizer @ git+https://x/z@" + b"0" * 40 + b"#0.9.1\n",
+            })
+            self.assertEqual(dev.runtime_requirements(ap, self.PINS), (
+                b"websockets>=13\n\n"
+                b"portpicker>=1.5.2\n\n"
+                b"\n\n"  # jakanddaxter: all skipped
+                b"pyevermizer==0.50.1 \\\n  --hash=sha256:aa \\\n\n"  # the blank line ends the continuation
+                b"cryptography>=45.0.7\n\n"
+                b"zilliandomizer @ git+https://x/z@" + b"0" * 40 + b"#0.9.1\n\n"
+                b"requests==2.34.2\n"))
 
     def test_the_pins_file_names_requests(self):
         self.assertRegex(dev.read_pins(dev.HELPER / "pins.env")["REQUESTS_VERSION"], r"^\d+\.\d+\.\d+$")

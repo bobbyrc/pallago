@@ -96,6 +96,30 @@ class InstalledWorlds(unittest.TestCase):
             self.assertIn("tiny world is broken", broken["error"])
 
 
+class WorldRequirements(unittest.TestCase):
+    """dev.runtime_requirements installs each world's own requirements.txt; without them a world fails to import."""
+
+    def test_every_pinned_world_loads(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+            env.update(SKIP_REQUIREMENTS_UPDATE="1", PYTHONPATH=os.getcwd(), PALLAGO_AP_USER_DIR=d)
+            run = subprocess.run([sys.executable, os.path.join(HELPER, "catalog.py"), "games"],
+                                 capture_output=True, text=True, env=env, timeout=300)
+        self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+        self.assertNotIn("Could not load world", run.stderr)
+        games = json.loads(run.stdout)["games"]
+        for game in ("Secret of Evermore", "The Wind Waker", "Zillion"):
+            self.assertIn(game, games)
+
+    def test_a_link_to_the_past_lazy_imports_resolve(self):
+        # worlds/alttp/Rom.py imports these inside try/except: maseya-z3pr for palette shuffle, xxtea for race
+        # roms. A missing one only shows when a ROM is patched, which needs the user's ROM, so check the imports.
+        run = subprocess.run([sys.executable, "-c",
+                              "from maseya.z3pr.palette_randomizer import build_offset_collections; import xxtea"],
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(run.returncode, 0, run.stderr)
+
+
 class Roms(unittest.TestCase):
     def test_lists_every_world_but_the_hidden_ones_with_no_rom_fields_for_non_rom_games(self):
         reply = catalog.list_roms()
