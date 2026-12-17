@@ -1029,7 +1029,8 @@ class OwnClientsTest(unittest.TestCase):
     def test_every_game_file_has_a_base_checksum(self):
         """A patch whose manifest lacks the base checksum gets it from its games/ "patch" block or its registered handler
         (play.read_manifest), so every game in games/ must have one there, or pallago could never match the player's ROM
-        (Zillion's did not)."""
+        (Zillion's did not).
+        A finished_rom game is exempt: its ROM comes finished from the randomizer's website, so pallago patches nothing."""
         self.assertTrue(os.path.isdir(ARCHIPELAGO), f"No Archipelago checkout at {ARCHIPELAGO}; run `mise run setup`.")
         script = ("import json, sys; sys.path.insert(0, sys.argv[1]); import play, worlds\n"
                   "from worlds.Files import AutoPatchRegister\n"
@@ -1044,7 +1045,8 @@ class OwnClientsTest(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr[-2000:])
         checksums = json.loads(run.stdout.strip().splitlines()[-1])
         self.assertEqual(set(checksums), set(play.rom_games()))
-        self.assertFalse([g for g, c in checksums.items() if not c], checksums)
+        patched = {g for g, f in play.rom_games().items() if "finished_rom" not in f}
+        self.assertFalse([g for g, c in checksums.items() if g in patched and not c], checksums)
 
     def test_every_rom_game_is_startable_or_left_out(self):
         self.assertTrue(os.path.isdir(ARCHIPELAGO), f"No Archipelago checkout at {ARCHIPELAGO}; run `mise run setup`.")
