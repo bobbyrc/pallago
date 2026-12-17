@@ -423,7 +423,7 @@
   .recents { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
   .strip {
     list-style: none; margin: 0; padding: 0; align-self: stretch;
-    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 10px;
   }
   .recent {
     width: 100%; display: flex; gap: 10px; align-items: center; padding: 8px; border-radius: 12px; text-align: left;
