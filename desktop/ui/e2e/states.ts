@@ -294,6 +294,19 @@ export const states: State[] = [
   // flows:
   { name: "home-continue", query: "screen=home&scenario=games",
     reach: (p) => expect(p.getByRole("heading", { name: "Continue" })).toBeVisible() },
+  // run-names: two runs of one game, told apart by their names; then one being renamed.
+  { name: "home-continue-two-runs", query: "screen=home&scenario=gamesTwoRuns",
+    reach: async (p) => {
+      await expect(p.getByRole("button", { name: "Continue Sleepy Lantern" })).toBeVisible();
+      await expect(p.getByRole("button", { name: "Continue Rainy Day Run" })).toBeVisible();
+    } },
+  { name: "home-continue-rename", query: "screen=home&scenario=gamesTwoRuns",
+    reach: async (p) => {
+      await p.getByRole("button", { name: "Rename Sleepy Lantern" }).click();
+      // The spec blurs the page before its screenshot, and leaving the field saves it: keep it open for the picture.
+      await p.evaluate(() => { HTMLElement.prototype.blur = () => {}; });
+      await expect(p.getByRole("textbox", { name: "Name for Sleepy Lantern" })).toBeFocused();
+    } },
   { name: "home-all-games", query: "screen=home&scenario=gamesMany",
     reach: async (p) => { await p.getByRole("button", { name: "All 4 games you started" }).click(); await expect(p.getByRole("button", { name: "Fewer games" })).toBeVisible(); } },
   { name: "home-drawer-ready", query: "screen=home&scenario=libraryPlay",
@@ -441,12 +454,12 @@ export const states: State[] = [
     reach: async (p) => { await soloStart(p); await expect(p.getByRole("button", { name: "Stop it and start this one" })).toBeVisible(); } },
   { name: "continue-files-missing", query: "screen=home&scenario=startFilesMissing",
     reach: async (p) => {
-      await p.getByRole("button", { name: "Continue Stardew Valley" }).click();
+      await p.getByRole("button", { name: "Continue Sleepy Lantern" }).click();
       await expect(p.getByRole("button", { name: "Forget this game" }).first()).toBeVisible();
     } },
   { name: "continue-done", query: "screen=home&scenario=games",
     reach: async (p) => {
-      await p.getByRole("button", { name: "Continue Stardew Valley" }).click();
+      await p.getByRole("button", { name: "Continue Sleepy Lantern" }).click();
       await p.getByRole("button", { name: "Allow and continue" }).click();
       await p.getByRole("button", { name: "Launch game" }).click();
       await expect(p.getByRole("button", { name: "Open the tracker" })).toBeEnabled();
@@ -510,10 +523,10 @@ export const states: State[] = [
       await expect(p.getByRole("heading", { name: "Send this file to your friend" })).toBeVisible();
     } },
   { name: "home-with-friends", query: "screen=home&scenario=gamesJoined",
-    reach: (p) => expect(p.getByText(/^With friends/)).toBeVisible() },
+    reach: (p) => expect(p.getByText(/· With friends/)).toBeVisible() },
   { name: "continue-gone", query: "screen=home&scenario=inviteGone",
     reach: async (p) => {
-      await p.getByRole("button", { name: "Continue Stardew Valley" }).first().click();
+      await p.getByRole("button", { name: "Continue Merry Orchard" }).click();
       await expect(p.getByText("This game is gone from archipelago.gg.")).toBeVisible();
     } },
 
@@ -702,7 +715,7 @@ export const states: State[] = [
       await expect(p.getByRole("button", { name: "Stop it and start this one" })).toBeVisible();
     } },
   { name: "home-friends", query: "screen=home&scenario=friendsPlayed",
-    reach: (p) => expect(p.getByText(/^With friends/)).toBeVisible() },
+    reach: (p) => expect(p.getByText(/· With friends/)).toBeVisible() },
   // polish-setup: the longest names, to check the setup screens fit them.
   { name: "join-long-names", query: "screen=join&scenario=longNames",
     reach: async (p) => { await pickJoin(p, "https://archipelago.gg/room/aBcD123"); await p.getByRole("radio", { name: /WWWW/ }).check(); } },

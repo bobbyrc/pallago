@@ -16,6 +16,7 @@
   let step = $state<Step>({ kind: "box" });
   let link = $state("");
   let name = $state("");
+  let runTitle = $state("");   // run-names: optional; empty lets pallago pick one
   let error = $state("");
   let busy = $state(false);
   let dropTargeted = $state(false);
@@ -51,7 +52,7 @@
     busy = true;
     error = "";
     try {
-      const saved = await backend.gameJoin(step.target, name.trim(), picked?.game ?? "");
+      const saved = await backend.gameJoin(step.target, name.trim(), picked?.game ?? "", runTitle);
       onStarted(saved.id);
     } catch (e) {
       error = (e as Error).message;
@@ -135,6 +136,10 @@
           style="max-width: 240px" />
         <p class="small muted">The name your friend added you as.</p>
       {/if}
+      <label class="small muted" for="invite-title">Name this run (optional)</label>
+      <input id="invite-title" class="field" bind:value={runTitle} autocomplete="off" spellcheck="false" maxlength="40"
+        style="max-width: 240px" />
+      <p class="small muted">pallago picks a name if you leave this empty.</p>
       <div class="row end">
         {#if busy}<Spinner label="Joining" />{/if}
         <button class="accent-button" type="submit" disabled={!canJoin}>Join</button>

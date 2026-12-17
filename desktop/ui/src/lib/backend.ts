@@ -125,7 +125,7 @@ function tauriBackend(): Backend {
     twitchPause: (paused) => c("twitchPause", { paused }),
     // flows:
     games: () => c("games"),
-    gameNew: (game, recipe, name, values) => c("gameNew", { game, recipe, name, values }),
+    gameNew: (game, recipe, name, values, title) => c("gameNew", { game, recipe, name, values, title }),
     gameStart: (id) => c("gameStart", { id }),
     gameAnswer: (yes) => c("gameAnswer", { yes }),
     gameCancel: () => c("gameCancel"),
@@ -136,12 +136,13 @@ function tauriBackend(): Backend {
     gameLaunch: (id) => c("gameLaunch", { id }),
     // invited:
     inviteLookUp: (input) => c("inviteLookUp", { input }),
-    gameJoin: (target, name, game) => c("gameJoin", { target, name, game }),
-    gameJoinFile: (path) => c("gameJoinFile", { path }),
+    gameJoin: (target, name, game, title) => c("gameJoin", { target, name, game, title }),
+    gameJoinFile: (path, title) => c("gameJoinFile", { path, title }),
+    gameRename: (id, title) => c("gameRename", { id, title }),
     gameSetPassword: (id, password) => c("gameSetPassword", { id, password }),
     gameAddFile: (id, path) => c("gameAddFile", { id, path }),
     // friends:
-    friendsNew: (game, recipe, name, values) => c("friendsNew", { game, recipe, name, values }),
+    friendsNew: (game, recipe, name, values, title) => c("friendsNew", { game, recipe, name, values, title }),
     friendsAdd: (id, path) => c("friendsAdd", { id, path }),
     friendsRemove: (id, name) => c("friendsRemove", { id, name }),
     friendsStart: (id, website) => c("friendsStart", { id, website }),

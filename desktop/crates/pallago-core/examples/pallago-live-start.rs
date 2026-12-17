@@ -412,7 +412,7 @@ async fn main() {
     );
 
     app.library_add_folder(roms).await;
-    let game = match app.game_join(room, slot, game_title).await {
+    let game = match app.game_join(room, slot, game_title, None).await {
         Ok(game) => game,
         Err(message) => {
             eprintln!("pallago-live-start: {message}");

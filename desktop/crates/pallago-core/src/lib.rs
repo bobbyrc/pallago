@@ -43,6 +43,7 @@ pub(crate) mod twitch_feed;
 pub mod twitch_net;
 // flows:
 pub mod games;
+mod run_titles;
 
 #[cfg(test)]
 pub(crate) mod testing;
