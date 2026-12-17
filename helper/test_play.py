@@ -623,6 +623,7 @@ class GameFilesTest(unittest.TestCase):
             for bad, problem in [({**good, "colour": "red"}, "unknown keys ['colour']"),
                                  ({**good, "format": 2}, "unknown format 2"),
                                  ({**good, "link": "own"}, "client and ready_line"),
+                                 ({**good, "needs_sni": True}, "needs_sni"),
                                  ({**good, "base": "other"}, "unknown base"),
                                  ({**good, "parts": {"module": "m", "roms": [{"label": "l"}]}}, "parts must be")]:
                 with self.subTest(problem=problem), self.assertRaises(ValueError) as caught:
@@ -630,7 +631,8 @@ class GameFilesTest(unittest.TestCase):
                 self.assertIn(problem, str(caught.exception))
 
     def test_every_client_id_names_a_start_function(self):
-        clients = {game["client"] for game in play.rom_games().values() if "client" in game}
+        # evermore: a needs_sni game's client is a native program the app starts, not a play.py function.
+        clients = {game["client"] for game in play.rom_games().values() if "client" in game and not game.get("needs_sni")}
         self.assertEqual(clients, set(play.OWN_CLIENTS))
         for start in play.OWN_CLIENTS.values():
             self.assertEqual(list(inspect.signature(start).parameters), ["argv", "rom"])
@@ -843,8 +845,6 @@ class OwnClientsTest(unittest.TestCase):
 
     LEFT_OUT = {
         "The Legend of Zelda",  # its Lua connector holds game logic nothing here could prove
-        # Listed since their worlds' packages are installed; starting their own clients is not built yet.
-        "Secret of Evermore",
     }
 
     def rom_games(self) -> set[str]:

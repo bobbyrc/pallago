@@ -20,7 +20,7 @@ use crate::play_checklist::{
     Link, PatchInfo as OpenPatch, PlaySetup, RomCheck, can_play, play_address, play_checklist,
     play_script_error, supported_game,
 };
-use crate::play_supervisor::{JoinFn, LINK_TIMEOUT, PlayPlan, PlaySupervisor};
+use crate::play_supervisor::{JoinFn, LINK_TIMEOUT, NativeClient, PlayPlan, PlaySupervisor};
 use crate::process::ProcessLauncher;
 use crate::room_link::{self, JoinTarget, RECENT_LIMIT, fetch_room, parse_join_target};
 use crate::seams::{BoxFuture, HelperConfig, Launcher, Notify, Os};
@@ -1169,6 +1169,13 @@ impl Inner {
                 // snes-sni:
                 link: supported_game(&open.info.game, self.os).map_or(Link::Bridge, |g| g.link),
                 sni_port: crate::sni::PORT,
+                // evermore:
+                native_client: native_client(
+                    self.os,
+                    &self.data_dir,
+                    &open.info.game,
+                    &helper.running("play.py"),
+                ),
             }
         };
         // rom-onboarding: pallago's own RetroArch starts from the config pallago writes for it.
@@ -1184,7 +1191,7 @@ impl Inner {
             plan.config = Some(config);
         }
         // snes-sni: SNI runs from its folder with its own home, emptied for each start.
-        if plan.link == Link::Sni {
+        if plan.link == Link::Sni || plan.native_client.is_some() {
             let sni_dir = self.sni_dir();
             let home = crate::sni::home(&sni_dir);
             crate::sni::reset_home(&home);
@@ -2641,6 +2648,37 @@ impl Inner {
     }
 }
 
+/// evermore: a game's native client, from the runtime beside `helper/` (in a dev checkout,
+/// `helper/.dev/<client>`, which `build_runtime.py --soeclient-only` builds). It runs in its own
+/// folder under the data folder, where it writes its `uuid` file; the app's folder is read-only.
+fn native_client(os: Os, data_dir: &Path, game: &str, play: &HelperConfig) -> Option<NativeClient> {
+    let file = crate::game_files::find(game).filter(|f| f.needs_sni)?;
+    let (client, ready_line) = (file.client.as_deref()?, file.ready_line.clone()?);
+    let helper_dir = Path::new(play.arguments.first()?).parent()?;
+    let exe = match os {
+        Os::Windows => format!("{client}.exe"),
+        _ => client.to_string(),
+    };
+    let bundled = helper_dir.parent()?.join(client).join(&exe);
+    let dev = helper_dir.join(".dev").join(client).join(&exe);
+    let executable = if !bundled.exists() && dev.exists() {
+        dev
+    } else {
+        bundled
+    };
+    Some(NativeClient {
+        program: HelperConfig {
+            executable,
+            arguments: Vec::new(),
+            working_directory: data_dir.join(client),
+            environment: std::env::vars_os()
+                .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+                .collect(),
+        },
+        ready_line,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2739,6 +2777,41 @@ mod tests {
         }
     }
 
+    #[test]
+    fn native_client_comes_from_the_runtime_and_runs_in_the_data_folder() {
+        let dir = temp_dir("app-native-client");
+        let play = |helper: &Path| HelperConfig {
+            executable: dir.join("python"),
+            arguments: vec![helper.join("play.py").display().to_string()],
+            working_directory: dir.clone(),
+            environment: BTreeMap::new(),
+        };
+        let runtime = dir.join("runtime");
+        let data = dir.join("data");
+        let client = native_client(
+            Os::Windows,
+            &data,
+            "Secret of Evermore",
+            &play(&runtime.join("helper")),
+        )
+        .expect("Secret of Evermore has a native client");
+        assert_eq!(
+            client.program.executable,
+            runtime.join("soeclient").join("soeclient.exe")
+        );
+        assert_eq!(client.program.working_directory, data.join("soeclient"));
+        assert_eq!(client.ready_line, "pallago: the game is running");
+
+        // A dev checkout has no runtime beside helper/, so the client built into helper/.dev is used.
+        let helper = dir.join("checkout").join("helper");
+        let dev = helper.join(".dev").join("soeclient").join("soeclient");
+        std::fs::create_dir_all(dev.parent().unwrap()).unwrap();
+        std::fs::write(&dev, "").unwrap();
+        let client = native_client(Os::Linux, &data, "Secret of Evermore", &play(&helper)).unwrap();
+        assert_eq!(client.program.executable, dev);
+
+        assert!(native_client(Os::Linux, &data, "Zillion", &play(&helper)).is_none());
+    }
     #[tokio::test]
     async fn overlay_switch_serves_the_feed_saves_the_choice_and_names_a_port_in_use() {
         let dir = temp_dir("app-overlay-switch");

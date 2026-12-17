@@ -67,6 +67,7 @@ pub const BUNDLED: &[(&str, &str)] = bundled![
     "megaman-battle-network-3",
     "pokemon-emerald",
     "pokemon-red-and-blue",
+    "secret-of-evermore",
     "smz3",
     "super-mario-world",
     "super-metroid",
@@ -97,6 +98,10 @@ pub struct GameFile {
     /// RetroArch core options pallago sets for this game's session only.
     #[serde(default)]
     pub core_options: BTreeMap<String, String>,
+    /// evermore: the game's own client is the native program `client` in the runtime, and it reaches
+    /// the game through SNI, which runs beside it.
+    #[serde(default)]
+    pub needs_sni: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -133,6 +138,9 @@ pub fn parse(text: &str) -> Result<GameFile, String> {
     if own != file.client.is_some() || own != file.ready_line.is_some() {
         return Err("client and ready_line go with link \"own\", and only with it".into());
     }
+    if file.needs_sni && !own {
+        return Err("needs_sni goes with link \"own\", and only with it".into());
+    }
     let bad = |s: &String| s.is_empty() || s.contains(['"', '\n', '\r']);
     if file.core_options.iter().any(|(k, v)| bad(k) || bad(v)) {
         return Err("a core option is empty or holds a quote or a line break".into());
@@ -152,6 +160,11 @@ fn all() -> &'static [GameFile] {
 
 pub fn find(game: &str) -> Option<&'static GameFile> {
     all().iter().find(|f| f.game == game)
+}
+
+/// evermore: whether the game's own client is a native program that needs SNI beside it.
+pub fn needs_sni(game: &str) -> bool {
+    find(game).is_some_and(|f| f.needs_sni)
 }
 
 /// The text of a RetroArch core options file for this game, if it sets any.
@@ -239,6 +252,25 @@ mod tests {
             .is_ok()
         );
         assert!(sample(|v| v["core_options"] = serde_json::json!({"k": "a\"b"})).is_err());
+    }
+
+    // evermore:
+    #[test]
+    fn needs_sni_goes_with_own_only() {
+        assert!(sample(|v| v["needs_sni"] = true.into()).is_err());
+        assert!(
+            sample(|v| {
+                v["link"] = "own".into();
+                v["client"] = "soeclient".into();
+                v["ready_line"] = "ready".into();
+                v["needs_sni"] = true.into();
+            })
+            .is_ok()
+        );
+        assert!(needs_sni("Secret of Evermore"));
+        for game in ["Super Metroid", "Links Awakening DX", "Not A Game"] {
+            assert!(!needs_sni(game), "{game}");
+        }
     }
 
     #[test]

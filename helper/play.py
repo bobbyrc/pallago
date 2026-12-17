@@ -42,7 +42,7 @@ SNI_ADDRESS = "ws://127.0.0.1:23074"  # pallago's own SNI, started bound to loop
 # rom-games: one JSON file per ROM game, beside helper/ in the repository and in the packaged runtime (games/README.md).
 GAMES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "games")
 GAME_KEYS = {"format", "game", "console", "core", "link"}
-OPTIONAL_KEYS = {"client", "ready_line", "parts", "base", "core_options"}
+OPTIONAL_KEYS = {"client", "ready_line", "parts", "base", "core_options", "needs_sni"}
 
 
 class PlayError(Exception):
@@ -63,6 +63,8 @@ def game_file_problem(game) -> str | None:
         return f"unknown link {game['link']!r}"
     if (game["link"] == "own") != ("client" in game) or (game["link"] == "own") != ("ready_line" in game):
         return 'client and ready_line go with link "own", and only with it'
+    if "needs_sni" in game and (game["needs_sni"] is not True or game["link"] != "own"):
+        return 'needs_sni is true, and goes with link "own" only'
     if "base" in game and game["base"] != "rom_file":
         return f"unknown base {game['base']!r}"
     if "parts" in game:
@@ -476,6 +478,8 @@ def own(game: str, address: str, player: str, rom: str) -> None:
     spec = rom_games().get(game, {})
     if spec.get("link") != "own":
         raise PlayError(f"pallago can't start {game} yet.")
+    if spec.get("needs_sni"):  # evermore: a native client the app starts itself, beside SNI
+        raise PlayError(f"{game}'s client is started by the app, not by play.py.")
     marker, start = spec["ready_line"], OWN_CLIENTS[spec["client"]]
     sys.argv = [sys.argv[0], "--nogui"]  # Utils reads --nogui from argv when first imported
     use_user_dir()
