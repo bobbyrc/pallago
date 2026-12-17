@@ -191,11 +191,72 @@ impl Scan {
     }
 }
 
+/// The scan reports progress to the screens once per this many files.
+pub const PROGRESS_EVERY: usize = 25;
+
+/// Bumped when the cache file's shape changes; any other version is ignored.
+const CACHE_VERSION: u32 = 1;
+
+/// What the last scan read, kept between launches in `rom-scan.json` so an unchanged file is not
+/// opened again. It holds every hashed form, not the matched game, so a changed game list needs
+/// no re-read.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScanCache {
+    version: u32,
+    /// The endings the zips were read for: a zip's record lacks entries with any other ending.
+    endings: BTreeSet<String>,
+    files: BTreeMap<String, FileRecord>,
+}
+
+/// One file as last read, valid while its length and modified time are the same.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct FileRecord {
+    len: u64,
+    /// Nanoseconds since the Unix epoch.
+    modified: u64,
+    /// Each ROM in it: the file itself, or each zip entry.
+    roms: Vec<RomRecord>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct RomRecord {
+    entry: Option<String>,
+    forms: Vec<(Fix, String)>,
+}
+
+impl ScanCache {
+    /// A missing, unreadable, corrupt or other-version file is an empty cache.
+    pub fn load(file: &Path) -> Self {
+        fs::read(file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
+            .filter(|cache| cache.version == CACHE_VERSION)
+            .unwrap_or_default()
+    }
+
+    /// Writes a temp file, then renames it over the cache.
+    pub fn save(&self, file: &Path) -> io::Result<()> {
+        let temp = file.with_extension("json.tmp");
+        fs::write(&temp, serde_json::to_vec(self).map_err(io::Error::other)?)?;
+        fs::rename(&temp, file).inspect_err(|_| {
+            let _ = fs::remove_file(&temp);
+        })
+    }
+}
+
+/// A file the scan will read, found by the walk.
+struct Candidate {
+    path: PathBuf,
+    ending: String,
+    len: u64,
+    modified: Option<u64>,
+}
+
 /// Walks every folder and its subfolders, and the zips in them (not zips inside zips).
 /// Symlinks are skipped, so nothing outside the folders is read. Unreadable files, folders, zips
 /// and entries are skipped. Never writes.
-pub fn scan(folders: &[PathBuf], targets: &Targets) -> Scan {
-    let mut result = Scan::default();
+fn walk(folders: &[PathBuf], targets: &Targets) -> Vec<Candidate> {
+    let mut found = Vec::new();
     let mut seen = BTreeSet::new();
     for folder in folders {
         let mut stack = vec![folder.clone()];
@@ -222,43 +283,111 @@ pub fn scan(folders: &[PathBuf], targets: &Targets) -> Scan {
                 if !kind.is_file() || !seen.insert(path.clone()) {
                     continue;
                 }
-                let Ok(len) = entry.metadata().map(|m| m.len()) else {
+                let Ok(meta) = entry.metadata() else {
                     continue;
                 };
-                if ending == ".zip" {
-                    if len <= MAX_ZIP_SIZE {
-                        scan_zip(&path, targets, &mut result);
-                    }
-                } else if targets.endings.contains(&ending) && len <= MAX_ROM_SIZE {
-                    let Ok(file) = fs::File::open(&path) else {
-                        continue;
-                    };
-                    if let Some(forms) = hash_forms(file, &ending, len) {
-                        let source = RomSource {
-                            file: path,
-                            ..Default::default()
-                        };
-                        result.add(source, forms, targets);
-                    }
+                let len = meta.len();
+                let wanted = if ending == ".zip" {
+                    len <= MAX_ZIP_SIZE
+                } else {
+                    targets.endings.contains(&ending) && len <= MAX_ROM_SIZE
+                };
+                if wanted {
+                    let modified = meta
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_nanos() as u64);
+                    found.push(Candidate {
+                        path,
+                        ending,
+                        len,
+                        modified,
+                    });
                 }
             }
         }
     }
+    found
+}
+
+/// Lists the files to read, then reads them, calling `progress(done, total)` once the list is
+/// known (done 0) and after each file. A file whose length and modified time match its record in
+/// `cache` is not opened: the recorded hashes are used. Returns the new cache, which holds only
+/// the files found now. Never writes.
+pub fn scan(
+    folders: &[PathBuf],
+    targets: &Targets,
+    cache: ScanCache,
+    mut progress: impl FnMut(usize, usize),
+) -> (Scan, ScanCache) {
+    let candidates = walk(folders, targets);
+    let total = candidates.len();
+    progress(0, total);
+    let mut old = if cache.endings == targets.endings {
+        cache.files
+    } else {
+        BTreeMap::new()
+    };
+    let mut next = ScanCache {
+        version: CACHE_VERSION,
+        endings: targets.endings.clone(),
+        files: BTreeMap::new(),
+    };
+    let mut result = Scan::default();
+    for (index, candidate) in candidates.into_iter().enumerate() {
+        let key = candidate.path.to_string_lossy().into_owned();
+        let record = match (old.remove(&key), candidate.modified) {
+            (Some(record), Some(modified))
+                if record.len == candidate.len && record.modified == modified =>
+            {
+                Some(record)
+            }
+            (_, modified) => read_file(&candidate, targets).map(|roms| FileRecord {
+                len: candidate.len,
+                modified: modified.unwrap_or_default(),
+                roms,
+            }),
+        };
+        if let Some(record) = record {
+            for rom in &record.roms {
+                let source = RomSource {
+                    file: candidate.path.clone(),
+                    entry: rom.entry.clone(),
+                    fix: Fix::None,
+                };
+                result.add(source, rom.forms.clone(), targets);
+            }
+            if candidate.modified.is_some() {
+                next.files.insert(key, record);
+            }
+        }
+        progress(index + 1, total);
+    }
     result
         .unrecognised
         .sort_by(|a, b| (&a.file, &a.entry).cmp(&(&b.file, &b.entry)));
-    result
+    (result, next)
+}
+
+/// Reads one file: its ROMs and their hashes. None when it can't be read.
+fn read_file(candidate: &Candidate, targets: &Targets) -> Option<Vec<RomRecord>> {
+    if candidate.ending == ".zip" {
+        return read_zip(&candidate.path, targets);
+    }
+    let file = fs::File::open(&candidate.path).ok()?;
+    let forms = hash_forms(file, &candidate.ending, candidate.len)?;
+    Some(vec![RomRecord { entry: None, forms }])
 }
 
 /// Hashes every entry with a ROM ending. Encrypted entries and ones in a compression this build
 /// can't read fail to open or to read, and are skipped.
-fn scan_zip(path: &Path, targets: &Targets, result: &mut Scan) {
-    let Ok(mut archive) = fs::File::open(path)
+fn read_zip(path: &Path, targets: &Targets) -> Option<Vec<RomRecord>> {
+    let mut archive = fs::File::open(path)
         .map(zip::ZipArchive::new)
         .and_then(|a| a.map_err(io::Error::other))
-    else {
-        return;
-    };
+        .ok()?;
+    let mut roms = Vec::new();
     for index in 0..archive.len() {
         let Ok(entry) = archive.by_index(index) else {
             continue;
@@ -272,14 +401,13 @@ fn scan_zip(path: &Path, targets: &Targets, result: &mut Scan) {
         }
         let len = entry.size();
         if let Some(forms) = hash_forms(entry, &ending, len) {
-            let source = RomSource {
-                file: path.to_path_buf(),
+            roms.push(RomRecord {
                 entry: Some(name),
-                fix: Fix::None,
-            };
-            result.add(source, forms, targets);
+                forms,
+            });
         }
     }
+    Some(roms)
 }
 
 /// ".sfc" for "Game (USA).SFC" or "roms/Game.sfc"; None without an ending.
@@ -586,6 +714,9 @@ pub fn forget_under(
 #[derive(Debug, Default)]
 pub struct LibraryState {
     pub scanning: bool,
+    /// Files read so far and files to read, 0 until the walk has listed them.
+    pub scan_done: usize,
+    pub scan_total: usize,
     /// A rescan was asked for while one ran: run once more at the end.
     pub dirty: bool,
     pub games: Option<Vec<RomGame>>,
@@ -606,6 +737,8 @@ impl LibraryState {
 
     /// True when a rescan was asked for during this pass, so the caller scans again.
     pub fn finish(&mut self) -> bool {
+        self.scan_done = 0;
+        self.scan_total = 0;
         if std::mem::take(&mut self.dirty) {
             return true;
         }
@@ -670,6 +803,8 @@ pub fn view(
     LibraryView {
         folders: folders.to_vec(),
         scanning: state.scanning,
+        scan_done: state.scan_done,
+        scan_total: state.scan_total,
         games,
         error: state.error.clone(),
         unrecognised: state
@@ -767,8 +902,13 @@ mod tests {
         }
     }
 
+    /// A scan with no cache and no progress.
+    fn scan_plain(folders: &[PathBuf], targets: &Targets) -> Scan {
+        scan(folders, targets, ScanCache::default(), |_, _| {}).0
+    }
+
     fn scan_one(folder: &Path) -> Scan {
-        scan(&[folder.to_path_buf()], &targets(&[emerald()]))
+        scan_plain(&[folder.to_path_buf()], &targets(&[emerald()]))
     }
 
     /// A zip holding these (name, bytes) entries, deflated.
@@ -869,7 +1009,7 @@ mod tests {
         let dir = temp_dir("library-twice");
         fs::create_dir_all(dir.join("sub")).unwrap();
         fs::write(dir.join("sub/hack.gba"), "other rom").unwrap();
-        let result = scan(&[dir.clone(), dir.join("sub")], &targets(&[emerald()]));
+        let result = scan_plain(&[dir.clone(), dir.join("sub")], &targets(&[emerald()]));
         assert_eq!(result.unrecognised, vec![plain(dir.join("sub/hack.gba"))]);
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -882,7 +1022,7 @@ mod tests {
         headered.extend(&body);
         fs::write(dir.join("Super Metroid.smc"), &headered).unwrap();
         let targets = targets(&[game("Super Metroid", ".sfc", &[&md5_of(&body)])]);
-        let result = scan(std::slice::from_ref(&dir), &targets);
+        let result = scan_plain(std::slice::from_ref(&dir), &targets);
         assert_eq!(result.found[&md5_of(&body)].fix, Fix::Skip(512));
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -899,7 +1039,7 @@ mod tests {
             (md5_of(&headered), Fix::None),
             (md5_of(&body), Fix::Skip(16)),
         ] {
-            let result = scan(
+            let result = scan_plain(
                 std::slice::from_ref(&dir),
                 &targets(&[game("NES", ".nes", &[&hash])]),
             );
@@ -926,7 +1066,7 @@ mod tests {
             let sub = dir.join(name.replace('.', "-"));
             fs::create_dir_all(&sub).unwrap();
             fs::write(sub.join(name), bytes).unwrap();
-            let result = scan(std::slice::from_ref(&sub), &targets);
+            let result = scan_plain(std::slice::from_ref(&sub), &targets);
             assert_eq!(result.found[&md5_of(&big)].fix, fix, "{name}");
             // The copy Play gets is the big-endian ROM.
             let found = resolve(result.found, &targets, &dir.join("copies"));
@@ -954,7 +1094,7 @@ mod tests {
             ],
         );
         let targets = targets(&[emerald()]);
-        let result = scan(std::slice::from_ref(&roms), &targets);
+        let result = scan_plain(std::slice::from_ref(&roms), &targets);
         let source = RomSource {
             file: roms.join("GBA.zip"),
             entry: Some("Pokemon - Emerald Version (USA, Europe).gba".into()),
@@ -1258,6 +1398,146 @@ mod tests {
             vec![emerald()]
         );
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn scan_cached(dir: &Path, targets: &Targets, cache: ScanCache) -> (Scan, ScanCache) {
+        scan(&[dir.to_path_buf()], targets, cache, |_, _| {})
+    }
+
+    #[test]
+    fn progress_sees_every_file_once_and_ends_at_the_total() {
+        let dir = temp_dir("scan-progress");
+        fs::write(dir.join("a.gba"), b"a").unwrap();
+        fs::write(dir.join("b.gba"), b"b").unwrap();
+        write_zip(&dir.join("c.zip"), &[("c.gba", b"c")]);
+        fs::write(dir.join("notes.txt"), b"skipped").unwrap();
+        fs::write(dir.join("disc.iso"), b"skipped").unwrap();
+        let mut calls = Vec::new();
+        scan(
+            std::slice::from_ref(&dir),
+            &targets(&[emerald()]),
+            ScanCache::default(),
+            |done, total| calls.push((done, total)),
+        );
+        // The list is known first, then each file reports once.
+        assert_eq!(calls, [(0, 3), (1, 3), (2, 3), (3, 3)]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Writes `bytes` over `file` and gives it back its old modified time.
+    fn overwrite_keeping_time(file: &Path, bytes: &[u8]) {
+        let modified = fs::metadata(file).unwrap().modified().unwrap();
+        fs::write(file, bytes).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(file)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+    }
+
+    #[test]
+    fn an_unchanged_file_is_not_read_again() {
+        let dir = temp_dir("cache-hit");
+        let rom = dir.join("a.gba");
+        fs::write(&rom, b"original").unwrap();
+        let targets = targets(&[emerald()]);
+        let (first, cache) = scan_cached(&dir, &targets, ScanCache::default());
+        assert_eq!(first.unrecognised.len(), 1);
+        // Same length and time, other bytes: a re-read would see a different MD5.
+        overwrite_keeping_time(&rom, b"tampered");
+        let (_, again) = scan_cached(&dir, &targets, cache.clone());
+        assert_eq!(again, cache, "the record was reused, so nothing was opened");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_changed_length_or_time_is_read_again() {
+        let dir = temp_dir("cache-miss");
+        let rom = dir.join("a.gba");
+        fs::write(&rom, b"original").unwrap();
+        let targets = targets(&[emerald()]);
+        let (_, cache) = scan_cached(&dir, &targets, ScanCache::default());
+        overwrite_keeping_time(&rom, b"tampered");
+        let modified = fs::metadata(&rom).unwrap().modified().unwrap();
+        // A later modified time.
+        fs::File::options()
+            .write(true)
+            .open(&rom)
+            .unwrap()
+            .set_modified(modified + std::time::Duration::from_secs(5))
+            .unwrap();
+        let (_, newer) = scan_cached(&dir, &targets, cache.clone());
+        assert_ne!(newer, cache, "a new modified time means a re-read");
+        fs::write(&rom, b"a longer file than before").unwrap();
+        let (_, longer) = scan_cached(&dir, &targets, newer.clone());
+        assert_ne!(longer, newer, "a new length means a re-read");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_removed_files_record_is_dropped() {
+        let dir = temp_dir("cache-drop");
+        fs::write(dir.join("a.gba"), b"a").unwrap();
+        fs::write(dir.join("b.gba"), b"b").unwrap();
+        let targets = targets(&[emerald()]);
+        let (_, cache) = scan_cached(&dir, &targets, ScanCache::default());
+        assert_eq!(cache.files.len(), 2);
+        fs::remove_file(dir.join("b.gba")).unwrap();
+        let (_, cache) = scan_cached(&dir, &targets, cache);
+        assert_eq!(cache.files.len(), 1);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_zip_without_roms_is_recorded_too() {
+        let dir = temp_dir("cache-empty-zip");
+        write_zip(&dir.join("docs.zip"), &[("readme.txt", b"hi")]);
+        let (_, cache) = scan_cached(&dir, &targets(&[emerald()]), ScanCache::default());
+        assert_eq!(cache.files.len(), 1);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_bad_cache_file_is_an_empty_cache() {
+        let dir = temp_dir("cache-bad");
+        let file = dir.join("rom-scan.json");
+        assert_eq!(ScanCache::load(&file), ScanCache::default(), "missing");
+        fs::write(&file, b"{ not json").unwrap();
+        assert_eq!(ScanCache::load(&file), ScanCache::default(), "corrupt");
+        fs::write(&file, br#"{"version":99,"endings":[],"files":{}}"#).unwrap();
+        assert_eq!(
+            ScanCache::load(&file),
+            ScanCache::default(),
+            "other version"
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_saved_cache_loads_back() {
+        let dir = temp_dir("cache-roundtrip");
+        write_zip(&dir.join("a.zip"), &[("a.gba", b"abc")]);
+        let (_, cache) = scan_cached(&dir, &targets(&[emerald()]), ScanCache::default());
+        let file = dir.join("rom-scan.json");
+        cache.save(&file).unwrap();
+        assert_eq!(ScanCache::load(&file), cache);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_hash_recorded_while_no_game_matched_is_found_once_the_targets_include_it() {
+        let dir = temp_dir("cache-new-game");
+        let rom = dir.join("a.gba");
+        fs::write(&rom, b"original").unwrap();
+        let (first, cache) = scan_cached(&dir, &targets(&[emerald()]), ScanCache::default());
+        assert!(first.found.is_empty());
+        // The file is unchanged and no longer readable as it was: only the record can answer.
+        overwrite_keeping_time(&rom, b"tampered");
+        let hash = md5_of(b"original");
+        let (second, _) = scan_cached(&dir, &targets(&[game("GBA", ".gba", &[&hash])]), cache);
+        assert_eq!(second.found[&hash], plain(rom));
         fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -17,6 +17,7 @@
   import RomFolders from "../lib/RomFolders.svelte";
   import Segmented from "../lib/Segmented.svelte";
   import Spinner from "../lib/Spinner.svelte";
+  import { scanCounts } from "../lib/scan";
   import { type Entry, PLATFORMS, type Status } from "../lib/platforms";
   import type { Pick } from "../lib/routing";
   import { relativeTime } from "../lib/time";
@@ -36,7 +37,7 @@
     onHostFile: (path: string) => void; // "Host a game with this" for a dropped .yaml
   } = $props();
 
-  let view = $state<LibraryView>({ folders: [], scanning: false, games: [], error: null, unrecognised: [], unrecognisedCount: 0 });
+  let view = $state<LibraryView>({ folders: [], scanning: false, scanDone: 0, scanTotal: 0, games: [], error: null, unrecognised: [], unrecognisedCount: 0 });
   let seen = false;   // a snapshot event arrived, so the first library() reply is older
   // recipes: every PC game with a recipe, and how far each is set up.
   let recipes = $state<RecipeGame[]>([]);
@@ -307,7 +308,7 @@
           {#if view.error}
             <p class="hint" role="alert">{view.error}</p>
           {:else if view.scanning}
-            <p aria-live="polite"><Spinner label="Scanning" /> Looking for ROMs…</p>
+            <p aria-live="polite"><Spinner label="Scanning" /> Looking for ROMs…{#if view.scanTotal > 0}{" "}<span aria-hidden="true">{scanCounts(view)}</span>{/if}</p>
           {:else}
             <p>Add the folders where you keep your ROMs, and pallago shows which games you can play. It only reads them.</p>
             <button class="accent-button" onclick={addFolder}>Add folder…</button>

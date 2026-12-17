@@ -231,7 +231,7 @@ export const states: State[] = [
   { name: "library-empty", query: "screen=home",
     reach: async (p) => { await expect(p.getByText(/Add the folders/)).toBeVisible(); await expect(p.getByLabel("Scanning")).toHaveCount(0); } },
   { name: "library-scanning", query: "screen=home&scenario=libraryMixed&hold=scan",
-    reach: (p) => expect(p.getByText("Looking for ROMs…")).toBeVisible() },
+    reach: (p) => expect(p.getByText("412 of 1,904 files").first()).toBeVisible() },
   { name: "library-mixed", query: "screen=home&scenario=libraryMixed",
     reach: async (p) => { await expect(p.getByRole("button", { name: /^Pokemon Emerald/ })).toBeVisible(); await expect(p.getByRole("button", { name: /^Stardew Valley/ })).toBeVisible(); } },
   { name: "library-filtered", query: "screen=home&scenario=libraryMixed",

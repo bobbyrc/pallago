@@ -2,6 +2,7 @@
   // library-frontend: the ROM folder list, shown in the Library's drawer. Same rows and copy as before the redesign.
   import type { LibraryView } from "./api";
   import Spinner from "./Spinner.svelte";
+  import { scanCounts } from "./scan";
   import { fileName, nameOf, suffixOf, where } from "./platforms";
 
   let { view, onadd, onremove, onrescan }: {
@@ -35,7 +36,7 @@
   {/if}
 </div>
 <p class="status" aria-live="polite">
-  {#if view.scanning}<Spinner label="Scanning" /> Looking for ROMs…{:else if view.folders.length > 0}{summary}{/if}
+  {#if view.scanning}<Spinner label="Scanning" /> Looking for ROMs…{#if view.scanTotal > 0}{" "}<span aria-hidden="true">{scanCounts(view)}</span>{/if}{:else if view.folders.length > 0}{summary}{/if}
 </p>
 
 {#if view.unrecognisedCount > 0}

@@ -462,6 +462,10 @@ pub struct LibraryView {
     /// The ROM folders the player added, in the order added.
     pub folders: Vec<String>,
     pub scanning: bool,
+    /// Files read so far and files to read in the scan; both 0 when not scanning or before the
+    /// folders are listed.
+    pub scan_done: usize,
+    pub scan_total: usize,
     /// Alphabetical. Empty until the first scan has the game list.
     pub games: Vec<LibraryGame>,
     /// Why the game list couldn't be had, shown in its place.
