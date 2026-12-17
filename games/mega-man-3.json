@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "game": "Mega Man 3",
+  "console": "NES",
+  "core": "fceumm",
+  "link": "bridge",
+  "base": "rom_file"
+}

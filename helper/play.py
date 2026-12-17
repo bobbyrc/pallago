@@ -16,13 +16,15 @@ A <rom> is the game file itself or a .zip holding exactly one game file.
                                         (slot <player>, patched <rom>); prints "Running handler for <game>" once the
                                         client has reached the game; runs until stopped
   play.py sni-client <address>          runs Archipelago's SNI Client headless against the room at <address>, talking to the game through pallago's SNI; runs until stopped
-  play.py base <game> <rom>... <output> builds the base ROM of a game made from several ROMs (PARTS) with Archipelago's own
-                                        code, from one ROM per part in PARTS order; prints {"ok": true}
+  play.py base <game> <rom>... <output> builds the base ROM of a game made from several ROMs ("parts" in its games/ file)
+                                        with Archipelago's own code, from one ROM per part in that order; prints {"ok": true}
 
 Every failure prints {"error": "<plain words>"} as the last line of stdout and exits 1.
 """
 
 import asyncio
+import functools
+import glob
 import hashlib
 import json
 import logging
@@ -35,19 +37,61 @@ import zipfile
 
 SNI_ADDRESS = "ws://127.0.0.1:23074"  # pallago's own SNI, started bound to loopback
 
-
-# smz3: games whose base ROM Archipelago builds from several ROMs. Per game: the module that builds it, and per part
-# the label a player understands, the settings group whose rom_file Archipelago reads, and that module's MD5 constant.
-PARTS = {
-    "SMZ3": ("worlds.smz3.Rom", [
-        ("Super Metroid (Japan, USA)", "sm_options", "SMJUHASH"),
-        ("A Link to the Past (Japan 1.0)", "lttp_options", "LTTPJPN10HASH"),
-    ]),
-}
+# rom-games: one JSON file per ROM game, beside helper/ in the repository and in the packaged runtime (games/README.md).
+GAMES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "games")
+GAME_KEYS = {"format", "game", "console", "core", "link"}
+OPTIONAL_KEYS = {"client", "ready_line", "parts", "base", "core_options"}
 
 
 class PlayError(Exception):
     """A failure the player can act on; its message is shown as is."""
+
+
+def game_file_problem(game) -> str | None:
+    """What is wrong with one parsed game file, or None. desktop/crates/pallago-core/src/game_files.rs checks the same."""
+    if not isinstance(game, dict):
+        return "not a JSON object"
+    if unknown := sorted(set(game) - GAME_KEYS - OPTIONAL_KEYS):
+        return f"unknown keys {unknown}"
+    if missing := sorted(GAME_KEYS - set(game)):
+        return f"missing keys {missing}"
+    if game["format"] != 1:
+        return f"unknown format {game['format']}"
+    if game["link"] not in ("bridge", "sni", "own"):
+        return f"unknown link {game['link']!r}"
+    if (game["link"] == "own") != ("client" in game) or (game["link"] == "own") != ("ready_line" in game):
+        return 'client and ready_line go with link "own", and only with it'
+    if "base" in game and game["base"] != "rom_file":
+        return f"unknown base {game['base']!r}"
+    if "parts" in game:
+        parts = game["parts"]
+        if not isinstance(parts, dict) or set(parts) != {"module", "roms"} or not parts["roms"] or any(
+                not isinstance(rom, dict) or set(rom) != {"label", "options", "md5_constant"} for rom in parts["roms"]):
+            return 'parts must be {"module", "roms": [{"label", "options", "md5_constant"}, ...]}'
+    return None
+
+
+@functools.cache
+def rom_games(folder: str = GAMES_DIR) -> dict[str, dict]:
+    """Every ROM game pallago can start, by Archipelago game name, from its file in games/."""
+    games = {}
+    for path in sorted(glob.glob(os.path.join(folder, "*.json"))):
+        with open(path, encoding="utf-8") as f:
+            game = json.load(f)
+        if problem := game_file_problem(game):
+            raise ValueError(f"games/{os.path.basename(path)}: {problem}")
+        games[game["game"]] = game
+    if not games:
+        raise ValueError(f"no game files in {folder}")
+    return games
+
+
+def parts() -> dict[str, tuple[str, list[tuple[str, str, str]]]]:
+    """smz3: games whose base ROM Archipelago builds from several ROMs. Per game: the module that builds it, and per part
+    the label a player understands, the settings group whose rom_file Archipelago reads, and that module's MD5 constant."""
+    return {name: (game["parts"]["module"], [(rom["label"], rom["options"], rom["md5_constant"])
+                                             for rom in game["parts"]["roms"]])
+            for name, game in rom_games().items() if "parts" in game}
 
 
 def read_manifest(patch: str) -> dict:
@@ -99,8 +143,8 @@ def read_rom(manifest: dict, rom: str) -> bytes:
     except (OSError, zipfile.BadZipFile) as e:
         raise PlayError(f"Couldn't read that ROM: {e}") from e
     if manifest["base_checksums"] and hashlib.md5(data).hexdigest() not in manifest["base_checksums"]:
-        if game in PARTS:
-            labels = " and ".join(label for label, _, _ in PARTS[game][1])
+        if game in (built := parts()):
+            labels = " and ".join(label for label, _, _ in built[game][1])
             raise PlayError(f"pallago builds {game} from your {labels} ROMs. Add the folders holding them to the Library.")
         raise PlayError(f"That ROM isn't the version {game} needs.")
     return data
@@ -141,9 +185,9 @@ def patch(patch_file: str, rom: str, output: str) -> None:
     if handler is None:
         raise PlayError(f"pallago can't patch {manifest['game']} games yet.")
     container = handler(patch_file)
-    # bridge-consoles: NES worlds build their base themselves (headerless ROM plus their own iNES header).
-    # shortcut: only .nes builds its base through the world's own rom_file setting, move every game to it when a second console needs it
-    if manifest["result_file_ending"].lower() == ".nes":
+    # bridge-consoles: worlds whose file says "base": "rom_file" (the NES ones: headerless ROM plus their own iNES
+    # header) build their base themselves, from the world's own rom_file setting.
+    if rom_games().get(manifest["game"], {}).get("base") == "rom_file":
         with tempfile.TemporaryDirectory(prefix="pallago-base-") as tmp:
             base = os.path.join(tmp, "base" + manifest["result_file_ending"])
             with open(base, "wb") as f:
@@ -163,11 +207,12 @@ def patch(patch_file: str, rom: str, output: str) -> None:
 
 
 def build_base(game: str, roms: list[str], output: str) -> None:
-    """Builds the base ROM of a game in PARTS with the world's own get_base_rom_bytes(), from one ROM per part, and
+    """Builds the base ROM of a game with parts with the world's own get_base_rom_bytes(), from one ROM per part, and
     writes it to output only when its MD5 is the one the game's patches need."""
-    if game not in PARTS or len(roms) != len(PARTS[game][1]):
+    built = parts()
+    if game not in built or len(roms) != len(built[game][1]):
         raise PlayError(f"pallago doesn't build a base ROM for {game}.")
-    module_name, parts = PARTS[game]
+    module_name, game_parts = built[game]
     use_user_dir()
     import importlib
     import settings
@@ -176,7 +221,7 @@ def build_base(game: str, roms: list[str], output: str) -> None:
     from worlds.Files import AutoPatchRegister
     settings.no_gui = True  # a missing ROM must raise, never open Archipelago's file dialog
     module = importlib.import_module(module_name)
-    for (label, _, constant), rom in zip(parts, roms):
+    for (label, _, constant), rom in zip(game_parts, roms):
         try:
             with open(rom, "rb") as f:
                 data = bytes(read_snes_rom(f))
@@ -187,7 +232,7 @@ def build_base(game: str, roms: list[str], output: str) -> None:
     build = module.get_base_rom_bytes
     overrides = []
     try:
-        for (_, key, _), rom in zip(parts, roms):
+        for (_, key, _), rom in zip(game_parts, roms):
             overrides.append(set_rom_file(getattr(settings.get_settings(), key), rom))
         vars(build).pop("base_rom_bytes", None)  # the world caches its image on the function: never reuse another call's
         data = build()
@@ -230,10 +275,11 @@ def gauntlet_address(player: str, address: str) -> str:
 
 def own_args(game: str, address: str, player: str, environ: dict[str, str]) -> list[str]:
     """The arguments for the game's client launch(). The room's password comes from the environment, as in client_args."""
-    if game == "Gauntlet Legends":
+    client = rom_games()[game]["client"]
+    if client == "gauntlet":
         address = gauntlet_address(player, address)
     args = ["--nogui", "--connect", address]
-    if game == "Links Awakening DX":
+    if client == "ladx":
         args.append("--no-magpie")  # Magpie listens on every interface; pallago keeps listeners on 127.0.0.1
     if password := environ.get("PALLAGO_ROOM_PASSWORD"):
         args += ["--password", password]
@@ -268,7 +314,7 @@ def start_ladx(argv: list[str], rom: str) -> None:
     launch(*argv)
 
 
-GAUNTLET_LINE = "pallago: Gauntlet Legends is running in RetroArch"
+GAUNTLET_LINE = "pallago: the game is running in RetroArch"  # games/gauntlet-legends.json's ready_line
 
 
 def mark_gauntlet_running(socket_class) -> None:
@@ -329,18 +375,19 @@ def start_mmbn3(argv: list[str], rom: str) -> None:
     asyncio.run(main())
 
 
-OWN_GAMES = {
-    # game: (the line its client logs once it has reached the game, how to start its client)
-    "Links Awakening DX": ("Connected to Retroarch", start_ladx),
-    "Gauntlet Legends": (GAUNTLET_LINE, start_gauntlet),
-    "MegaMan Battle Network 3": ("Successfully Connected to GBA", start_mmbn3),
+# own-clients: how to start each game's own client, by the "client" id in its games/ file.
+OWN_CLIENTS = {
+    "ladx": start_ladx,
+    "gauntlet": start_gauntlet,
+    "mmbn3": start_mmbn3,
 }
 
 
 def own(game: str, address: str, player: str, rom: str) -> None:
-    if game not in OWN_GAMES:
+    spec = rom_games().get(game, {})
+    if spec.get("link") != "own":
         raise PlayError(f"pallago can't start {game} yet.")
-    marker, start = OWN_GAMES[game]
+    marker, start = spec["ready_line"], OWN_CLIENTS[spec["client"]]
     sys.argv = [sys.argv[0], "--nogui"]  # Utils reads --nogui from argv when first imported
     use_user_dir()
     # Archipelago's clients log to the "Client" logger. Utils.init_logging clears only the root handlers, so this one survives.

@@ -13,6 +13,7 @@ pub mod helper;
 pub mod host;
 pub mod library;
 // library-frontend:
+pub mod game_files;
 pub mod library_art;
 pub mod library_info;
 pub mod packets;

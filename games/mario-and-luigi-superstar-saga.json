@@ -1,0 +1,7 @@
+{
+  "format": 1,
+  "game": "Mario & Luigi Superstar Saga",
+  "console": "Game Boy Advance",
+  "core": "mgba",
+  "link": "bridge"
+}

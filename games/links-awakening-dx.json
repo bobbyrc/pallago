@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "game": "Links Awakening DX",
+  "console": "Game Boy Color",
+  "core": "sameboy",
+  "link": "own",
+  "client": "ladx",
+  "ready_line": "Connected to Retroarch"
+}

@@ -1562,11 +1562,12 @@ function longGames(): LibraryGame[] {
   });
 }
 
-// rom-onboarding: mirrors GAMES in desktop/crates/pallago-core/src/play_checklist.rs.
-const ROM_GAMES = new Set(["Pokemon Emerald", "Castlevania - Circle of the Moon", "Mario & Luigi Superstar Saga",
-  "Yu-Gi-Oh! 2006", "MegaMan Battle Network 3", "Pokemon Red and Blue", "Links Awakening DX", "Mega Man 2", "Mega Man 3",
-  "Super Metroid", "Super Mario World", "EarthBound", "Lufia II Ancient Cave", "A Link to the Past", "Castlevania 64",
-  "Gauntlet Legends", "SMZ3"]);
+// rom-games: the games pallago can start, from the same games/*.json files the app is built with. A function, not a
+// constant: Playwright's specs import this module outside Vite, where import.meta.glob doesn't exist.
+function romGames(): Set<string> {
+  const files = import.meta.glob<{ game: string }>("../../../../../games/*.json", { eager: true, import: "default" });
+  return new Set(Object.values(files).map((g) => g.game));
+}
 // snes-sni: the scenarios whose SNES start (Super Metroid) asks to download SNI; romNoRetroArchNoSni also asks for RetroArch.
 const SNI_SCENARIOS = ["romNoSni", "romSniDownloadFails", "romNoRetroArchNoSni"];
 
@@ -1581,8 +1582,9 @@ function initialLibrary(scenario: string): LibraryView {
     platform: PLATFORM_OF[name] ?? "other",   // library-frontend
     parts: [],
   }));
-  // rom-onboarding: the games in play_checklist.rs's GAMES table can start, so none says "Not in pallago yet".
-  for (const g of games) if (ROM_GAMES.has(g.name)) g.playSupported = true;
+  // rom-onboarding: the games in games/ can start, so none says "Not in pallago yet".
+  const romGameNames = romGames();
+  for (const g of games) if (romGameNames.has(g.name)) g.playSupported = true;
   const view: LibraryView = { folders: [], scanning: false, scanDone: 0, scanTotal: 0, games, error: null, unrecognised: [], unrecognisedCount: 0 };
   if (!scenario.startsWith("library")) return view;
   const file = (path: string, entry: string | null = null, note: string | null = null): LibraryFile => ({ path, entry, note });

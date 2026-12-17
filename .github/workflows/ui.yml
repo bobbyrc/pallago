@@ -3,9 +3,9 @@ name: ui
 on:
   push:
     branches: [main]
-    paths: ["desktop/ui/**", ".github/workflows/ui.yml"]
+    paths: ["desktop/ui/**", "games/**", ".github/workflows/ui.yml"]
   pull_request:
-    paths: ["desktop/ui/**", ".github/workflows/ui.yml"]
+    paths: ["desktop/ui/**", "games/**", ".github/workflows/ui.yml"]
 
 permissions:
   contents: read
