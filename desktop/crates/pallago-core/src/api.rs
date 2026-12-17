@@ -497,6 +497,9 @@ pub struct InstalledWorld {
     /// The file itself, for Remove.
     pub path: String,
     pub game: String,
+    /// Archipelago's name for the game, once it loaded: the Library shows the game of that name
+    /// as this community game, not an official one. None until checked, or when it didn't load.
+    pub name: Option<String>,
     pub version: Option<String>,
     /// "owner/repo" on GitHub, for a world installed from the community list.
     pub repo: Option<String>,

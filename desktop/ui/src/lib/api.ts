@@ -363,6 +363,9 @@ export interface InstalledWorld {
   /** The file itself, for Remove. */
   path: string;
   game: string;
+  /** Archipelago's name for the game once it loaded: the Library shows the game of that name as this
+   *  community game, not an official one. Null until checked, or when it didn't load. */
+  name: string | null;
   version: string | null;
   /** "owner/repo" on GitHub, for a world installed from the community list. */
   repo: string | null;

@@ -1,12 +1,14 @@
 <script lang="ts">
   // library-frontend: the drawer's view of one game: its cover, what to do next, and the ROM file it matched.
-  import type { LibraryGame, RecipeGame } from "./api";
+  import type { InstalledWorld, LibraryGame, RecipeGame } from "./api";
   import CoverArt from "./CoverArt.svelte";
   import Pill from "./Pill.svelte";
-  import { type Entry, fileName, nameOf, platformInfo, suffixOf, where } from "./platforms";
+  import Spinner from "./Spinner.svelte";
+  import { type CommunityGame, type Entry, fileName, nameOf, platformInfo, suffixOf, where } from "./platforms";
   import type { Pick } from "./routing";
 
-  let { entry, load, onplay, onchoosepatch, onaddfolder, onrecipe, onsolo, onfriends, oninvited, onchoosefolder, folderError }: {
+  let { entry, load, onplay, onchoosepatch, onaddfolder, onrecipe, onsolo, onfriends, oninvited, onchoosefolder, folderError,
+    oninstall, onremove, busy = null, removing = false, problem = "" }: {
     entry: Entry;
     load: (game: string) => Promise<string | null>;
     onplay: (g: LibraryGame) => void;
@@ -19,10 +21,22 @@
     oninvited: () => void;
     onchoosefolder: (r: RecipeGame) => void;
     folderError: string;
+    // community-library: Install and Update ask for the confirmation first; `busy` is the game being installed,
+    // `problem` the last install's or removal's error for this game.
+    oninstall?: (c: CommunityGame) => void;
+    onremove?: (w: InstalledWorld) => void;
+    busy?: string | null;
+    removing?: boolean;
+    problem?: string;
   } = $props();
   let shown = $state(false);   // the cover is a real image, so its credit shows
   const g = $derived(entry.rom);
   const r = $derived(entry.recipe);
+  const c = $derived(entry.community);
+  // community-library: a download size in plain units.
+  const size = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
+  // A traceback ends with the exception itself; a plain sentence is one line.
+  const lastLine = (text: string) => text.split("\n").filter(Boolean).at(-1) ?? text;
 </script>
 
 <div class="detail">
@@ -30,11 +44,42 @@
   {#if shown}<p class="credit">{g ? "Box art: libretro-thumbnails" : "Art: Steam"}</p>{/if}
   <h2 class="rounded">{entry.title}</h2>
   {#if entry.description}<p class="description">{entry.description}</p>{/if}
-  <p class="platform muted">{platformInfo(entry.platform).label}</p>
+  {#if c}
+    {@const l = c.listed}
+    {@const w = c.installed}
+    {#if l?.authors.length}<p class="platform muted">By {l.authors.join(", ")}</p>{/if}
+    <p class="platform muted">{[`Version ${w?.version ?? l?.version ?? "unknown"}`, l && !w ? size(l.size) : "", w ? "" : `From ${l?.repo} on GitHub`].filter(Boolean).join(" · ")}</p>
+  {:else}
+    <p class="platform muted">{platformInfo(entry.platform).label}</p>
+  {/if}
   <Pill text={entry.status.text} style={entry.status.kind === "ready" ? "accent" : "muted"} />
 
   <div class="next">
-    {#if g}
+    {#if c}
+      <!-- community-library: install, update and remove, with progress and errors in place. -->
+      {@const w = c.installed}
+      {#if busy === entry.title || busy === c.listed?.game}
+        <p class="busy" aria-live="polite"><Spinner label="Installing" /> Installing {busy}…</p>
+      {:else if !w && c.listed}
+        <p>Other players wrote this game's code. It runs on this computer with your permissions, so install only games from people you trust.</p>
+        <button class="accent-button" disabled={busy !== null} onclick={() => oninstall?.(c)}>Install</button>
+        {#if busy}<p class="muted">pallago is installing {busy}. You can install this one when it's done.</p>{/if}
+      {:else if w}
+        {#if w.error}
+          <p class="hint" role="alert">Archipelago couldn't load it: {lastLine(w.error)}</p>
+        {:else}
+          <p>pallago can't set this game up yet. You can still join a room for it and track it here.</p>
+          <button class="plain link" onclick={oninvited}>I was invited</button>
+        {/if}
+        <div class="row">
+          {#if w.update && w.listId}
+            <button class="accent-button" disabled={busy !== null || removing} onclick={() => oninstall?.(c)}>Update to {w.update}</button>
+          {/if}
+          <button class="plain link" disabled={busy !== null || removing} onclick={() => onremove?.(w)}>{removing ? "Removing…" : "Remove"}</button>
+        </div>
+      {/if}
+      {#if problem}<p class="hint small" role="alert">{problem}</p>{/if}
+    {:else if g}
       {#if g.playReady}
         <!-- library-home: -->
         <div class="plays">
@@ -124,6 +169,10 @@
   .link { font-size: 12px; color: var(--accent-text); }
   .link:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 2px; }
   .caps { letter-spacing: 0.6px; }
+  /* community-library: */
+  .row { display: flex; align-items: center; gap: 14px; }
+  .busy { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+  .link:disabled { opacity: 0.45; cursor: default; }
   .file-name { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
   .file-suffix { font-size: 12px; color: var(--muted); }
   .where { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; user-select: text; }

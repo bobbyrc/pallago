@@ -49,6 +49,10 @@ the others; do not reuse a pair, so each place keeps its own colour.
   percent still moves; an unmeasured one (`total` 0) shows a spinner and a sweeping bar. Reduce
   motion stills both. `spinner={false}` drops the line's spinner where one already turns beside it,
   as on Starting, whose set-up step has its own. Used by the Recipe and Starting screens.
+- **ConsoleMenu** (`ConsoleMenu.svelte`): community-library: the Library toolbar's console filter, a
+  menu of radio items with counts. Keyboard as the Advanced menu: arrows, Home, End, Escape.
+- **InstallConfirm** (`InstallConfirm.svelte`): community-library: the confirmation before a community
+  game installs, shared by the Community screen and the Library. Nothing installs without it.
 - **Pill**: pops once when its text changes, never on first render.
 - **Segmented**: a thumb slides to the chosen option. It falls back to the plain selected style
   until it can measure, so it never flashes in the wrong place.

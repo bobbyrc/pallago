@@ -1,5 +1,5 @@
 // library-frontend: the consoles the Library groups games by, and the helpers its cards and drawer share.
-import type { LibraryFile, LibraryGame, Platform, RecipeGame } from "./api";
+import type { InstalledWorld, LibraryFile, LibraryGame, ListedWorld, Platform, RecipeGame } from "./api";
 
 export const PLATFORMS: { id: Platform; label: string; short: string; icon: string; from: string; to: string }[] = [
   { id: "pc", label: "PC", short: "PC", icon: "monitor", from: "#17805e", to: "#0c5a42" },
@@ -13,10 +13,13 @@ export const PLATFORMS: { id: Platform; label: string; short: string; icon: stri
 ];
 export const platformInfo = (id: Platform) => PLATFORMS.find((p) => p.id === id) ?? PLATFORMS[PLATFORMS.length - 1];
 
-/** A card's or the drawer's status pill: `ready` is the accent colour, `needs` a call to action, `off` dimmed. */
-export type Status = { kind: "ready" | "needs" | "off"; text: string };
-/** One card: a ROM game (`rom`) or a PC game (`recipe`). */
-export type Entry = { key: string; name: string; title: string; description: string; platform: Platform; status: Status; rom?: LibraryGame; recipe?: RecipeGame };
+/** A card's or the drawer's status pill: `ready` is the accent colour, `needs` a call to action, `off` dimmed,
+ *  `quiet` a community game's plain pill. */
+export type Status = { kind: "ready" | "needs" | "off" | "quiet"; text: string };
+/** A community game: on the community list, installed, or both. */
+export type CommunityGame = { listed: ListedWorld | null; installed: InstalledWorld | null };
+/** One card: a ROM game (`rom`), a PC game (`recipe`) or a community game (`community`). */
+export type Entry = { key: string; name: string; title: string; description: string; platform: Platform; status: Status; rom?: LibraryGame; recipe?: RecipeGame; community?: CommunityGame };
 
 export const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 /** The ROM's own name, then what to add: "in SNES.zip · header removed". */

@@ -545,8 +545,11 @@ describe("Library game info", () => {
     expect(card("Hollow Knight").textContent).toContain("Not supported");
     const sections = [...document.querySelectorAll("section")].map((s) => s.querySelector("h2")?.textContent);
     expect(sections.at(-1)).toBe("Other games · 3");
-    const rail = within(screen.getByRole("navigation", { name: "Platforms" })).getAllByRole("button").map((b) => b.textContent);
-    expect(rail.at(-1)).toContain("Other games");
+    // community-library: the consoles moved from the sidebar to the console menu.
+    await fireEvent.click(screen.getByRole("button", { name: /All consoles/ }));
+    const consoles = within(screen.getByRole("menu", { name: "Console" })).getAllByRole("menuitemradio").map((b) => b.textContent);
+    expect(consoles.at(-1)).toContain("Other games");
+    await fireEvent.keyDown(screen.getByRole("menu", { name: "Console" }), { key: "Escape" });
     await fireEvent.click(card("Hollow Knight"));
     const dialog = await screen.findByRole("dialog", { name: "Hollow Knight" });
     expect(within(dialog).getByText(/Beneath the fading town of Dirtmouth/)).toBeTruthy();
@@ -966,5 +969,89 @@ describe("Recipe set-up stage", () => {
     await fireEvent.click(await screen.findByRole("button", { name: "Set up" }));
     expect(await screen.findByRole("progressbar", { name: "Running the installer" })).toBeTruthy();
     expect(screen.getByRole("status", { name: "Running the installer" })).toBeTruthy();
+  });
+});
+
+// community-library: community games in the Library, beside the official ones.
+describe("Library community games", () => {
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
+    this.open = false;
+    this.dispatchEvent(new Event("close"));
+  };
+  const calls = (fake: Fake, method: string) => fake.calls.filter((c) => c.method === method).map((c) => c.args[0]);
+  const section = (name: string) => screen.findByRole("button", { name: new RegExp("^" + name + "\\d") });
+  const card = (name: string) => screen.findByRole("button", { name: new RegExp("^" + name) });
+
+  it("has four sidebar entries with counts and opens on All games", async () => {
+    start("libraryCommunity", "home");
+    await card("A Hat in Time");
+    const rail = within(screen.getByRole("navigation", { name: "Games" })).getAllByRole("button");
+    expect(rail.map((b) => b.textContent?.replace(/\d+$/, ""))).toEqual(["Installed", "All games", "Official games", "Community games"]);
+    expect(rail[1].getAttribute("aria-pressed")).toBe("true");
+    // 25 official games; 7 listed, less two 18+ ones and the two installed; the 2 installed ones once each, not twice.
+    expect(rail.map((b) => Number(b.textContent?.match(/\d+$/)?.[0]))).toEqual([5, 30, 25, 5]);
+    expect(screen.getAllByRole("button", { name: /^Celeste 64/ })).toHaveLength(1);
+  });
+
+  it("installs a community game from its card only after the confirmation", async () => {
+    const fake = start("libraryCommunity", "home");
+    await fireEvent.click(await section("Community games"));
+    await fireEvent.click(await card("SBURBelago"));
+    const drawer = await screen.findByRole("dialog", { name: "SBURBelago" });
+    expect(within(drawer).getByText(/Other players wrote this game's code/)).toBeTruthy();
+    expect(within(drawer).getByText(/By SephDB/)).toBeTruthy();
+    await fireEvent.click(within(drawer).getByRole("button", { name: "Install" }));
+    expect(await screen.findByRole("heading", { name: "Install SBURBelago 2.1.0?" })).toBeTruthy();
+    expect(calls(fake, "communityInstall")).toEqual([]);
+    const confirm = screen.getByRole("heading", { name: "Install SBURBelago 2.1.0?" }).closest("dialog")!;
+    await fireEvent.click(within(confirm).getByRole("button", { name: "Install" }));
+    await waitFor(() => expect(calls(fake, "communityInstall")).toEqual(["sburbelago"]));
+    expect(await within(drawer).findByRole("button", { name: "Remove" })).toBeTruthy();
+    expect(within(drawer).getByRole("button", { name: "I was invited" })).toBeTruthy();
+  });
+
+  it("shows a failed install in place", async () => {
+    start("libraryCommunity", "home");
+    await fireEvent.click(await card("Time Rifters"));
+    const drawer = await screen.findByRole("dialog", { name: "Time Rifters" });
+    await fireEvent.click(within(drawer).getByRole("button", { name: "Install" }));
+    const confirm = (await screen.findByRole("heading", { name: /^Install Time Rifters/ })).closest("dialog")!;
+    await fireEvent.click(within(confirm).getByRole("button", { name: "Install" }));
+    expect((await within(drawer).findByRole("alert")).textContent).toBe("The download of Time Rifters failed. Try again later.");
+  });
+
+  it("offers Update and Remove for an installed game", async () => {
+    const fake = start("libraryCommunity", "home");
+    await fireEvent.click(await section("Installed"));
+    await fireEvent.click(await card("Celeste 64"));
+    const drawer = await screen.findByRole("dialog", { name: "Celeste 64" });
+    expect(within(drawer).getByText("pallago can't set this game up yet. You can still join a room for it and track it here.")).toBeTruthy();
+    await fireEvent.click(within(drawer).getByRole("button", { name: "Update to 1.3.1" }));
+    expect(await screen.findByText("Replaces version 1.2.0.")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await fireEvent.click(within(drawer).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(calls(fake, "communityRemove")).toHaveLength(1));
+    expect(calls(fake, "communityInstall")).toEqual([]);
+  });
+
+  it("says when the community list can't be had, and retries", async () => {
+    const fake = start("libraryCommunityOffline", "home");
+    await fireEvent.click(await section("Community games"));
+    expect((await screen.findByRole("alert")).textContent).toContain("Couldn't download the community list");
+    await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(fake.calls.some((c) => c.method === "communityRetry")).toBe(true);
+  });
+
+  it("filters by console from the menu, community games under Other games", async () => {
+    start("libraryCommunity", "home");
+    await card("A Hat in Time");
+    await fireEvent.click(screen.getByRole("button", { name: /All consoles/ }));
+    await fireEvent.click(screen.getByRole("menuitemradio", { name: /Game Boy Advance/ }));
+    const headings = () => [...document.querySelectorAll("section h2")].map((h) => h.textContent);
+    expect(headings()).toEqual(["Game Boy Advance · 5"]);
+    await fireEvent.click(screen.getByRole("button", { name: /Game Boy Advance/ }));
+    await fireEvent.click(screen.getByRole("menuitemradio", { name: /Other games/ }));
+    expect(screen.getByRole("button", { name: /^A Hat in Time/ })).toBeTruthy();
   });
 });
