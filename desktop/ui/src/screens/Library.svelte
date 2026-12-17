@@ -47,8 +47,6 @@
   const loadRecipes = () => backend.recipes().then((list) => (recipes = list));
   // library-frontend: covers load once per game per visit, from the first time a card is on screen.
   const load = artLoader((game) => backend.libraryArt(game));
-  // community-library: no cover art is fetched for community games; their card is the placeholder tile.
-  const noArt = () => Promise.resolve(null);
 
   // community-library: the community list and installed community games. The list loads without holding up the rest.
   let community = $state<CommunityView>({ installed: [], list: { kind: "loading" }, showAfterDark: false, busy: null, checking: false });
@@ -410,7 +408,7 @@
               {#each shelf.entries as entry (entry.key)}
                 {@const idx = indexOf.get(entry.key) ?? 0}
                 <li onfocusin={() => (current = idx)}>
-                  <GameCard name={entry.name} title={entry.title} platform={entry.platform} status={entry.status} load={entry.community ? noArt : load}
+                  <GameCard name={entry.name} title={entry.title} platform={entry.platform} status={entry.status} {load}
                     tabindex={idx === current ? 0 : -1}
                     onopen={() => openGame(entry.key)} onkey={(e) => keyNav(e, idx)} />
                 </li>
@@ -426,7 +424,7 @@
     <GameDrawer label={openEntry.title} onclose={closeDrawer}>
       <!-- library-home: -->
       {@const key = openEntry.key}
-      <GameDetail entry={openEntry} load={openEntry.community ? noArt : load} onplay={play} onchoosepatch={choosePatch} onaddfolder={addFolder} onrecipe={onRecipe}
+      <GameDetail entry={openEntry} {load} onplay={play} onchoosepatch={choosePatch} onaddfolder={addFolder} onrecipe={onRecipe}
         onsolo={onSolo} onfriends={onFriends} oninvited={onInvited} onchoosefolder={chooseInstallFolder}
         folderError={openEntry.recipe ? (folderError[openEntry.recipe.id] ?? "") : ""}
         oninstall={(c) => askInstall(key, c)} onremove={(w) => remove(key, w)} busy={community.busy}

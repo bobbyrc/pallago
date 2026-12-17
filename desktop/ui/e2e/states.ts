@@ -286,6 +286,9 @@ export const states: State[] = [
       await pickConsole(p, /^Other games/);
       await expect(p.getByRole("button", { name: /^Hollow Knight/ })).toBeVisible();
       await expect(p.getByRole("button", { name: /^Pokemon Emerald/ })).toHaveCount(0);
+      // igdb-covers: an official game with no box art gets its IGDB cover; one the list lacks keeps the placeholder.
+      await expect(p.getByRole("button", { name: /^Hollow Knight/ }).locator("img")).toBeVisible();
+      await expect(p.getByRole("button", { name: /^Terraria/ }).locator(".fallback")).toBeVisible();
     } },
   { name: "library-art-loading", query: "screen=home&scenario=libraryMixed&hold=art",
     reach: (p) => expect(p.getByRole("button", { name: /^Pokemon Emerald/ })).toBeVisible() },
@@ -299,7 +302,10 @@ export const states: State[] = [
   { name: "library-official", query: "screen=home&scenario=libraryCommunity",
     reach: async (p) => { await section(p, "Official games"); await expect(p.getByRole("button", { name: /^Hollow Knight/ })).toBeVisible(); } },
   { name: "library-community", query: "screen=home&scenario=libraryCommunity",
-    reach: async (p) => { await section(p, "Community games"); await expect(p.getByRole("button", { name: /^A Hat in Time/ })).toBeVisible(); } },
+    reach: async (p) => { await section(p, "Community games"); await expect(p.getByRole("button", { name: /^A Hat in Time/ })).toBeVisible();
+      // igdb-covers: a community game the list covers shows its cover, and one it doesn't keeps the placeholder.
+      await expect(p.getByRole("button", { name: /^A Hat in Time/ }).locator("img")).toBeVisible();
+      await expect(p.getByRole("button", { name: /^SBURBelago/ }).locator(".fallback")).toBeVisible(); } },
   { name: "library-console-menu", query: "screen=home&scenario=libraryCommunity",
     reach: async (p) => {
       await expect(p.getByRole("button", { name: /^A Hat in Time/ })).toBeVisible();
