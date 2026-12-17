@@ -57,8 +57,10 @@ Both readers refuse an unknown key, an unknown `format`, `link`, `core` or `base
   the bridge maps memory by it.
 - **Super Nintendo games run on bsnes-mercury.** It is the only core that lets SNI read the game,
   per the games' setup guides.
-- **Kirby's Dream Land 3 and Yoshi's Island are left out: they need a different core.** bsnes-mercury
-  can't run their SA-1 and Super FX chips, and their guides call RetroArch incompatible.
+- **Kirby's Dream Land 3 and Yoshi's Island run on snes9x2010.** Their cartridges carry an extra chip
+  (SA-1 and Super FX), and the bsnes cores crash RetroArch when SNI reads that chip's memory, which is why
+  their setup guides call RetroArch incompatible. On snes9x2010 every region the two clients use can be
+  read and written. Yoshi's Island needs the 1.0 ROM; Rev 1 is refused as the wrong version.
 - **Final Fantasy Mystic Quest is left out:** the pinned Archipelago has no patch handler for it.
 - **The Legend of Zelda is left out:** its Lua connector holds game logic nothing here could prove
   (`docs/superpowers/specs/2026-12-16-own-clients.md`).

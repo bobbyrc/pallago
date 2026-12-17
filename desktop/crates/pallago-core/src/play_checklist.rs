@@ -278,7 +278,7 @@ mod tests {
     #[test]
     fn unsupported_game_cannot_play() {
         let patch = PatchInfo {
-            game: "Kirby's Dream Land 3".into(),
+            game: "The Legend of Zelda".into(),
             player_name: "Kirby".into(),
             server: String::new(),
             base_checksum: String::new(),
@@ -375,6 +375,7 @@ mod tests {
             "Lufia II Ancient Cave",
             "SMZ3",
             "Kirby's Dream Land 3",
+            "Yoshi's Island",
             "The Legend of Zelda",
             "",
         ];
@@ -395,7 +396,12 @@ mod tests {
                 .core_file,
             "mgba_libretro.dll"
         );
-        assert_eq!(supported_game("Kirby's Dream Land 3", Os::Linux), None);
+        assert_eq!(
+            supported_game("Kirby's Dream Land 3", Os::Linux)
+                .unwrap()
+                .core_file,
+            "snes9x2010_libretro.so"
+        );
     }
 
     #[test]
@@ -460,7 +466,18 @@ mod tests {
             supported_game("Pokemon Emerald", Os::MacOs).unwrap().link,
             Link::Bridge
         );
-        assert_eq!(supported_game("Kirby's Dream Land 3", Os::MacOs), None);
+    }
+
+    // The SA-1 and Super FX games run SNI on snes9x2010: the bsnes cores crash RetroArch on their chips' memory.
+    #[test]
+    fn chip_games_link_through_sni_on_snes9x2010() {
+        for game in ["Kirby's Dream Land 3", "Yoshi's Island"] {
+            for os in [Os::MacOs, Os::Windows, Os::Linux] {
+                let found = supported_game(game, os).unwrap_or_else(|| panic!("{game}"));
+                assert_eq!(found.link, Link::Sni, "{game}");
+                assert_eq!(found.core_file, platform::core_file(os, "snes9x2010"));
+            }
+        }
     }
 
     // own-clients:
@@ -572,9 +589,12 @@ Lufia II Ancient Cave | Linux | Some(PlayGame { core_file: "bsnes_mercury_perfor
 SMZ3 | MacOs | Some(PlayGame { core_file: "bsnes_mercury_performance_libretro.dylib", core_name: "bsnes-mercury", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (bsnes-mercury Performance)", link: Sni })
 SMZ3 | Windows | Some(PlayGame { core_file: "bsnes_mercury_performance_libretro.dll", core_name: "bsnes-mercury", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (bsnes-mercury Performance)", link: Sni })
 SMZ3 | Linux | Some(PlayGame { core_file: "bsnes_mercury_performance_libretro.so", core_name: "bsnes-mercury", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (bsnes-mercury Performance)", link: Sni })
-Kirby's Dream Land 3 | MacOs | None
-Kirby's Dream Land 3 | Windows | None
-Kirby's Dream Land 3 | Linux | None
+Kirby's Dream Land 3 | MacOs | Some(PlayGame { core_file: "snes9x2010_libretro.dylib", core_name: "Snes9x 2010", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (Snes9x 2010)", link: Sni })
+Kirby's Dream Land 3 | Windows | Some(PlayGame { core_file: "snes9x2010_libretro.dll", core_name: "Snes9x 2010", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (Snes9x 2010)", link: Sni })
+Kirby's Dream Land 3 | Linux | Some(PlayGame { core_file: "snes9x2010_libretro.so", core_name: "Snes9x 2010", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (Snes9x 2010)", link: Sni })
+Yoshi's Island | MacOs | Some(PlayGame { core_file: "snes9x2010_libretro.dylib", core_name: "Snes9x 2010", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (Snes9x 2010)", link: Sni })
+Yoshi's Island | Windows | Some(PlayGame { core_file: "snes9x2010_libretro.dll", core_name: "Snes9x 2010", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (Snes9x 2010)", link: Sni })
+Yoshi's Island | Linux | Some(PlayGame { core_file: "snes9x2010_libretro.so", core_name: "Snes9x 2010", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (Snes9x 2010)", link: Sni })
 The Legend of Zelda | MacOs | None
 The Legend of Zelda | Windows | None
 The Legend of Zelda | Linux | None
