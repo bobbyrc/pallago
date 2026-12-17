@@ -637,6 +637,87 @@ class OwnClientTest(unittest.TestCase):
         self.assertEqual(play.own_args("MegaMan Battle Network 3", "host:1", "Bridge", {}),
                          ["--nogui", "--connect", "host:1"])
 
+    def test_zillion_args_are_the_plain_ones(self):
+        self.assertEqual(play.own_args("Zillion", "host:1", "Bridge", {"PALLAGO_ROOM_PASSWORD": "pw"}),
+                         ["--nogui", "--connect", "host:1", "--password", "pw"])
+
+    def test_sms_waits_until_retroarch_answers(self):
+        import socket
+        import threading
+        retroarch = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        retroarch.bind(("127.0.0.1", 0))
+        self.addCleanup(retroarch.close)
+        asked = []
+
+        def answer_the_second_question():
+            for _ in range(2):
+                data, sender = retroarch.recvfrom(64)
+                asked.append(data)
+            retroarch.sendto(b"1.22.2\n", sender)
+
+        threading.Thread(target=answer_the_second_question, daemon=True).start()
+        commands = []
+
+        class Context:
+            def command_processor(self, ctx):
+                return lambda raw: commands.append((raw, list(asked)))
+
+        class Loop:
+            def call_soon_threadsafe(self, callback, *args):
+                callback(*args)
+
+        play.send_sms(Context(), Loop(), retroarch.getsockname())
+        self.assertEqual(commands, [("/sms", [b"VERSION", b"VERSION"])])
+
+    def test_zillion_start_waits_for_sms_on_every_os(self):
+        events = []
+
+        class Context:
+            def __init__(self, address, password):
+                events.append(("context", address, password))
+                self.look_for_retroarch = asyncio.Event()
+                self.look_for_retroarch.set()  # what the client does outside Windows
+                self.exit_event = asyncio.Event()
+                self.server_task = None
+
+            def command_processor(self, ctx):
+                def run(raw):
+                    events.append((raw, ctx.look_for_retroarch.is_set()))
+                    ctx.look_for_retroarch.set()  # the client's /sms command
+                return run
+
+            def run_cli(self):
+                events.append("cli")
+
+            async def shutdown(self):
+                events.append("shutdown")
+
+        async def sync_task(ctx):
+            await ctx.look_for_retroarch.wait()
+            events.append("looking")
+            ctx.exit_event.set()
+
+        async def server_loop(ctx):
+            pass
+
+        client = mock.Mock(ZillionContext=Context, zillion_sync_task=sync_task)
+        common = mock.Mock(server_loop=server_loop, get_base_parser=self.base_parser)
+        modules = {"worlds": mock.Mock(), "worlds.zillion": mock.Mock(client=client), "worlds.zillion.client": client,
+                   "CommonClient": common, "Utils": mock.Mock()}
+        with mock.patch.dict(sys.modules, modules), mock.patch("play.wait_for_retroarch") as wait:
+            play.start_zillion(["--nogui", "--connect", "host:1", "--password", "pw"], "game.sms")
+        wait.assert_called_once_with(play.RETROARCH_COMMANDS)
+        self.assertEqual(events, [("context", "host:1", "pw"), "cli", ("/sms", False), "looking", "shutdown"])
+
+    @staticmethod
+    def base_parser():
+        import argparse
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--connect")
+        parser.add_argument("--password")
+        parser.add_argument("--nogui", action="store_true")
+        return parser
+
     def test_marker_relay_prints_the_line_once(self):
         out = io.StringIO()
         log = logging.getLogger("test_play.marker")
@@ -715,7 +796,6 @@ class OwnClientsTest(unittest.TestCase):
         "The Legend of Zelda",  # its Lua connector holds game logic nothing here could prove
         # Listed since their worlds' packages are installed; starting their own clients is not built yet.
         "Secret of Evermore",
-        "Zillion",
     }
 
     def rom_games(self) -> set[str]:

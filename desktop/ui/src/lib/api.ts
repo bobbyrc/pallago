@@ -311,7 +311,7 @@ export interface LibraryFile {
 
 // library-frontend: the console a game runs on, for the cover and its label.
 /** The console a game runs on, or PC. */
-export type Platform = "pc" | "nes" | "snes" | "n64" | "gb" | "gbc" | "gba" | "other";
+export type Platform = "pc" | "nes" | "snes" | "n64" | "gb" | "gbc" | "gba" | "sms" | "other";
 
 /** One game Archipelago patches a ROM for. */
 export interface LibraryGame {

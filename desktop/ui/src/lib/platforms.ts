@@ -9,6 +9,7 @@ export const PLATFORMS: { id: Platform; label: string; short: string; icon: stri
   { id: "gb", label: "Game Boy", short: "GB", icon: "gamepad", from: "#5f6b2a", to: "#3c4517" },
   { id: "gbc", label: "Game Boy Color", short: "GBC", icon: "gamepad", from: "#a0397a", to: "#6e2253" },
   { id: "gba", label: "Game Boy Advance", short: "GBA", icon: "gamepad", from: "#2f63b8", to: "#1d4185" },
+  { id: "sms", label: "Master System", short: "SMS", icon: "gamepad", from: "#1f7a8c", to: "#13505c" },
   { id: "other", label: "Other games", short: "Other", icon: "gamepad", from: "#6b6355", to: "#48423a" },
 ];
 export const platformInfo = (id: Platform) => PLATFORMS.find((p) => p.id === id) ?? PLATFORMS[PLATFORMS.length - 1];

@@ -38,6 +38,11 @@ pub(crate) const CORES: &[(&str, &str, &str)] = &[
         "Snes9x 2010",
         "Nintendo - SNES / SFC (Snes9x 2010)",
     ),
+    (
+        "genesis_plus_gx",
+        "Genesis Plus GX",
+        "Sega - MS/GG/MD/CD (Genesis Plus GX)",
+    ),
 ];
 
 macro_rules! bundled {
@@ -67,6 +72,7 @@ pub const BUNDLED: &[(&str, &str)] = bundled![
     "super-metroid",
     "yoshis-island",
     "yu-gi-oh-2006",
+    "zillion",
 ];
 
 /// One game file. `client`, `ready_line`, `parts` and `base` are read by `helper/play.py`; they are

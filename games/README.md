@@ -61,6 +61,10 @@ Both readers refuse an unknown key, an unknown `format`, `link`, `core` or `base
   (SA-1 and Super FX), and the bsnes cores crash RetroArch when SNI reads that chip's memory, which is why
   their setup guides call RetroArch incompatible. On snes9x2010 every region the two clients use can be
   read and written. Yoshi's Island needs the 1.0 ROM; Rev 1 is refused as the wrong version.
+- **Zillion runs on Genesis Plus GX.** Its own client reads and writes the Master System's 8 KiB work RAM with
+  RetroArch's `READ_CORE_RAM` and `WRITE_CORE_RAM`, at address 0; Genesis Plus GX serves that RAM there.
+  The client waits for its `/sms` command before it looks for RetroArch; `play.py` types it once RetroArch
+  answers, on every OS.
 - **Final Fantasy Mystic Quest is left out:** the pinned Archipelago has no patch handler for it.
 - **The Legend of Zelda is left out:** its Lua connector holds game logic nothing here could prove
   (`docs/superpowers/specs/2026-12-16-own-clients.md`).

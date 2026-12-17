@@ -29,9 +29,11 @@ import hashlib
 import json
 import logging
 import os
+import socket
 import sys
 import tempfile
 import threading
+import time
 import urllib.parse
 import zipfile
 
@@ -375,11 +377,63 @@ def start_mmbn3(argv: list[str], rom: str) -> None:
     asyncio.run(main())
 
 
+RETROARCH_COMMANDS = ("127.0.0.1", 55355)  # pallago's RetroArch command port, NETWORK_CONFIG in play_supervisor.rs
+
+
+def wait_for_retroarch(address: tuple[str, int]) -> None:
+    """Returns once RetroArch answers on its command port. A plain socket on purpose: the Windows bug the Zillion
+    client waits out (python/cpython#91227) breaks asyncio's UDP transport, not this."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(1)
+        while True:
+            try:
+                s.sendto(b"VERSION", address)
+                s.recvfrom(64)
+                return
+            except OSError:  # nothing listening yet (Windows reports that as a reset) or no answer in time
+                time.sleep(0.5)
+
+
+def send_sms(ctx, loop, address: tuple[str, int]) -> None:
+    """Types the Zillion client's /sms command for the player, once RetroArch answers."""
+    wait_for_retroarch(address)
+    loop.call_soon_threadsafe(ctx.command_processor(ctx), "/sms")
+
+
+def start_zillion(argv: list[str], rom: str) -> None:
+    # Mirrors worlds/zillion/client.py's main(), minus its patching (pallago already patched) and its print of the
+    # arguments, which hold the room's password.
+    import colorama
+    import Utils
+    Utils.init_logging("ZillionClient")
+    from CommonClient import get_base_parser, server_loop
+    from worlds.zillion.client import ZillionContext, zillion_sync_task
+
+    async def main() -> None:
+        args = get_base_parser().parse_args(argv)
+        ctx = ZillionContext(args.connect, args.password)
+        # The client waits for /sms only on Windows; every OS waits here, and pallago sends it once RetroArch answers.
+        ctx.look_for_retroarch.clear()
+        threading.Thread(target=send_sms, args=(ctx, asyncio.get_running_loop(), RETROARCH_COMMANDS),
+                         daemon=True).start()
+        ctx.server_task = asyncio.create_task(server_loop(ctx), name="ServerLoop")
+        ctx.run_cli()
+        sync_task = asyncio.create_task(zillion_sync_task(ctx))
+        await ctx.exit_event.wait()
+        ctx.server_address = None
+        await sync_task
+        await ctx.shutdown()
+
+    colorama.just_fix_windows_console()
+    asyncio.run(main())
+
+
 # own-clients: how to start each game's own client, by the "client" id in its games/ file.
 OWN_CLIENTS = {
     "ladx": start_ladx,
     "gauntlet": start_gauntlet,
     "mmbn3": start_mmbn3,
+    "zillion": start_zillion,
 }
 
 

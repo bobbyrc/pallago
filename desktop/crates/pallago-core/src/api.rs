@@ -499,7 +499,7 @@ pub struct LibraryView {
 /// The console a game runs on, or PC; picks the Library shelf, the art source and the fallback tile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum Platform { Pc, Nes, Snes, N64, Gb, Gbc, Gba, Other }
+pub enum Platform { Pc, Nes, Snes, N64, Gb, Gbc, Gba, Sms, Other }
 
 // community:
 // ---------- Community games ----------

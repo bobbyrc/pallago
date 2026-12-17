@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "game": "Zillion",
+  "console": "Master System",
+  "core": "genesis_plus_gx",
+  "link": "own",
+  "client": "zillion",
+  "ready_line": "everything connected"
+}
