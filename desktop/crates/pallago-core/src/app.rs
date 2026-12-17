@@ -4375,6 +4375,7 @@ mod tests {
     #[tokio::test]
     async fn library_art_for_a_pc_game_asks_for_its_steam_cover() {
         let dir = temp_dir("library-art-steam");
+        fs::write(dir.join("library-covers.json"), "{}").unwrap(); // no IGDB cover, whatever is bundled
         let mut parts = Parts::new(&dir);
         parts.recipes = vec![crate::recipe::BUNDLED[0].to_string()];
         let sink = Recorder::new();
@@ -4453,11 +4454,11 @@ mod tests {
         parts.fetch.answer(
             crate::library_art::COVERS_URL,
             200,
-            br#"{"Hades II": "new123"}"#.to_vec(),
+            br#"{"Zzz Not A Real Game": "new123"}"#.to_vec(),
         );
         parts.fetch.answer(&url, 200, JPEG.to_vec());
         assert_eq!(
-            app.library_art("Hades II".into()).await,
+            app.library_art("Zzz Not A Real Game".into()).await,
             None,
             "the bundled list has no cover for it"
         );
@@ -4471,7 +4472,9 @@ mod tests {
                 .contains(&crate::library_art::COVERS_URL.to_string())
         );
         assert!(
-            app.library_art("Hades II".into()).await.is_some(),
+            app.library_art("Zzz Not A Real Game".into())
+                .await
+                .is_some(),
             "the downloaded list is used"
         );
         let asks = |u: &str| parts.fetch.asked().iter().filter(|a| *a == u).count();
