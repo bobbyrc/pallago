@@ -1516,7 +1516,7 @@ mod tests {
             games: Some(vec![
                 emerald(),
                 smz3,
-                game("Kirby's Dream Land 3", ".sfc", &["bb"]),
+                game("The Legend of Zelda", ".sfc", &["bb"]),
                 no_rom("Stardew Valley", "Farm."),
                 no_rom("Hollow Knight", "A kingdom."),
             ]),
@@ -1538,7 +1538,7 @@ mod tests {
             [
                 "Pokemon Emerald",
                 "SMZ3",
-                "Kirby's Dream Land 3",
+                "The Legend of Zelda",
                 "Hollow Knight"
             ],
             "a game with a recipe is shown by the PC list, not twice"
@@ -1559,7 +1559,7 @@ mod tests {
             "smz3: built from two ROMs, then started like any SNES game"
         );
         assert!(
-            !by("Kirby's Dream Land 3").play_supported,
+            !by("The Legend of Zelda").play_supported,
             "a ROM game pallago can't start"
         );
         assert!(!by("Hollow Knight").play_supported);

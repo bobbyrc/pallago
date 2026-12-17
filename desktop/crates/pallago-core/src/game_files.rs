@@ -33,6 +33,11 @@ pub(crate) const CORES: &[(&str, &str, &str)] = &[
         "bsnes-mercury",
         "Nintendo - SNES / SFC (bsnes-mercury Performance)",
     ),
+    (
+        "snes9x2010",
+        "Snes9x 2010",
+        "Nintendo - SNES / SFC (Snes9x 2010)",
+    ),
 ];
 
 macro_rules! bundled {
@@ -48,6 +53,7 @@ pub const BUNDLED: &[(&str, &str)] = bundled![
     "castlevania-circle-of-the-moon",
     "earthbound",
     "gauntlet-legends",
+    "kirbys-dream-land-3",
     "links-awakening-dx",
     "lufia-ii-ancient-cave",
     "mario-and-luigi-superstar-saga",
@@ -59,6 +65,7 @@ pub const BUNDLED: &[(&str, &str)] = bundled![
     "smz3",
     "super-mario-world",
     "super-metroid",
+    "yoshis-island",
     "yu-gi-oh-2006",
 ];
 

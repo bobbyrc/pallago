@@ -130,6 +130,24 @@ class PlayTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(out["error"], "That ROM isn't the version Pokemon Emerald needs.")
 
+    def test_yoshis_island_wants_the_1_0_rom_and_refuses_rev_1(self):
+        # Archipelago's world accepts only the 1.0 hash; the owner's Rev 1 has another. md5 is faked
+        # because a synthetic file can't have a real ROM's hash.
+        rev_1, v1_0 = "ce1e3e33b6e39d37b43d7de599f9e785", "cb472164c5a71ccd3739963390ec6a50"
+        manifest = {**MANIFEST, "game": "Yoshi's Island", "base_checksum": v1_0, "result_file_ending": ".sfc"}
+        rom = os.path.join(self.tmp.name, "yi.sfc")
+        with open(rom, "wb") as f:
+            f.write(b"synthetic")
+
+        def md5_as(digest):
+            return mock.patch.object(play.hashlib, "md5", return_value=mock.Mock(hexdigest=lambda: digest))
+
+        with md5_as(rev_1):
+            code, out = self.run_main("rom", self.patch_file(manifest), rom)
+        self.assertEqual((code, out["error"]), (1, "That ROM isn't the version Yoshi's Island needs."))
+        with md5_as(v1_0):
+            self.assertEqual(self.run_main("rom", self.patch_file(manifest), rom), (0, {"ok": True}))
+
     def test_a_single_rom_for_smz3_names_the_two_it_is_built_from(self):
         rom = os.path.join(self.tmp.name, "sm.sfc")
         with open(rom, "wb") as f:
@@ -220,8 +238,6 @@ class SniGamesTableTest(unittest.TestCase):
     """The games/ files with "link": "sni" must match the SNES games the pinned Archipelago has an SNI client for."""
 
     LEFT_OUT = {
-        "Kirby's Dream Land 3": "needs a different core: bsnes-mercury can't run its SA-1 chip (games/README.md)",
-        "Yoshi's Island": "needs a different core: bsnes-mercury can't run its Super FX chip (games/README.md)",
         "Final Fantasy Mystic Quest": "no patch handler in the pinned Archipelago",
     }
 
