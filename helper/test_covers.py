@@ -30,7 +30,7 @@ class Clock:
 
 
 class FakeIgdb:
-    """Answers the token request and /v4/multiquery from `catalog` (search title -> results) and `by_id`."""
+    """Answers the token request and /v4/games from `catalog` (search title -> results) and `by_id`."""
     def __init__(self, clock, catalog=None, by_id=None):
         self.clock, self.catalog, self.by_id = clock, catalog or {}, by_id or {}
         self.query_times, self.queries, self.token_bodies, self.headers = [], [], [], []
@@ -40,7 +40,7 @@ class FakeIgdb:
         if url == covers.TOKEN_URL:
             self.token_bodies.append(data.decode())
             return 200, json.dumps({"access_token": "tok", "expires_in": 5000000, "token_type": "bearer"}).encode()
-        assert url == covers.MULTIQUERY_URL, url
+        assert url == covers.GAMES_URL, url
         self.query_times.append(self.clock())
         self.headers.append(headers)
         if self.throttle_first:
@@ -48,16 +48,13 @@ class FakeIgdb:
             return 429, b""
         text = data.decode()
         self.queries.append(text)
-        reply = []
-        for name, body in re.findall(r'query games "(q\d+)" \{ (.*?) \};', text):
-            search = re.search(r'search ("(?:[^"\\]|\\.)*");', body)
-            if search:
-                result = self.catalog.get(json.loads(search.group(1)), [])
-            else:
-                ids = [int(i) for i in re.search(r"where id = \(([\d,]+)\)", body).group(1).split(",")]
-                result = [self.by_id[i] for i in ids if i in self.by_id]
-            reply.append({"name": name, "result": result})
-        return 200, json.dumps(reply).encode()
+        search = re.search(r'search ("(?:[^"\\]|\\.)*");', text)
+        if search:
+            result = self.catalog.get(json.loads(search.group(1)), [])
+        else:
+            ids = [int(i) for i in re.search(r"where id = \(([\d,]+)\)", text).group(1).split(",")]
+            result = [self.by_id[i] for i in ids if i in self.by_id]
+        return 200, json.dumps(result).encode()
 
 
 def build(catalog, titles, overrides=None, by_id=None):
@@ -139,19 +136,14 @@ class Overrides(unittest.TestCase):
 
 class Requests(unittest.TestCase):
     def test_requests_never_exceed_four_per_second(self):
-        titles = [f"Game {i}" for i in range(125)]   # 13 multiqueries of up to 10
+        titles = [f"Game {i}" for i in range(125)]   # one request each
         catalog = {t: [game(i, t, f"id{i}")] for i, t in enumerate(titles)}
         mapping, _, igdb = build(catalog, titles)
         self.assertEqual(len(mapping), 125)
         times = igdb.query_times
-        self.assertEqual(len(times), 13)
+        self.assertEqual(len(times), 125)
         for a, b in zip(times, times[4:]):
             self.assertGreaterEqual(b - a, 1.0, "five requests inside one second")
-
-    def test_ten_titles_share_one_request(self):
-        titles = [f"G{i}" for i in range(10)]
-        _, _, igdb = build({}, titles)
-        self.assertEqual(len(igdb.queries), 1)
 
     def test_a_429_waits_and_retries(self):
         clock = Clock()

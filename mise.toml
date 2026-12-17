@@ -81,7 +81,7 @@ run = '''
 set -euo pipefail
 secrets="$HOME/.config/pallago/secrets.env"
 if [ -f "$secrets" ]; then set -a; . "$secrets"; set +a; fi
-exec uv run --no-project --python 3.13 helper/covers.py
+exec uv run --no-project --python 3.13 helper/covers.py "$@"
 '''
 
 [tasks.screenshots]

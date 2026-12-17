@@ -33,9 +33,8 @@ INDEX_URL = "https://raw.githubusercontent.com/silasary/apworlds/main/index.json
 SECRETS = "~/.config/pallago/secrets.env"
 
 TOKEN_URL = "https://id.twitch.tv/oauth2/token"
-MULTIQUERY_URL = "https://api.igdb.com/v4/multiquery"
+GAMES_URL = "https://api.igdb.com/v4/games"
 PER_SECOND = 4          # IGDB allows 4 requests per second
-BATCH = 10              # a multiquery runs at most 10 queries
 # IGDB's game_type: 0 main game; 8 remake, 9 remaster, 10 expanded game, 11 port. Everything else (DLC, expansion,
 # bundle, mod, episode, season, fork, pack, update) is never a cover for the game itself.
 RANK = {0: 0, 8: 1, 9: 1, 10: 1, 11: 1}
@@ -111,7 +110,7 @@ def _http_post(url, headers, data):
 
 
 class Igdb:
-    """IGDB's multiquery endpoint, kept to PER_SECOND requests in any second."""
+    """IGDB's /games endpoint, kept to PER_SECOND requests in any second."""
 
     def __init__(self, client_id, client_secret, post=_http_post, clock=time.monotonic, sleep=time.sleep):
         self._id, self._secret, self._post, self._clock, self._sleep = client_id, client_secret, post, clock, sleep
@@ -131,22 +130,21 @@ class Igdb:
             self._sleep(max(0.0, self._starts[0] + 1.0 - self._clock()))
         self._starts.append(self._clock())
 
-    def multiquery(self, queries):
-        """Runs up to 10 query bodies on /games; returns each one's result list, in order."""
+    def query(self, body):
+        """One Apicalypse query on /games; returns the list of games. (Multiquery answers a `search` with [].)"""
         if self._token is None:
             self._login()
-        text = "".join(f'query games "q{i}" {{ {q} }};\n' for i, q in enumerate(queries))
         headers = {"Client-ID": self._id, "Authorization": f"Bearer {self._token}", "Accept": "application/json"}
         for _ in range(5):
             self._wait_turn()
-            status, reply = self._post(MULTIQUERY_URL, headers, text.encode())
+            status, reply = self._post(GAMES_URL, headers, body.encode())
             if status == 429:
                 self._sleep(1.0)
                 continue
             if status != 200:
                 raise ApiError(f"IGDB answered HTTP {status}.")
-            by_name = {r["name"]: r.get("result", []) for r in json.loads(reply)}
-            return [by_name.get(f"q{i}", []) for i in range(len(queries))]
+            self.last_reply = reply
+            return json.loads(reply)
         raise ApiError("IGDB kept answering 429 Too Many Requests.")
 
 
@@ -171,26 +169,24 @@ def build(igdb, titles, overrides):
     ids = sorted({i for i in pinned.values() if i is not None})
     for start in range(0, len(ids), 500):
         chunk = ids[start:start + 500]
-        (found,) = igdb.multiquery([f"{FIELDS} where id = ({','.join(map(str, chunk))}); limit 500;"])
+        found = igdb.query(f"{FIELDS} where id = ({','.join(map(str, chunk))}); limit 500;")
         by_id = {g.get("id"): _image(g) for g in found}
         for title, game_id in pinned.items():
             if game_id in chunk and by_id.get(game_id):
                 mapping[title] = by_id[game_id]
     todo = [t for t in titles if t not in pinned]
     stats.looked_up = len(todo)
-    for start in range(0, len(todo), BATCH):
-        batch = todo[start:start + BATCH]
-        queries = [f"search {json.dumps(strip_qualifier(t), ensure_ascii=False)}; {FIELDS} limit 25;" for t in batch]
-        for title, results in zip(batch, igdb.multiquery(queries)):
-            verdict, image = choose(title, results)
-            stats.empty += not results
-            if verdict == "match":
-                mapping[title] = image
-                stats.matched += 1
-            elif verdict == "ambiguous":
-                stats.ambiguous += 1
-            else:
-                stats.none += 1
+    for title in todo:
+        results = igdb.query(f"search {json.dumps(strip_qualifier(title), ensure_ascii=False)}; {FIELDS} limit 25;")
+        verdict, image = choose(title, results)
+        stats.empty += not results
+        if verdict == "match":
+            mapping[title] = image
+            stats.matched += 1
+        elif verdict == "ambiguous":
+            stats.ambiguous += 1
+        else:
+            stats.none += 1
     return mapping, stats
 
 
@@ -224,7 +220,7 @@ def run(env, titles, overrides, out, igdb, clock=time.monotonic, sleep=time.slee
 def debug_search(igdb, title, out=sys.stdout):
     """Prints what IGDB's search returns for one title: each result's name, id, game_type and cover image id,
     and what `choose` makes of them. Never prints a header or the token."""
-    (results,) = igdb.multiquery([f"search {json.dumps(strip_qualifier(title), ensure_ascii=False)}; {FIELDS} limit 25;"])
+    results = igdb.query(f"search {json.dumps(strip_qualifier(title), ensure_ascii=False)}; {FIELDS} limit 25;")
     for r in results:
         print(f"{r.get('name')!r} id={r.get('id')} game_type={r.get('game_type')!r} "
               f"cover={(r.get('cover') or {}).get('image_id')!r}", file=out)
