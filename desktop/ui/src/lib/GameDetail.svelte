@@ -8,7 +8,7 @@
   import type { Pick } from "./routing";
 
   let { entry, load, onplay, onchoosepatch, onaddfolder, onrecipe, onsolo, onfriends, oninvited, onchoosefolder, folderError,
-    oninstall, onremove, busy = null, removing = false, problem = "" }: {
+    onopensite, oninstall, onremove, busy = null, removing = false, problem = "" }: {
     entry: Entry;
     load: (game: string) => Promise<string | null>;
     onplay: (g: LibraryGame) => void;
@@ -21,6 +21,8 @@
     oninvited: () => void;
     onchoosefolder: (r: RecipeGame) => void;
     folderError: string;
+    // finished-rom: opens the website that makes this game's ROM; only on the button press.
+    onopensite: (url: string) => void;
     // community-library: Install and Update ask for the confirmation first; `busy` is the game being installed,
     // `problem` the last install's or removal's error for this game.
     oninstall?: (c: CommunityGame) => void;
@@ -80,7 +82,17 @@
       {/if}
       {#if problem}<p class="hint small" role="alert">{problem}</p>{/if}
     {:else if g}
-      {#if g.playReady}
+      {#if g.finishedRom}
+        <!-- finished-rom: the ROM is made on a website; the player plays it here once they have it. -->
+        {@const site = g.finishedRom}
+        <p>{site.about}</p>
+        <button class="second wide" onclick={() => onopensite(site.site)}>Open {site.siteName}</button>
+        <div class="plays">
+          <button class="accent-button wide" onclick={() => onsolo({ game: g.name, recipe: null })}>Play by myself</button>
+          <button class="second wide" onclick={() => onfriends({ game: g.name, recipe: null })}>Play with friends</button>
+        </div>
+        <button class="plain link" onclick={oninvited}>I was invited</button>
+      {:else if g.playReady}
         <!-- library-home: -->
         <div class="plays">
           <button class="accent-button wide" onclick={() => onsolo({ game: g.name, recipe: null })}>Play by myself</button>
@@ -168,12 +180,6 @@
   /* library-home: */
   .plays { display: flex; flex-direction: column; gap: 8px; align-self: stretch; }
   .wide { width: 100%; padding: 8px 14px; font-size: 13px; }
-  .second {
-    border-radius: 999px; border: 1px solid var(--separator); background: var(--panel); color: var(--text);
-    font-weight: 600; cursor: pointer; transition: border-color var(--dur-base) var(--ease-out);
-  }
-  .second:hover { border-color: var(--accent); }
-  .second:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .hint { color: var(--hint); }
   .small { font-size: 12px; }
   .more { font-size: 12px; }

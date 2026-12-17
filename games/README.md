@@ -50,6 +50,17 @@ Optional keys, only where a game needs them:
   patched game's.
 - `connector`, the file name of the Archipelago Lua script (in Archipelago's `data/lua`) that pallago
   runs in its Lua host beside the game's own client. Only with `"link": "own"`.
+- `finished_rom`, for a game whose ROM the player makes on the randomizer's website, not by a patch
+  (Final Fantasy, Final Fantasy Mystic Quest). `made_from` is `settings` (the site makes the ROM and the
+  player's settings file first; Final Fantasy) or `patch` (pallago shuffles first and the site makes the
+  ROM last; Mystic Quest). `site` must start with `https://`; the step opens it only when the player
+  presses its button, in their browser. pallago never uploads anything or fetches from the site.
+  `about` is the sentence the drawer shows. `rom` says how to recognise the finished ROM:
+  `extension`; `skip` (bytes before the ROM proper, 16 for an iNES header); `title_at` and `title`
+  (ASCII text at `skip + title_at`); `name_at` and `name_length` (the player's name, UTF-8, NULs
+  removed, stripped); `original_sizes` (sizes of the unrandomized ROM, refused by name); and, only
+  with `made_from` `patch`, `patch_name`: `[entry, key]`, the YAML key in the patch zip that must
+  equal the ROM's name.
 
 Both readers refuse an unknown key, an unknown `format`, `link`, `core` or `base`, and a broken
 `parts`.
@@ -79,10 +90,12 @@ Both readers refuse an unknown key, an unknown `format`, `link`, `core` or `base
 - **Secret of Evermore uses ap-soeclient,** a C++ client built from pinned source with
   `packaging/soeclient.patch` (see `AGENTS.md`). Archipelago has no Python client for it. The client
   reads the room's seed from the ROM through SNI before it logs in, and prints the ready line then.
-- **Final Fantasy Mystic Quest is left out:** the pinned Archipelago has no patch handler for it.
 - **Ocarina of Time and The Legend of Zelda run their Archipelago Lua script unchanged** in pallago's Lua
   host (`bridge/ra_lua_host.py`), not in BizHawk. Ocarina is patched by pallago, because Archipelago
   registers no patch handler for its `.apz5`. Its patched ROM stays decompressed (64 MiB), so RetroArch
   loads it as is. A real start of Ocarina of Time on Mupen64Plus-Next has patched the ROM, booted it,
   passed the context pointer check and linked to the room; an item reaching the game is untested,
   because that needs a loaded save.
+- **Final Fantasy and Final Fantasy Mystic Quest are made on the randomizer's website.** Final Fantasy
+  comes first there, with its settings file (`.yaml`) and ROM; Mystic Quest last, from the `.apmq` pallago
+  makes. Their `finished_rom` key says how each is checked.

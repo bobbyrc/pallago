@@ -412,6 +412,12 @@ class GamesTableGenerateTest(unittest.TestCase):
             with self.subTest(game=game):
                 if event.get("event") == "generated":
                     continue
+                # finished-rom: these settings come only from the game's website, so default options can't shuffle.
+                import play
+                if play.rom_games()[game].get("finished_rom", {}).get("made_from") == "settings":
+                    self.assertEqual(event.get("event"), "error", event)
+                    self.assertIn("FFR settings submitted with no key", event.get("message", ""))
+                    continue
                 self.assertEqual(event, {"event": "error", "player": "P1", "message": host.NEEDS_ROM.format(what=game)})
                 if with_rom is None:
                     self.skipTest(f"{game} reads its real base ROM while generating; set {ROM_DIR_ENV} to a folder holding it")

@@ -1,8 +1,9 @@
 //! rom-games: every ROM game pallago can start is one JSON file in `games/` at the repository root,
 //! built into the app here and read by `helper/play.py` too. The format is in `games/README.md`.
 
+use crate::api::SiteStep;
 use crate::play_checklist::Link;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
@@ -57,6 +58,8 @@ pub const BUNDLED: &[(&str, &str)] = bundled![
     "castlevania-64",
     "castlevania-circle-of-the-moon",
     "earthbound",
+    "final-fantasy",
+    "final-fantasy-mystic-quest",
     "gauntlet-legends",
     "kirbys-dream-land-3",
     "links-awakening-dx",
@@ -77,6 +80,42 @@ pub const BUNDLED: &[(&str, &str)] = bundled![
     "yu-gi-oh-2006",
     "zillion",
 ];
+
+// finished-rom: some games are finished on the game's own website. `Settings`: the website makes
+// the ROM and the player's settings file; `Patch`: pallago makes a patch and the website makes the ROM.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MadeFrom {
+    Settings,
+    Patch,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FinishedRom {
+    /// An https address; pallago opens it only when the player presses the button.
+    pub site: String,
+    pub made_from: MadeFrom,
+    pub about: String,
+    pub rom: FinishedRomCheck,
+}
+
+/// How to tell a finished ROM is the right game and player: the header and name bytes to read.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+// The fields are read by `helper/play.py`; they are parsed here only so a mistake in them fails the
+// Rust tests too.
+pub struct FinishedRomCheck {
+    pub extension: String,
+    pub skip: u64,
+    pub title_at: u64,
+    pub title: String,
+    pub name_at: u64,
+    pub name_length: u64,
+    pub original_sizes: Vec<u64>,
+    #[serde(default)]
+    pub patch_name: Option<Vec<String>>,
+}
 
 /// One game file. `client`, `ready_line`, `parts`, `base`, `patch` and `connector` are read by
 /// `helper/play.py`; they are parsed here only so a mistake in them fails the Rust tests too.
@@ -110,6 +149,8 @@ pub struct GameFile {
     /// the game through SNI, which runs beside it.
     #[serde(default)]
     pub needs_sni: bool,
+    #[serde(default)]
+    pub finished_rom: Option<FinishedRom>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -195,7 +236,29 @@ pub fn parse(text: &str) -> Result<GameFile, String> {
     if file.core_options.iter().any(|(k, v)| bad(k) || bad(v)) {
         return Err("a core option is empty or holds a quote or a line break".into());
     }
+    if let Some(finished) = &file.finished_rom {
+        if !finished.site.starts_with("https://") {
+            return Err("finished_rom.site must start with https://".into());
+        }
+        if finished.made_from == MadeFrom::Settings && finished.rom.patch_name.is_some() {
+            return Err("patch_name goes with made_from \"patch\" only".into());
+        }
+    }
     Ok(file)
+}
+
+// finished-rom: the website a finished-ROM game is made on. The site name is the host, like
+// "finalfantasyrandomizer.com".
+pub fn site_step(game: &str) -> Option<SiteStep> {
+    let finished = find(game)?.finished_rom.as_ref()?;
+    let host = finished.site.strip_prefix("https://")?;
+    let site_name = host.split('/').next().unwrap_or(host).to_string();
+    Some(SiteStep {
+        site: finished.site.clone(),
+        site_name,
+        made_from: finished.made_from,
+        about: finished.about.clone(),
+    })
 }
 
 fn all() -> &'static [GameFile] {

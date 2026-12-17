@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "game": "Final Fantasy",
+  "console": "NES",
+  "core": "fceumm",
+  "link": "bridge",
+  "finished_rom": {
+    "site": "https://finalfantasyrandomizer.com/",
+    "made_from": "settings",
+    "about": "Final Fantasy is made on its own website. There you choose your settings, turn on Archipelago in the Goal tab, and press Generate ROM. The site gives you two files: the game (.nes) and your settings file (.yaml). pallago doesn't send the website anything.",
+    "rom": {
+      "extension": ".nes",
+      "skip": 16,
+      "title_at": 524259,
+      "title": "FINAL FANTASY",
+      "name_at": 507072,
+      "name_length": 64,
+      "original_sizes": [262160]
+    }
+  }
+}

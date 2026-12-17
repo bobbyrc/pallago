@@ -45,6 +45,7 @@ DOMAINS = {
     ("GB", "WRAM"): 0xC000,
     ("GB", "HRAM"): 0xFF80,
     ("NES", "RAM"): 0x0000,
+    ("NES", "WRAM"): 0x6000,  # battery RAM: Final Fantasy's client reads and writes its save here
     ("N64", "RDRAM"): 0x0000,
 }
 

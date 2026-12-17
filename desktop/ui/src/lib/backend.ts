@@ -138,6 +138,9 @@ function tauriBackend(): Backend {
     inviteLookUp: (input) => c("inviteLookUp", { input }),
     gameJoin: (target, name, game, title) => c("gameJoin", { target, name, game, title }),
     gameJoinFile: (path, title) => c("gameJoinFile", { path, title }),
+    // finished-rom:
+    siteFiles: (game, paths) => c("siteFiles", { game, paths }),
+    gameNewFromSite: (game, rom, settings, friends, title) => c("gameNewFromSite", { game, rom, settings, friends, title }),
     gameRename: (id, title) => c("gameRename", { id, title }),
     gameSetPassword: (id, password) => c("gameSetPassword", { id, password }),
     gameAddFile: (id, path) => c("gameAddFile", { id, path }),

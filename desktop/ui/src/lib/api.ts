@@ -294,7 +294,14 @@ export interface PlayView {
   // play:
   /** The player closed RetroArch after the game was linked; Pallago stopped the link. */
   retroarchClosed: boolean;
+  // finished-rom: the website that makes this game's ROM, when the game has one.
+  site: SiteStep | null;
 }
+
+// finished-rom: a ROM game the player makes on a website. `site` is opened only when the player asks.
+export interface SiteStep { site: string; siteName: string; madeFrom: "settings" | "patch"; about: string }
+/** The two files the website gave the player: the ROM and their settings file (names for the screen). */
+export interface SiteFiles { name: string; rom: string; settings: string }
 
 // library:
 // ---------- Library ----------
@@ -339,6 +346,9 @@ export interface LibraryGame {
   // smz3:
   /** The ROMs pallago builds this game's ROM from, each found or not; empty for a one-ROM game. */
   parts: LibraryPart[];
+  // finished-rom:
+  /** The website that makes this game's ROM; null for games that need no website. */
+  finishedRom: SiteStep | null;
 }
 
 // smz3:
@@ -600,6 +610,10 @@ export interface Backend {
   gameSetPassword(id: string, password: string): Promise<void>;
   /** Keeps a copy of the friend's file for a joined game, then starts it again (the "chooseFile" fix). */
   gameAddFile(id: string, path: string): Promise<void>;
+  // finished-rom: reads the two files the website gave the player; rejects with a plain sentence.
+  siteFiles(game: string, paths: string[]): Promise<SiteFiles>;
+  /** Remembers a game made on a website and starts it, like gameNew. */
+  gameNewFromSite(game: string, rom: string, settings: string, friends: boolean, title?: string): Promise<SavedGame>;
   // friends:
   /** Remembers a new game to play with friends, without starting it. Same arguments as gameNew. */
   friendsNew(game: string, recipe: string | null, name: string, values: Record<string, JsonValue>, title?: string): Promise<SavedGame>;
@@ -939,4 +953,6 @@ export interface StartView {
   ready: boolean;
   // rom-onboarding: the ROM game's set-up stage while the set-up step runs, else null.
   setup: RecipeProgress | null;
+  // finished-rom: the website that makes this game's ROM, when the game has one.
+  site: SiteStep | null;
 }

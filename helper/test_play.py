@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import copy
 import glob
 import inspect
 import hashlib
@@ -272,9 +273,7 @@ class SniHandlersTest(unittest.TestCase):
 class SniGamesTableTest(unittest.TestCase):
     """The games/ files with "link": "sni" must match the SNES games the pinned Archipelago has an SNI client for."""
 
-    LEFT_OUT = {
-        "Final Fantasy Mystic Quest": "no patch handler in the pinned Archipelago",
-    }
+    LEFT_OUT = {}
 
     def sni_row_games(self) -> set[str]:
         return {name for name, game in play.rom_games().items() if game["link"] == "sni"}
@@ -373,7 +372,7 @@ class BridgeConsolesTableTest(unittest.TestCase):
     """games/ must hold every NES and N64 BizHawk game in the pinned Archipelago, except the ones named here with a reason."""
 
     CONSOLES = {"NES": "NES", "N64": "Nintendo 64"}  # BizHawk system -> console in a games/ file
-    NOT_STARTABLE = {"Final Fantasy": "no patch file: its ROM comes from the Final Fantasy Randomizer website"}
+    NOT_STARTABLE = {}
 
     def table_rows(self) -> list[tuple[str, str]]:
         return [(game["game"], game["console"]) for game in play.rom_games().values()]
@@ -437,7 +436,7 @@ class Fake:
             f.write(data + b"\\n" + path.encode())
 files.AutoPatchRegister.get_handler = lambda patch_file: Fake
 play.read_manifest = lambda patch_file: {"game": "Mega Man 2", "result_file_ending": ".nes", "base_checksums": []}
-play.read_rom = lambda manifest, rom: b"ROMBYTES"
+play.read_rom = lambda manifest, rom, patch_file=None: b"ROMBYTES"
 play.patch("x.apmm2", "rom", sys.argv[1])
 print(hasattr(Fake, "source_data"))
 """
@@ -1059,6 +1058,181 @@ class OwnClientsTest(unittest.TestCase):
             f"in games/) nor leaves out (LEFT_OUT here): {missing or 'none'}. "
             f"Rows or LEFT_OUT entries that no longer match a ROM game: {stale or 'none'}.",
         )
+
+
+def ff_rom(name: bytes = b"Bridge", title: bytes = b"FINAL FANTASY") -> bytes:
+    """A synthetic Final Fantasy ROM: iNES header, 512 KiB PRG, the title and the player's name where games/ says."""
+    prg = bytearray(0x80000)
+    prg[0x7FFE3:0x7FFE3 + len(title)] = title
+    prg[0x7BCC0:0x7BCC0 + len(name)] = name
+    return b"NES\x1a" + bytes([32, 0, 0]) + bytes(9) + bytes(prg)
+
+
+def mq_rom(name: str = "MQ-SEED-0001") -> bytes:
+    """A synthetic Mystic Quest ROM: 1 MiB with its 21-byte name at 0x7FC0."""
+    rom = bytearray(0x100000)
+    rom[0x7FC0:0x7FC0 + 21] = name.ljust(21).encode()
+    return bytes(rom)
+
+
+FF_SETTINGS = "name: Bridge\ngame: Final Fantasy\nFinal Fantasy: {}\n"
+
+
+class FinishedRomTest(unittest.TestCase):
+    """Games whose ROM is made on a website: the game files' finished_rom key, the ROM check and the website's files."""
+
+    run_main = PlayTest.run_main
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def file(self, name: str, data: bytes | str) -> str:
+        path = os.path.join(self.tmp.name, name)
+        with open(path, "wb") as f:
+            f.write(data.encode("utf-8") if isinstance(data, str) else data)
+        return path
+
+    def apmq(self, romname: str | None) -> str:
+        path = os.path.join(self.tmp.name, "game.apmq")
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("setup.yaml", f"romname: {romname}\n" if romname else "other: 1\n")
+        return path
+
+    def broken(self, game_name: str, edit) -> dict:
+        game = copy.deepcopy(play.rom_games()[game_name])
+        edit(game["finished_rom"])
+        return game
+
+    def test_both_real_game_files_are_accepted(self):
+        for name in ("Final Fantasy", "Final Fantasy Mystic Quest"):
+            with self.subTest(game=name):
+                self.assertIsNone(play.game_file_problem(play.rom_games()[name]))
+
+    def test_bad_finished_rom_is_refused(self):
+        cases = [
+            ("Final Fantasy", lambda f: f.update(site="http://finalfantasyrandomizer.com/")),
+            ("Final Fantasy", lambda f: f.update(made_from="website")),
+            ("Final Fantasy", lambda f: f["rom"].update(patch_name=["setup.yaml", "romname"])),
+            ("Final Fantasy", lambda f: f["rom"].update(colour="red")),
+            ("Final Fantasy", lambda f: f["rom"].update(skip="16")),
+            ("Final Fantasy", lambda f: f["rom"].pop("skip")),
+            ("Final Fantasy Mystic Quest", lambda f: f["rom"].update(patch_name=["setup.yaml"])),
+            ("Final Fantasy Mystic Quest", lambda f: f.update(about=3)),
+        ]
+        for name, edit in cases:
+            with self.subTest(game=name, case=cases.index((name, edit))):
+                self.assertIsNotNone(play.game_file_problem(self.broken(name, edit)))
+
+    def test_check_names_the_rom(self):
+        self.assertEqual(play.check_finished("Final Fantasy", ff_rom(), None), "Bridge")
+
+    def test_original_size_rom_is_named_as_the_original(self):
+        with self.assertRaises(play.PlayError) as caught:
+            play.check_finished("Final Fantasy", bytes(262160), None)
+        self.assertEqual(str(caught.exception), "That's your original Final Fantasy ROM. Choose the one the website made.")
+
+    def test_other_files_and_empty_names_are_not_this_rom(self):
+        message = "That isn't a Final Fantasy ROM from finalfantasyrandomizer.com."
+        for data in (b"", bytes(100), ff_rom(title=b"XXXXXXXXXXXXX"), ff_rom(name=b"")):
+            with self.subTest(size=len(data)), self.assertRaises(play.PlayError) as caught:
+                play.check_finished("Final Fantasy", data, None)
+            self.assertEqual(str(caught.exception), message)
+
+    def test_mystic_quest_rom_must_match_the_patch_name(self):
+        self.assertEqual(play.check_finished("Final Fantasy Mystic Quest", mq_rom(), self.apmq("MQ-SEED-0001")),
+                         "MQ-SEED-0001")
+        for patch in (self.apmq("MQ-OTHER"), self.apmq(None)):
+            with self.subTest(patch=patch), self.assertRaises(play.PlayError) as caught:
+                play.check_finished("Final Fantasy Mystic Quest", mq_rom(), patch)
+            self.assertEqual(str(caught.exception),
+                             "That ROM was made from a different game's file. Make it again from this game's file.")
+
+    def test_info_reads_a_finished_final_fantasy_rom(self):
+        code, info = self.run_main("info", self.file("game.nes", ff_rom()))
+        self.assertEqual((code, info), (0, {"game": "Final Fantasy", "player_name": "Bridge", "server": "",
+                                            "base_checksum": "", "base_checksums": [], "result_file_ending": ".nes"}))
+
+    def test_info_names_the_site_when_a_nes_file_is_not_the_rom(self):
+        code, out = self.run_main("info", self.file("game.nes", b"hello"))
+        self.assertEqual(code, 1)
+        self.assertEqual(out["error"], "That isn't a Final Fantasy ROM from finalfantasyrandomizer.com.")
+
+    def test_read_rom_refuses_a_rom_made_for_another_player(self):
+        rom = self.file("game.nes", ff_rom(name=b"Ash"))
+        manifest = play.read_manifest(rom)
+        self.assertEqual(play.read_rom(manifest, rom), ff_rom(name=b"Ash"))
+        with self.assertRaises(play.PlayError) as caught:
+            play.read_rom({**manifest, "player_name": "Bridge"}, rom)
+        self.assertEqual(str(caught.exception), "That ROM was made for Ash, but you're Bridge in this game.")
+
+    def site(self, *paths: str) -> tuple[int, dict]:
+        return self.run_main("site-files", "Final Fantasy", *paths)
+
+    def test_site_files_takes_the_pair_in_either_order(self):
+        rom, settings = self.file("Game.NES", ff_rom()), self.file("settings.YML", FF_SETTINGS)
+        for paths in ((rom, settings), (settings, rom)):
+            with self.subTest(paths=paths):
+                self.assertEqual(self.site(*paths), (0, {"name": "Bridge", "rom": rom, "settings": settings}))
+
+    def test_site_files_needs_one_rom_and_one_settings_file(self):
+        rom = self.file("game.nes", ff_rom())
+        message = "Choose both files the website gave you: the game (.nes) and your settings file (.yaml)."
+        for paths in ((rom,), (rom, self.file("other.nes", ff_rom())), (rom, rom + ".txt")):
+            with self.subTest(paths=paths):
+                code, out = self.site(*paths)
+                self.assertEqual((code, out["error"]), (1, message))
+
+    def test_site_files_refuses_a_damaged_or_wrong_settings_file(self):
+        rom = self.file("game.nes", ff_rom())
+        damaged = self.file("damaged.yaml", "name: [oops\n")
+        not_yaml_text = self.file("binary.yaml", b"\xff\xfe\x00")
+        not_mapping = self.file("list.yaml", "- Bridge\n")
+        for settings in (damaged, not_yaml_text, not_mapping):
+            with self.subTest(settings=settings):
+                code, out = self.site(rom, settings)
+                self.assertEqual((code, out["error"]), (1, "That isn't a settings file from finalfantasyrandomizer.com."))
+
+    def test_site_files_refuses_a_settings_file_over_a_mebibyte(self):
+        big = self.file("big.yaml", FF_SETTINGS + "#" * (1024 * 1024))
+        code, out = self.site(self.file("game.nes", ff_rom()), big)
+        self.assertEqual((code, out["error"]), (1, "That isn't a settings file from finalfantasyrandomizer.com."))
+
+    def test_site_files_refuses_two_players_in_one_file(self):
+        two = self.file("two.yaml", FF_SETTINGS + "---\n" + FF_SETTINGS.replace("Bridge", "Ash"))
+        code, out = self.site(self.file("game.nes", ff_rom()), two)
+        self.assertEqual((code, out["error"]),
+                         (1, "That settings file holds more than one player. Choose the one the website gave you."))
+
+    def test_site_files_refuses_another_games_settings(self):
+        other = self.file("other.yaml", FF_SETTINGS.replace("game: Final Fantasy", "game: Pokemon Emerald"))
+        code, out = self.site(self.file("game.nes", ff_rom()), other)
+        self.assertEqual((code, out["error"]),
+                         (1, "That settings file is for another game. Choose the one finalfantasyrandomizer.com gave you."))
+
+    def test_site_files_needs_a_name_and_the_game_mapping(self):
+        rom = self.file("game.nes", ff_rom())
+        for text in ("game: Final Fantasy\nFinal Fantasy: {}\n", "name: Bridge\ngame: Final Fantasy\n"):
+            with self.subTest(text=text):
+                code, out = self.site(rom, self.file("s.yaml", text))
+                self.assertEqual((code, out["error"]), (1, "That isn't a settings file from finalfantasyrandomizer.com."))
+
+    def test_site_files_refuses_a_rom_that_is_not_the_game(self):
+        code, out = self.site(self.file("game.nes", bytes(16 + 0x80000)), self.file("s.yaml", FF_SETTINGS))
+        self.assertEqual((code, out["error"]), (1, "That isn't a Final Fantasy ROM from finalfantasyrandomizer.com."))
+
+    def test_site_files_refuses_a_rom_over_16_mebibytes(self):
+        code, out = self.site(self.file("game.nes", bytes(16 * 1024 * 1024 + 1)), self.file("s.yaml", FF_SETTINGS))
+        self.assertEqual((code, out["error"]), (1, "That isn't a Final Fantasy ROM from finalfantasyrandomizer.com."))
+
+    def test_site_files_refuses_a_rom_and_settings_from_different_runs(self):
+        code, out = self.site(self.file("game.nes", ff_rom(name=b"Ash")), self.file("s.yaml", FF_SETTINGS))
+        self.assertEqual((code, out["error"]),
+                         (1, "The ROM and the settings file come from different runs on the website. Choose the two from the same run."))
+
+    def test_site_files_is_for_settings_first_games_only(self):
+        code, out = self.run_main("site-files", "Final Fantasy Mystic Quest", "a.sfc", "b.yaml")
+        self.assertEqual((code, out["error"]), (1, "pallago doesn't take website files for Final Fantasy Mystic Quest."))
 
 
 if __name__ == "__main__":

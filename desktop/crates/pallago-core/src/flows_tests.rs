@@ -32,6 +32,8 @@ struct Host {
     spawn_fails: bool,
     // snes-sni: the room's game is Super Metroid (a .apsm patch) instead of Pokemon Emerald.
     snes: bool,
+    // finished-rom: the room's game is Final Fantasy Mystic Quest (a .apmq patch).
+    mystic: bool,
 }
 
 impl Host {
@@ -43,6 +45,7 @@ impl Host {
             port: 38281,
             spawn_fails: false,
             snes: false,
+            mystic: false,
         }
     }
 }
@@ -61,6 +64,18 @@ impl HostLauncher {
         lock(&self.calls)
             .iter()
             .filter(|args| args.get(1).is_some_and(|arg| arg == subcommand))
+            .cloned()
+            .collect()
+    }
+
+    // finished-rom: play.py's calls with this subcommand, such as "patch".
+    fn play_calls(&self, subcommand: &str) -> Vec<Vec<String>> {
+        lock(&self.calls)
+            .iter()
+            .filter(|args| {
+                args.first().is_some_and(|script| script.ends_with("play.py"))
+                    && args.get(1).is_some_and(|arg| arg == subcommand)
+            })
             .cloned()
             .collect()
     }
@@ -97,6 +112,18 @@ fn snes_game_zip() -> Vec<u8> {
     writer.finish().unwrap().into_inner()
 }
 
+// finished-rom: a Mystic Quest room's zip: its patch is the .apmq file the scripted play.py reads.
+fn mystic_zip() -> Vec<u8> {
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, bytes) in [("AP_4711.archipelago", &b"config"[..]), ("AP_4711_P1_Bridge.apmq", b"patch")] {
+        writer
+            .start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(bytes).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+
 fn game_zip() -> Vec<u8> {
     let entries: [(&str, &[u8]); 3] = [
         ("AP_4711.archipelago", b"config"),
@@ -121,6 +148,8 @@ impl Launcher for HostLauncher {
             .first()
             .is_some_and(|script| script.ends_with("host.py"));
         if !is_host {
+            // finished-rom: play.py's calls are recorded too, so a test can see which ran.
+            lock(&self.calls).push(config.arguments.clone());
             // invited: a friend's file whose player name pallago would refuse.
             let info = config.arguments.get(1).is_some_and(|a| a == "info");
             if info && config.arguments.get(2).is_some_and(|p| p.contains("reserved")) {
@@ -156,7 +185,14 @@ impl Launcher for HostLauncher {
                     fs::create_dir_all(&folder)?;
                     let zip = folder.join("AP_4711.zip");
                     // snes-sni: the SNES room's zip instead.
-                    fs::write(&zip, if self.host.snes { snes_game_zip() } else { game_zip() })?;
+                    let bytes = if self.host.mystic {
+                        mystic_zip()
+                    } else if self.host.snes {
+                        snes_game_zip()
+                    } else {
+                        game_zip()
+                    };
+                    fs::write(&zip, bytes)?;
                     let line = json!({"event": "generated", "path": zip}).to_string();
                     Ok(answer_with(&[line]))
                 }
@@ -3334,4 +3370,180 @@ async fn old_games_without_a_title_are_named_once_and_keep_it() {
     let third = flow_app(&dir, Host::works(), Vec::new());
     let again: Vec<String> = third.app.games().await.into_iter().map(|g| g.title).collect();
     assert_eq!(first, again);
+}
+
+// finished-rom: a Final Fantasy room (the fake tracker is Bridge), and the NES core a start needs.
+const FF_ROOM: &str = r#"[["Bridge","Final Fantasy"],["Mara","Fake Game"]]"#;
+
+fn nes_ready(dir: &Path) -> Vec<PathBuf> {
+    let home = dir.join("home");
+    vec![
+        PathBuf::from(RETROARCH),
+        home.join(".config/retroarch/cores/fceumm_libretro.so"),
+        home.join(".config/retroarch/cores/fceumm_libretro.info"),
+    ]
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_website_game_joined_without_its_rom_asks_for_the_rom_from_the_site() {
+    let dir = temp_dir("flows-ff-joined");
+    let flow = flow_app(&dir, Host::works(), nes_ready(&dir));
+    let app = &flow.app;
+    room_up(&flow, FF_ROOM, 38281);
+    let saved = app
+        .game_join(ROOM_PAGE.into(), "Bridge".into(), "Final Fantasy".into(), None)
+        .await
+        .unwrap();
+
+    let stopped = wait_for_start(app, |v| !v.running).await;
+    let set_up = step_of(&stopped, StartStep::SetUp);
+    assert_eq!(set_up.fix, Some(StartFix::ChooseFile));
+    assert_eq!(
+        set_up.state,
+        StepState::Failed {
+            message: "Choose your Final Fantasy ROM from finalfantasyrandomizer.com: the .nes file the website gave you with your settings file.".into()
+        }
+    );
+    assert_eq!(stopped.site.as_ref().map(|s| s.site_name.as_str()), Some("finalfantasyrandomizer.com"));
+    assert!(flow.launcher.play_calls("patch").is_empty());
+    assert_eq!(app.games().await[0].id, saved.id);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_website_rom_added_to_a_joined_game_starts_without_a_patch() {
+    let dir = temp_dir("flows-ff-added");
+    let flow = flow_app(&dir, Host::works(), nes_ready(&dir));
+    let app = &flow.app;
+    room_up(&flow, FF_ROOM, 38281);
+    let saved = app
+        .game_join(ROOM_PAGE.into(), "Bridge".into(), "Final Fantasy".into(), None)
+        .await
+        .unwrap();
+    wait_for_start(app, |v| !v.running).await;
+
+    let rom = dir.join("ff.good.nes");
+    fs::write(&rom, "rom").unwrap();
+    app.play_choose_retroarch(RETROARCH.into()).await;
+    app.game_add_file(saved.id.clone(), rom.to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    let view = launch_when_ready(app, &saved.id).await;
+
+    assert!(view.done);
+    assert_eq!(step_of(&view, StartStep::SetUp).state, StepState::Done);
+    assert!(flow.launcher.play_calls("patch").is_empty(), "pallago never patches a website ROM");
+    assert_eq!(flow.connector.urls().len(), 1, "the tracker joins once");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_website_rom_made_for_another_player_is_refused_by_name() {
+    // The directory name has "ash" in it, so the scripted helper reads this ROM as Ash's.
+    let dir = temp_dir("flows-ff-ash");
+    let flow = flow_app(&dir, Host::works(), nes_ready(&dir));
+    let app = &flow.app;
+    room_up(&flow, FF_ROOM, 38281);
+    let saved = app
+        .game_join(ROOM_PAGE.into(), "Bridge".into(), "Final Fantasy".into(), None)
+        .await
+        .unwrap();
+    wait_for_start(app, |v| !v.running).await;
+
+    let rom = dir.join("ff.good.nes");
+    fs::write(&rom, "rom").unwrap();
+    app.game_add_file(saved.id.clone(), rom.to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    let stopped = wait_for_start(app, |v| !v.running).await;
+    assert_eq!(
+        step_of(&stopped, StartStep::SetUp).state,
+        StepState::Failed {
+            message: "That ROM was made for Ash, but you're Bridge in this game.".into()
+        }
+    );
+    assert_eq!(step_of(&stopped, StartStep::SetUp).fix, Some(StartFix::ChooseFile));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_game_made_on_the_website_keeps_its_settings_file_and_its_rom() {
+    let dir = temp_dir("flows-ff-site");
+    let flow = flow_app(&dir, Host::works(), nes_ready(&dir));
+    let app = &flow.app;
+    let rom = dir.join("ff.good.nes");
+    fs::write(&rom, "rom").unwrap();
+    app.play_choose_retroarch(RETROARCH.into()).await;
+    let text = "name: Bridge\ngame: Final Fantasy\n";
+    let settings = dir.join("ff-settings.yaml");
+    fs::write(&settings, text).unwrap();
+    let rom_path = rom.to_string_lossy().into_owned();
+
+    let saved = app
+        .game_new_from_site(
+            "Final Fantasy".into(),
+            rom_path.clone(),
+            settings.to_string_lossy().into_owned(),
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(fs::read_to_string(game_folder(&dir, &saved.id).join("player.yaml")).unwrap(), text);
+    assert_eq!(
+        lock(&app.inner.settings).roms.get("finished.Final Fantasy.Bridge"),
+        Some(&rom_path)
+    );
+    let view = launch_when_ready(app, &saved.id).await;
+    assert!(view.done);
+    assert!(flow.launcher.play_calls("patch").is_empty());
+
+    // A file that isn't a settings file: the helper's words, and no game made.
+    let bad = dir.join("bad-settings.yaml");
+    fs::write(&bad, text).unwrap();
+    let error = app
+        .game_new_from_site(
+            "Final Fantasy".into(),
+            rom_path,
+            bad.to_string_lossy().into_owned(),
+            false,
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error, "That isn't a settings file from finalfantasyrandomizer.com.");
+    assert_eq!(app.games().await.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_mystic_quest_game_waits_for_its_rom_from_the_website() {
+    let dir = temp_dir("flows-mq");
+    let home = dir.join("home");
+    let present = vec![
+        PathBuf::from(RETROARCH),
+        home.join(".config/retroarch/cores/bsnes_mercury_performance_libretro.so"),
+    ];
+    let flow = flow_app(&dir, Host { mystic: true, ..Host::works() }, present);
+    let app = &flow.app;
+    let saved = app
+        .game_new("Final Fantasy Mystic Quest".into(), None, "Bridge".into(), Map::new(), None)
+        .await
+        .unwrap();
+
+    let stopped = wait_for_start(app, |v| !v.running).await;
+    assert_eq!(step_of(&stopped, StartStep::SetUp).fix, Some(StartFix::Checklist));
+    let row = app
+        .inner
+        .play_view()
+        .unwrap()
+        .checklist
+        .into_iter()
+        .find(|item| item.row == crate::api::ChecklistRow::Rom)
+        .unwrap();
+    assert_eq!(row.title, "Your Final Fantasy Mystic Quest ROM from ap.ffmqrando.net");
+    assert!(!row.done);
+    assert!(flow.launcher.play_calls("patch").is_empty());
+
+    let good = dir.join("mq.good.sfc");
+    fs::write(&good, "rom").unwrap();
+    app.play_choose_rom(good.to_string_lossy().into_owned()).await;
+    assert!(app.inner.play_view().unwrap().checklist.iter().any(|item| item.row == crate::api::ChecklistRow::Rom && item.done));
+    assert_eq!(saved.game, "Final Fantasy Mystic Quest");
 }

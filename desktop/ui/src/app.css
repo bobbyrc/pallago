@@ -112,6 +112,13 @@ button, input, select { font: inherit; color: inherit; }
 
 /* Plain text buttons, like SwiftUI's .plain style. */
 .plain { background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
+/* A second, quieter button beside the accent one. */
+.second {
+  border-radius: 999px; border: 1px solid var(--separator); background: var(--panel); color: var(--text);
+  font-weight: 600; cursor: pointer; transition: border-color var(--dur-base) var(--ease-out);
+}
+.second:hover { border-color: var(--accent); }
+.second:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* The filled accent capsule used for each screen's main action. */
 .accent-button {

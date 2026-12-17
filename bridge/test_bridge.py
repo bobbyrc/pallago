@@ -221,6 +221,13 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         await self.bh.write(self.ctx, [(0x20, [5], "RAM")])
         self.assertEqual(self.fake.mem[0x20], 5)
 
+    async def test_nes_wram_is_battery_ram_at_6000(self):
+        self.fake.content = "nes,Test,crc32=1a2b3c4d"
+        await self.use_rom(None)
+        self.fake.mem[0x6102:0x6104] = b"\x12\x34"
+        (data,) = await self.bh.read(self.ctx, [(0x102, 2, "WRAM")])
+        self.assertEqual(data, b"\x12\x34")
+
     async def test_nes_prg_rom_is_read_from_file_after_header(self):
         self.fake.content = "nes,Test,crc32=1a2b3c4d"
         await self.use_rom(ines(b"PRG!" + bytes(0x3FFC)))
