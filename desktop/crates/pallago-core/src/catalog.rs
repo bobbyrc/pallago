@@ -27,6 +27,10 @@ pub struct CatalogGames {
     /// Each listed game's world version, like "7.4.25", for PC game recipes.
     #[serde(default)]
     pub world_versions: std::collections::BTreeMap<String, String>,
+    // game-info:
+    /// Each listed game's docstring, cleaned; "" when it has none.
+    #[serde(default)]
+    pub descriptions: std::collections::BTreeMap<String, String>,
 }
 
 // community:

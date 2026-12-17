@@ -438,7 +438,12 @@ pub struct LibraryFile {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryGame {
+    /// Archipelago's name for the game: the identifier everywhere.
     pub name: String,
+    /// What to show instead of `name`, when pallago has a plainer one.
+    pub title: String,
+    /// A short description of the game; empty when there is none.
+    pub description: String,
     /// False when Archipelago knows no checksum for its ROM, so no file can be matched.
     pub checkable: bool,
     /// Where the matched ROM came from; None for no ROM.
@@ -806,6 +811,10 @@ pub enum RecipeStatus {
 pub struct RecipeGame {
     pub id: String,
     pub game: String,
+    /// What to show instead of `game`.
+    pub title: String,
+    /// A short description of the game; empty when there is none.
+    pub description: String,
     pub status: RecipeStatus,
 }
 

@@ -15,6 +15,28 @@ def options_by_key(game: str) -> dict:
     return {o["key"]: o for g in catalog.game_options(game)["groups"] for o in g["options"]}
 
 
+class Descriptions(unittest.TestCase):
+    def test_a_docstring_is_cleaned_and_joined_and_none_gives_empty(self):
+        class Documented:
+            __doc__ = """
+            First line
+            wraps here.
+
+            Second paragraph.
+            """
+
+        class Undocumented:
+            pass
+
+        self.assertEqual(catalog.describe_world(Documented), "First line wraps here. Second paragraph.")
+        self.assertEqual(catalog.describe_world(Undocumented), "")
+
+    def test_games_and_roms_carry_the_worlds_description(self):
+        text = catalog.list_games()["descriptions"]["Stardew Valley"]
+        self.assertTrue(text.startswith("Stardew Valley is an open-ended country-life RPG."), text)
+        self.assertNotIn("\n", text)
+
+
 class ListGames(unittest.TestCase):
     def test_reports_each_games_world_version(self):
         reply = catalog.list_games()
@@ -75,13 +97,25 @@ class InstalledWorlds(unittest.TestCase):
 
 
 class Roms(unittest.TestCase):
+    def test_lists_every_world_but_the_hidden_ones_with_no_rom_fields_for_non_rom_games(self):
+        reply = catalog.list_roms()
+        games = {g["game"]: g for g in reply["games"]}
+        self.assertEqual(set(games), set(catalog.list_games()["games"]))
+        for hidden in ("Archipelago", "Universal Tracker"):
+            self.assertNotIn(hidden, games)
+        self.assertEqual(games["Stardew Valley"], {
+            "game": "Stardew Valley", "hashes": [], "patch_file_endings": [], "rom_file_ending": "",
+            "description": games["Stardew Valley"]["description"]})
+
     def test_lists_each_patch_game_with_its_base_rom(self):
         reply = catalog.list_roms()
         self.assertRegex(reply["version"], r"^\d+\.\d+\.\d+$")
         games = {g["game"]: g for g in reply["games"]}
         self.assertEqual(games["Pokemon Emerald"], {
             "game": "Pokemon Emerald", "hashes": ["605b89b67018abcea91e693a4dd25be3"],
-            "patch_file_endings": [".apemerald"], "rom_file_ending": ".gba"})
+            "patch_file_endings": [".apemerald"], "rom_file_ending": ".gba",
+            "description": games["Pokemon Emerald"]["description"]})
+        self.assertIn("Hoenn", games["Pokemon Emerald"]["description"])
         self.assertEqual(games["A Link to the Past"]["hashes"], ["03a63945398191337e896e5771f77173"])
         self.assertEqual(games["A Link to the Past"]["rom_file_ending"], ".sfc")
         self.assertEqual(games["Super Metroid"]["hashes"], ["21f3e98df4780ee1c667b84e57d88675"])
@@ -246,9 +280,21 @@ class LibraryArt(unittest.TestCase):
         art = os.path.join(HELPER, "..", "desktop", "crates", "pallago-core", "data", "library-art.json")
         with open(art, encoding="utf-8") as f:
             names = json.load(f)
-        self.assertEqual(sorted({g["game"] for g in reply["games"]}), sorted(names),
+        self.assertEqual(sorted(g["game"] for g in reply["games"] if g["patch_file_endings"]), sorted(names),
                          "library-art.json must list exactly the catalog's ROM games: "
                          "add a new game with its libretro-thumbnails name, or null for no art")
+
+
+class LibraryInfo(unittest.TestCase):
+    def test_every_override_names_a_game_the_library_lists(self):
+        core = os.path.join(HELPER, "..", "desktop", "crates", "pallago-core", "data", "library-info.json")
+        with open(core, encoding="utf-8") as f:
+            overrides = json.load(f)
+        listed = set(catalog.list_games()["games"])
+        self.assertEqual(sorted(set(overrides) - listed), [], "library-info.json names a game Archipelago doesn't list")
+        for game, o in overrides.items():
+            self.assertLessEqual(set(o), {"title", "description"}, game)
+            self.assertLessEqual(len(o.get("description", "")), 300, game)
 
 
 if __name__ == "__main__":

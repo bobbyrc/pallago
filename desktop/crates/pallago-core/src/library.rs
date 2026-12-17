@@ -31,6 +31,9 @@ pub struct RomGame {
     pub patch_file_endings: Vec<String>,
     /// Like ".sfc".
     pub rom_file_ending: String,
+    /// The world's docstring as Archipelago ships it; empty when there is none.
+    #[serde(default)]
+    pub description: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -757,9 +760,11 @@ fn file_view(source: &RomSource) -> LibraryFile {
 }
 
 /// The Library as the screen shows it. Remembered ROMs and patches count only while they exist;
-/// a copy is shown as the file it came from.
+/// a copy is shown as the file it came from. `pc_games` are the games with a recipe: the PC list
+/// shows them, so they are left out here.
 pub fn view(
     state: &LibraryState,
+    pc_games: &BTreeSet<String>,
     folders: &[String],
     roms: &BTreeMap<String, String>,
     copies: &BTreeMap<String, RomSource>,
@@ -767,11 +772,15 @@ pub fn view(
     os: Os,
 ) -> LibraryView {
     let exists = |path: &String| Path::new(path).is_file();
+    let info = crate::library_info::overrides();
     let games = state
         .games
         .iter()
         .flatten()
+        .filter(|game| !pc_games.contains(&game.game))
         .map(|game| {
+            let (title, description) =
+                crate::library_info::resolve(&info, &game.game, &game.description);
             let rom = game
                 .hashes
                 .iter()
@@ -789,6 +798,8 @@ pub fn view(
             let play_supported = supported_game(&game.game, os).is_some();
             LibraryGame {
                 name: game.game.clone(),
+                title,
+                description,
                 checkable: !game.hashes.is_empty(),
                 play_ready: rom.is_some() && play_supported,
                 play_supported,
@@ -833,6 +844,7 @@ mod tests {
             hashes: hashes.iter().map(|h| h.to_string()).collect(),
             patch_file_endings: vec![],
             rom_file_ending: ".sfc".into(),
+            description: String::new(),
         };
         let games = [
             game("Super Metroid", &["aa", "bb"]),
@@ -879,6 +891,7 @@ mod tests {
             hashes: vec![LIBRARY_ROM.into()],
             patch_file_endings: vec![".apemerald".into()],
             rom_file_ending: ".gba".into(),
+            description: "Catch them all.".into(),
         }
     }
 
@@ -892,6 +905,7 @@ mod tests {
             hashes: hashes.iter().map(|h| h.to_string()).collect(),
             patch_file_endings: vec![".apx".into()],
             rom_file_ending: ending.into(),
+            description: String::new(),
         }
     }
 
@@ -1337,6 +1351,7 @@ mod tests {
         ]);
         let view = view(
             &state,
+            &BTreeSet::new(),
             &["/roms".into()],
             &roms,
             &copies,
@@ -1370,6 +1385,100 @@ mod tests {
         assert!(!mystery.checkable && mystery.rom.is_none());
         assert_eq!(view.unrecognised.len(), UNRECOGNISED_LIMIT);
         assert_eq!(view.unrecognised_count, 150);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn every_game_is_listed_with_its_title_and_description_and_only_startable_ones_are_supported() {
+        let no_rom = |name: &str, text: &str| RomGame {
+            game: name.into(),
+            hashes: vec![],
+            patch_file_endings: vec![],
+            rom_file_ending: String::new(),
+            description: text.into(),
+        };
+        let mut smz3 = game("SMZ3", ".sfc", &["aa"]);
+        smz3.description = "A developer note.".into();
+        let state = LibraryState {
+            games: Some(vec![
+                emerald(),
+                smz3,
+                game("Kirby's Dream Land 3", ".sfc", &["bb"]),
+                no_rom("Stardew Valley", "Farm."),
+                no_rom("Hollow Knight", "A kingdom."),
+            ]),
+            ..Default::default()
+        };
+        let pc = BTreeSet::from(["Stardew Valley".to_string()]);
+        let view = view(
+            &state,
+            &pc,
+            &[],
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            Os::MacOs,
+        );
+        let names: Vec<_> = view.games.iter().map(|g| g.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Pokemon Emerald", "SMZ3", "Kirby's Dream Land 3", "Hollow Knight"],
+            "a game with a recipe is shown by the PC list, not twice"
+        );
+        let by = |n: &str| view.games.iter().find(|g| g.name == n).unwrap();
+        assert_eq!(by("Pokemon Emerald").description, "Catch them all.");
+        assert_eq!(by("Pokemon Emerald").title, "Pokemon Emerald");
+        // The override wins over the helper's note, and the name stays the identifier.
+        assert_eq!(by("SMZ3").title, "Super Metroid & A Link to the Past Crossover");
+        assert!(by("SMZ3").description.contains("both ROMs"));
+        assert_eq!(by("Hollow Knight").description, "A kingdom.");
+        assert!(by("Pokemon Emerald").play_supported);
+        assert!(!by("SMZ3").play_supported, "a ROM game pallago can't start");
+        assert!(!by("Hollow Knight").play_supported);
+        assert_eq!(by("Hollow Knight").platform, Platform::Other);
+        assert!(!by("Hollow Knight").checkable && by("Hollow Knight").rom.is_none());
+    }
+
+    #[test]
+    fn games_without_a_rom_add_no_scan_targets() {
+        let games = [
+            RomGame {
+                game: "Hollow Knight".into(),
+                hashes: vec![],
+                patch_file_endings: vec![],
+                rom_file_ending: String::new(),
+                description: String::new(),
+            },
+            emerald(),
+        ];
+        let t = targets(&games);
+        assert_eq!(t.endings, BTreeSet::from([".gba".to_string()]));
+        assert_eq!(t.hashes.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_old_games_cache_without_descriptions_is_a_different_file() {
+        // The helper's reply grew descriptions and every game, so app.rs names the cache file
+        // roms-2.json; an old roms.json is never read.
+        let dir = temp_dir("library-cache-old");
+        let old = dir.join("cache/roms.json");
+        fs::create_dir_all(old.parent().unwrap()).unwrap();
+        fs::write(&old, r#"{"version":"0.6.3","games":[{"game":"Old","hashes":[],"patch_file_endings":[],"rom_file_ending":""}]}"#).unwrap();
+        let run: CatalogRun = std::sync::Arc::new(|_args, _input| {
+            Box::pin(async {
+                Ok(serde_json::json!({"version": "0.6.3", "games": [emerald()]})
+                    .to_string()
+                    .into_bytes())
+            })
+        });
+        let fresh = dir.join("cache/roms-2.json");
+        assert_eq!(
+            rom_games(&run, Some(&fresh)).await.unwrap(),
+            vec![emerald()]
+        );
+        // And an old file read anyway still parses: the missing description is empty.
+        let parsed = rom_games(&run, Some(&old)).await.unwrap();
+        assert_eq!(parsed[0].description, "");
         fs::remove_dir_all(&dir).unwrap();
     }
 

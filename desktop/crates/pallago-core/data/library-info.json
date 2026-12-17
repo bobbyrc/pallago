@@ -1,0 +1,45 @@
+{
+  "Aquaria": {
+    "description": "Aquaria is a side-scrolling action-adventure game. You play Naija, an aquatic humanoid woman who explores an underwater world by swimming, singing and fighting."
+  },
+  "Castlevania - Circle of the Moon": {
+    "description": "Castlevania: Circle of the Moon was a launch title for the Game Boy Advance and the first handheld Castlevania in the Metroidvania style. As Nathan Graves you fight through Camilla's castle to rescue your master from a demonic ritual."
+  },
+  "Celeste (Open World)": {
+    "description": "A version of the original Celeste, the platformer in which Madeline climbs a mountain. What you unlock is the ability to use things like springs, traffic blocks and feathers."
+  },
+  "Final Fantasy": {
+    "description": "Final Fantasy is the 1987 NES game that started the series. Its randomizer shuffles key items and monster difficulty, and even where the towns and dungeons are."
+  },
+  "Jak and Daxter: The Precursor Legacy": {
+    "description": "Jak and Daxter: The Precursor Legacy is a 2001 action platformer for the PlayStation 2. Jak and his friend Daxter, who has been turned into an ottsel, look for a cure and try to stop two rogue sages from flooding the world with Dark Eco."
+  },
+  "Landstalker - The Treasures of King Nole": {
+    "description": "Landstalker: The Treasures of King Nole is an action RPG with an isometric view. You play the treasure hunter Nigel, who explores the island of Mercator for the key items that lead to the legendary treasure."
+  },
+  "Mega Man 3": {
+    "description": "In Mega Man 3, Dr. Wily and Dr. Light build a peacekeeping robot called Gamma, but the Robot Masters guard its Energy Elements. Mega Man must retrieve the elements and defeat whoever is behind the Robot Masters' betrayal."
+  },
+  "Old School Runescape": {
+    "description": "Old School RuneScape is RuneScape as it was in 2007. In the randomizer a new Ironman account, kept to free-to-play content and chunks of the map, works up to defeating the Green Dragon of Crandor and earning a place in the Champion's Guild."
+  },
+  "Overcooked! 2": {
+    "description": "Overcooked! 2 is a fast arcade cooking game in which you race the clock to complete orders. You recover lost items and abilities, earn stars to unlock levels, and can play with up to 4 friends."
+  },
+  "SMZ3": {
+    "description": "Joins Super Metroid and A Link to the Past into one game, with doors leading between them and both games' items shuffled together. It needs both ROMs.",
+    "title": "Super Metroid & A Link to the Past Crossover"
+  },
+  "Super Metroid": {
+    "description": "Super Metroid is the 2D action-adventure game in which Samus Aran explores the planet Zebes. This version randomizes item locations, the skills you need, and even the connections between the main areas."
+  },
+  "TUNIC": {
+    "description": "TUNIC is an isometric action game about a small fox on a big adventure. You explore a land of lost legends, fight colossal beasts and collect strange, powerful items."
+  },
+  "Yacht Dice": {
+    "description": "Yacht Dice is a dice game made for Archipelago, where you roll for high scores. Items unlock more dice, extra rolls, multipliers and scoring categories, and you win by reaching the target score."
+  },
+  "Yoshi's Island": {
+    "description": "Yoshi's Island is a 2D platformer. As Yoshi you run, jump and throw eggs to carry baby Mario across the island, defeat Bowser and reunite the brothers with their parents."
+  }
+}

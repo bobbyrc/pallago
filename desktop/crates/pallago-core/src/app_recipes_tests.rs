@@ -15,7 +15,7 @@ struct Game {
 fn recipe_app(dir: &Path, world: &str, installer: &Arc<FakeInstaller>) -> (App, Arc<Recorder>, Game) {
     let mut parts = Parts::new(dir);
     let reply = json!({"version": "0.6.9", "games": ["Fake Game"], "installed": [],
-        "world_versions": {"Fake Game": world}});
+        "world_versions": {"Fake Game": world}, "descriptions": {"Fake Game": "A fake game."}});
     parts.catalog = Some(Arc::new(move |_, _| {
         let reply = reply.to_string().into_bytes();
         Box::pin(async move { Ok(reply) })
@@ -69,6 +69,8 @@ async fn a_recipe_game_is_found_set_up_played_and_removed() {
     let list = app.recipes().await;
     assert_eq!(list.len(), 1);
     assert_eq!((list[0].game.as_str(), &list[0].status), ("Fake Game", &RecipeStatus::NotFound));
+    // game-info: the title and description come from the catalog (no override for this game).
+    assert_eq!((list[0].title.as_str(), list[0].description.as_str()), ("Fake Game", "A fake game."));
     let error = app
         .recipe_choose_folder("fake".into(), dir.to_string_lossy().into())
         .await

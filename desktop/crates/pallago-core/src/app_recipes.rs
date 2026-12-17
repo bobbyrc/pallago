@@ -25,6 +25,8 @@ pub(super) struct RecipesState {
     running: BTreeSet<String>,
     /// Each game's Archipelago world version, once the catalog has said.
     world_versions: Option<BTreeMap<String, String>>,
+    // game-info: each game's docstring, learned with the world versions.
+    descriptions: BTreeMap<String, String>,
     /// The password of the room last joined, so Play can fill it in. Kept in memory only.
     join_password: Option<String>,
     // runfix-setup:
@@ -75,10 +77,14 @@ impl Inner {
         let reply = self
             .catalog
             .as_ref()?
-            .games(self.catalog_cache("games-2.json").as_deref())
+            .games(self.catalog_cache("games-3.json").as_deref())
             .await
             .ok()?;
-        lock(&self.recipes).world_versions = Some(reply.world_versions.clone());
+        {
+            let mut state = lock(&self.recipes);
+            state.world_versions = Some(reply.world_versions.clone());
+            state.descriptions = reply.descriptions;
+        }
         Some(reply.world_versions)
     }
 
@@ -461,6 +467,10 @@ async fn busy<T>(
 impl App {
     pub(super) async fn recipe_list(&self) -> Vec<RecipeGame> {
         let mut out = Vec::new();
+        // game-info: asks the catalog, if it hasn't been, so the descriptions are known.
+        let _ = self.inner.world_versions().await;
+        let info = crate::library_info::overrides();
+        let descriptions = lock(&self.inner.recipes).descriptions.clone();
         for text in &self.inner.recipe_texts {
             let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
                 continue;
@@ -472,9 +482,13 @@ impl App {
                 continue;
             };
             let (status, _) = self.inner.recipe_status(id).await;
+            let helper_text = descriptions.get(game).map_or("", String::as_str);
+            let (title, description) = crate::library_info::resolve(&info, game, helper_text);
             out.push(RecipeGame {
                 id: id.to_string(),
                 game: game.to_string(),
+                title,
+                description,
                 status,
             });
         }
