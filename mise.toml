@@ -19,7 +19,7 @@ run = "helper/test.sh"
 [tasks."test:packaging"]
 description = "packaging/fuse.py and build_runtime.py tests"
 dir = "packaging"
-run = "python3 -m unittest test_fuse test_build_runtime"
+run = "uv run --no-project --python 3.13 python -m unittest test_fuse test_build_runtime"  # the Python the build runs on
 
 [tasks."test:rust"]
 description = "Rust checks for the desktop workspace: fmt, clippy, tests"
