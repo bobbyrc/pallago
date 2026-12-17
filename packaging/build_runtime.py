@@ -30,10 +30,11 @@ B = ROOT / "build"
 RT = B / "runtime"
 DEV = ROOT / "helper" / ".dev"
 
-# Stripped from every interpreter: tests, IDLE, Tk and headers are never used by the helpers.
+# Stripped from every interpreter: tests, IDLE, Tk, headers and the libpython link stub (its arm64 and x86_64
+# copies differ, so fuse.py cannot join them) are never used by the helpers.
 POSIX_STRIP = ["include", "share", "lib/python3.13/test", "lib/python3.13/idlelib", "lib/python3.13/tkinter",
                "lib/python3.13/turtledemo", "lib/python3.13/ensurepip", "lib/python3.13/lib-dynload/_tkinter*",
-               "lib/tcl9*", "lib/tk9*", "lib/itcl*", "lib/thread*", "lib/libtcl*", "lib/libtk*"]
+               "lib/tcl9*", "lib/tk9*", "lib/itcl*", "lib/thread*", "lib/libtcl*", "lib/libtk*", "lib/libpython*.tbd*"]
 WINDOWS_STRIP = ["include", "libs", "tcl", "Lib/test", "Lib/idlelib", "Lib/tkinter", "Lib/turtledemo",
                  "Lib/ensurepip", "DLLs/_tkinter.pyd", "DLLs/tcl*.dll", "DLLs/tk*.dll"]
 
@@ -55,6 +56,47 @@ def targets() -> list[dict]:
     sys.exit(f"build_runtime: unsupported OS {sys.platform}")
 
 
+# A requirement pinned to one git commit: `name @ git+URL@<40-hex commit>[#anything]`.
+GIT_REQUIREMENT = re.compile(rb"^([A-Za-z0-9_.-]+) *@ *git\+(\S+)@([0-9a-f]{40})(#\S*)? *\r?$")
+
+
+def wheel_git_requirements(data: bytes, build_wheel) -> bytes:
+    """--only-binary refuses git requirements (worlds/zillion's zilliandomizer), so each one becomes a wheel that
+    build_wheel(url, commit) builds from that commit. A git requirement not pinned to a full commit is an error."""
+    out = []
+    for line in data.splitlines(keepends=True):
+        if b"git+" in line:
+            m = GIT_REQUIREMENT.match(line.rstrip(b"\n"))
+            if not m:
+                sys.exit(f"build_runtime: git requirement not pinned to a full commit: {line.decode().strip()}")
+            wheel = build_wheel(m[2].decode(), m[3].decode())
+            line = f"{m[1].decode()} @ {wheel.as_uri()}\n".encode()
+        out.append(line)
+    return b"".join(out)
+
+
+def build_git_wheel(url: str, commit: str) -> Path:
+    """Builds the package at that commit into build/wheels (pure Python, so one wheel serves every target)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / "src"
+        run("git", "init", "--quiet", src)
+        # --tags: setuptools_scm versions the wheel from the tag on that commit (0.9.1, not 0.1.dev1).
+        run("git", "-C", src, "fetch", "--quiet", "--depth", "1", "--tags", url, commit)
+        run("git", "-C", src, "checkout", "--quiet", "FETCH_HEAD")
+        head = subprocess.run(["git", "-C", str(src), "rev-parse", "HEAD"], check=True,
+                              capture_output=True, text=True).stdout.strip()
+        if head != commit:
+            sys.exit(f"build_runtime: {url} fetched {head}, not {commit}")
+        out = Path(tmp) / "dist"
+        run("uv", "build", "--wheel", "--quiet", "--out-dir", out, src)
+        wheels = list(out.glob("*-py3-none-any.whl"))
+        if len(wheels) != 1:
+            found = [p.name for p in out.iterdir()]
+            sys.exit(f"build_runtime: expected one pure-Python wheel from {url}, found {found}")
+        (B / "wheels").mkdir(exist_ok=True)
+        return Path(shutil.copy(wheels[0], B / "wheels"))
+
+
 def run(*cmd, **kw) -> None:
     subprocess.run([str(c) for c in cmd], check=True, **kw)
 
@@ -72,7 +114,7 @@ def strip(root: Path, patterns: list[str]) -> None:
             remove(path)
 
 
-def build_python(pins: dict, t: dict, requirements: Path) -> Path:
+def build_python(pins: dict, t: dict, requirements: Path, constraints: list) -> Path:
     name = f"cpython-{pins['PYTHON_VERSION']}-{t['key']}"
     run("uv", "python", "install", name, env={**os.environ, "UV_PYTHON_INSTALL_DIR": str(B / "py")})
     stage = B / t["stage"] / "python"
@@ -81,7 +123,7 @@ def build_python(pins: dict, t: dict, requirements: Path) -> Path:
     strip(stage, t["strip"])
     sp = stage / t["site"]
     run("uv", "pip", "install", "--quiet", "--python-version", "3.13", "--python-platform", t["platform"],
-        "--only-binary", ":all:", "--target", sp, "-r", requirements, "setuptools<81")
+        "--only-binary", ":all:", "--target", sp, "-r", requirements, *constraints, "setuptools<81")
     for scripts in ("bin", "Scripts"):  # console scripts carry build-machine paths and are not needed
         remove(sp / scripts)
     for cache in list(stage.rglob("__pycache__")):  # compileall rebuilds them at the end
@@ -117,15 +159,24 @@ def main() -> int:
     run(sys.executable, ROOT / "helper" / "dev.py", "setup")
     plan = targets()
 
-    for path in [RT, *(B / t["stage"] for t in plan)]:  # a failed run can leave any of these behind
+    for path in [RT, B / "wheels", *(B / t["stage"] for t in plan)]:  # a failed run can leave any of these behind
         remove(path)
     B.mkdir(exist_ok=True)
     # Cython only builds _speedups (below). Its arm64 and x86_64 wheels differ in file names, so it cannot be fused.
     lines = (DEV / "requirements.txt").read_bytes().splitlines(keepends=True)
     requirements = B / "requirements-runtime.txt"
-    requirements.write_bytes(b"".join(l for l in lines if not re.match(rb"(?i)cython[^A-Za-z0-9_.\r\n-]", l)))
+    kept = b"".join(l for l in lines if not re.match(rb"(?i)cython[^A-Za-z0-9_.\r\n-]", l))
+    requirements.write_bytes(wheel_git_requirements(kept, build_git_wheel))
 
-    stages = [build_python(pins, t, requirements) for t in plan]
+    constraints = []
+    if len(plan) == 2:
+        # fuse.py needs both macOS slices to hold the same versions, and some packages stop shipping x86_64 wheels
+        # before arm64 ones (cryptography), so the x86_64 resolution pins both.
+        lock = B / "constraints-macos.txt"
+        run("uv", "pip", "compile", "--quiet", "--python-version", "3.13", "--python-platform", plan[1]["platform"],
+            "--only-binary", ":all:", "--no-header", "--no-annotate", "-o", lock, requirements)
+        constraints = ["-c", lock]
+    stages = [build_python(pins, t, requirements, constraints) for t in plan]
     if len(stages) == 2:
         run(sys.executable, ROOT / "packaging" / "fuse.py", stages[0], stages[1], RT / "python")
     else:

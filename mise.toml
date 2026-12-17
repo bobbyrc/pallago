@@ -17,9 +17,9 @@ description = "Python helper tests (needs `mise run setup`)"
 run = "helper/test.sh"
 
 [tasks."test:packaging"]
-description = "packaging/fuse.py tests"
+description = "packaging/fuse.py and build_runtime.py tests"
 dir = "packaging"
-run = "python3 -m unittest test_fuse"
+run = "python3 -m unittest test_fuse test_build_runtime"
 
 [tasks."test:rust"]
 description = "Rust checks for the desktop workspace: fmt, clippy, tests"
