@@ -19,7 +19,6 @@ import play
 
 HELPER = os.path.dirname(os.path.abspath(__file__))
 ARCHIPELAGO = os.path.join(HELPER, ".dev", "Archipelago")  # made by `mise run setup`
-PLAY_CHECKLIST = os.path.join(HELPER, "..", "desktop", "crates", "pallago-core", "src", "play_checklist.rs")
 SNI_RS = os.path.join(HELPER, "..", "desktop", "crates", "pallago-core", "src", "sni.rs")
 
 # The manifest of a real .apemerald from a locally generated seed; payload files left out.
@@ -218,21 +217,16 @@ class SniHandlersTest(unittest.TestCase):
 
 
 class SniGamesTableTest(unittest.TestCase):
-    """The SNES rows of GAMES (play_checklist.rs) must match the SNES games the pinned Archipelago has an SNI client for."""
+    """The games/ files with "link": "sni" must match the SNES games the pinned Archipelago has an SNI client for."""
 
     LEFT_OUT = {
-        "Kirby's Dream Land 3": "its setup guide says RetroArch is incompatible (SA-1)",
-        "Yoshi's Island": "its setup guide says RetroArch is not supported (Super FX)",
+        "Kirby's Dream Land 3": "needs a different core: bsnes-mercury can't run its SA-1 chip (games/README.md)",
+        "Yoshi's Island": "needs a different core: bsnes-mercury can't run its Super FX chip (games/README.md)",
         "Final Fantasy Mystic Quest": "no patch handler in the pinned Archipelago",
     }
 
     def sni_row_games(self) -> set[str]:
-        with open(PLAY_CHECKLIST, encoding="utf-8") as f:
-            block = re.search(r"const GAMES\b.*?\];", f.read(), re.DOTALL)
-        self.assertIsNotNone(block, "couldn't find `const GAMES` in play_checklist.rs")
-        # Each row is one tuple ending in `),`; no string in the table contains `),`.
-        rows = re.findall(r'\(\s*"([^"]+)"(.*?)\),', block.group(0), re.DOTALL)
-        return {name for name, body in rows if re.search(r"Link::Sni\b", body)}
+        return {name for name, game in play.rom_games().items() if game["link"] == "sni"}
 
     def archipelago_sni_games(self) -> set[str]:
         games = set()
@@ -255,16 +249,16 @@ class SniGamesTableTest(unittest.TestCase):
         self.assertTrue(os.path.isdir(ARCHIPELAGO), f"No Archipelago checkout at {ARCHIPELAGO}; run `mise run setup`.")
         table = self.sni_row_games()
         overlap = sorted(table & set(self.LEFT_OUT))
-        self.assertFalse(overlap, f"These games are both in GAMES and in LEFT_OUT: {overlap}.")
+        self.assertFalse(overlap, f"These games are both in games/ and in LEFT_OUT: {overlap}.")
         expected = table | set(self.LEFT_OUT)
         archipelago = self.archipelago_sni_games()
         missing = sorted(archipelago - expected)
         extra = sorted(expected - archipelago)
         self.assertFalse(
             missing or extra,
-            f"The SNES games don't match the pinned Archipelago's SNI clients. Not in GAMES or LEFT_OUT: "
-            f"{missing or 'none'}. In GAMES or LEFT_OUT but not in Archipelago: {extra or 'none'}. "
-            f"Update GAMES in desktop/crates/pallago-core/src/play_checklist.rs (rows with Link::Sni), "
+            f"The SNES games don't match the pinned Archipelago's SNI clients. Not in games/ or LEFT_OUT: "
+            f"{missing or 'none'}. In games/ or LEFT_OUT but not in Archipelago: {extra or 'none'}. "
+            f"Add or remove files in games/ (with \"link\": \"sni\"), "
             f"or LEFT_OUT in helper/test_play.py with the reason.",
         )
 
@@ -285,13 +279,10 @@ class SniVersionTest(unittest.TestCase):
 
 
 class GamesTableTest(unittest.TestCase):
-    """pallago's table of startable ROM games (GAMES in play_checklist.rs) must list every GBA game Archipelago has."""
+    """pallago's startable ROM games (games/*.json) must include every GBA game Archipelago has."""
 
     def table_rows(self) -> list[tuple[str, str]]:
-        with open(PLAY_CHECKLIST, encoding="utf-8") as f:
-            block = re.search(r"const GAMES\b.*?\];", f.read(), re.DOTALL)
-        self.assertIsNotNone(block, "couldn't find `const GAMES` in play_checklist.rs")
-        return re.findall(r'\(\s*"([^"]+)",\s*"([^"]+)",', block.group(0))
+        return [(game["game"], game["console"]) for game in play.rom_games().values()]
 
     def archipelago_gba_games(self) -> set[str]:
         games = set()
@@ -319,25 +310,22 @@ class GamesTableTest(unittest.TestCase):
         extra = sorted(table - archipelago)
         self.assertFalse(
             missing or extra,
-            f"pallago's GAMES table (desktop/crates/pallago-core/src/play_checklist.rs) doesn't match the Game Boy "
-            f"Advance games in the pinned Archipelago. Missing from the table: {missing or 'none'}. "
-            f"In the table but not in Archipelago: {extra or 'none'}. "
-            f"Add or remove those rows, with console \"Game Boy Advance\".",
+            f"games/ doesn't match the Game Boy "
+            f"Advance games in the pinned Archipelago. Missing from games/: {missing or 'none'}. "
+            f"In games/ but not in Archipelago: {extra or 'none'}. "
+            f"Add or remove those game files, with console \"Game Boy Advance\".",
         )
 
 
 # bridge-consoles: NES and N64 games are checked the same way as GBA, with exclusions named below.
 class BridgeConsolesTableTest(unittest.TestCase):
-    """pallago's GAMES table must list every NES and N64 BizHawk game in the pinned Archipelago, except the ones named here with a reason."""
+    """games/ must hold every NES and N64 BizHawk game in the pinned Archipelago, except the ones named here with a reason."""
 
-    CONSOLES = {"NES": "NES", "N64": "Nintendo 64"}  # BizHawk system -> console in GAMES
+    CONSOLES = {"NES": "NES", "N64": "Nintendo 64"}  # BizHawk system -> console in a games/ file
     NOT_STARTABLE = {"Final Fantasy": "no patch file: its ROM comes from the Final Fantasy Randomizer website"}
 
     def table_rows(self) -> list[tuple[str, str]]:
-        with open(PLAY_CHECKLIST, encoding="utf-8") as f:
-            block = re.search(r"const GAMES\b.*?\];", f.read(), re.DOTALL)
-        self.assertIsNotNone(block, "couldn't find `const GAMES` in play_checklist.rs")
-        return re.findall(r'\(\s*"([^"]+)",\s*"([^"]+)",', block.group(0))
+        return [(game["game"], game["console"]) for game in play.rom_games().values()]
 
     def archipelago_games_by_console(self) -> dict[str, set[str]]:
         games: dict[str, set[str]] = {console: set() for console in self.CONSOLES.values()}
@@ -364,10 +352,10 @@ class BridgeConsolesTableTest(unittest.TestCase):
             extra = sorted(table - expected)
             self.assertFalse(
                 missing or extra,
-                f"pallago's GAMES table (desktop/crates/pallago-core/src/play_checklist.rs) doesn't match the {console} "
-                f"games in the pinned Archipelago. Missing from the table: {missing or 'none'}. "
-                f"In the table but not in Archipelago: {extra or 'none'}. "
-                f"Add or remove those rows, with console \"{console}\".",
+                f"games/ doesn't match the {console} "
+                f"games in the pinned Archipelago. Missing from games/: {missing or 'none'}. "
+                f"In games/ but not in Archipelago: {extra or 'none'}. "
+                f"Add or remove those game files, with console \"{console}\".",
             )
 
     def test_exclusions_are_still_bridge_games(self):
@@ -562,6 +550,45 @@ print(json.dumps({"results": results, "combined": hashlib.md5(combined).hexdiges
                 self.assertFalse(os.path.exists(out))
 
 
+# rom-games: the files in games/ are the one list of ROM games; play.py refuses a file it doesn't understand.
+class GameFilesTest(unittest.TestCase):
+    def write(self, folder: str, game: dict) -> str:
+        with open(os.path.join(folder, "game.json"), "w", encoding="utf-8") as f:
+            json.dump(game, f)
+        return folder
+
+    def test_a_file_with_an_unknown_key_or_format_is_refused(self):
+        good = {"format": 1, "game": "G", "console": "C", "core": "mgba", "link": "bridge"}
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(list(play.rom_games.__wrapped__(self.write(d, good))), ["G"])
+            for bad, problem in [({**good, "colour": "red"}, "unknown keys ['colour']"),
+                                 ({**good, "format": 2}, "unknown format 2"),
+                                 ({**good, "link": "own"}, "client and ready_line"),
+                                 ({**good, "base": "other"}, "unknown base"),
+                                 ({**good, "parts": {"module": "m", "roms": [{"label": "l"}]}}, "parts must be")]:
+                with self.subTest(problem=problem), self.assertRaises(ValueError) as caught:
+                    play.rom_games.__wrapped__(self.write(d, bad))
+                self.assertIn(problem, str(caught.exception))
+
+    def test_every_client_id_names_a_start_function(self):
+        clients = {game["client"] for game in play.rom_games().values() if "client" in game}
+        self.assertEqual(clients, set(play.OWN_CLIENTS))
+        for start in play.OWN_CLIENTS.values():
+            self.assertEqual(list(inspect.signature(start).parameters), ["argv", "rom"])
+
+    def test_gauntlets_ready_line_is_the_one_play_py_logs(self):
+        (gauntlet,) = [g for g in play.rom_games().values() if g.get("client") == "gauntlet"]
+        self.assertEqual(gauntlet["ready_line"], play.GAUNTLET_LINE)
+
+    def test_parts_and_bases_come_from_the_files(self):
+        self.assertEqual(play.parts(), {"SMZ3": ("worlds.smz3.Rom", [
+            ("Super Metroid (Japan, USA)", "sm_options", "SMJUHASH"),
+            ("A Link to the Past (Japan 1.0)", "lttp_options", "LTTPJPN10HASH"),
+        ])})
+        self.assertEqual(sorted(n for n, g in play.rom_games().items() if g.get("base") == "rom_file"),
+                         ["Mega Man 2", "Mega Man 3"])
+
+
 class OwnClientTest(unittest.TestCase):
     def test_unknown_game_is_refused(self):
         out = io.StringIO()
@@ -661,18 +688,12 @@ class OwnClientTest(unittest.TestCase):
 
 
 def own_games() -> set[str]:
-    """The games whose GAMES row says Link::Own: pallago starts Archipelago's own client for them."""
-    with open(PLAY_CHECKLIST, encoding="utf-8") as f:
-        block = re.search(r"const GAMES\b.*?\];", f.read(), re.DOTALL)
-    if block is None:
-        raise AssertionError("couldn't find `const GAMES` in play_checklist.rs")
-    rows = re.findall(r'\(\s*"([^"]+)",\s*"[^"]*",\s*"[^"]*",\s*"[^"]*",\s*"[^"]*",\s*(Link::\w+)\s*,?\s*\)',
-                      block.group(0))
-    return {game for game, link in rows if link == "Link::Own"}
+    """The games whose games/ file says "link": "own": pallago starts Archipelago's own client for them."""
+    return {name for name, game in play.rom_games().items() if game["link"] == "own"}
 
 
 class OwnClientsTest(unittest.TestCase):
-    """Every ROM game Archipelago patches must be startable: a GAMES row with Link::Own, or left out on purpose."""
+    """Every ROM game Archipelago patches must be startable: a games/ file with "link": "own", or left out on purpose."""
 
     LEFT_OUT = {
         "The Legend of Zelda",  # its Lua connector holds game logic nothing here could prove
@@ -715,8 +736,8 @@ class OwnClientsTest(unittest.TestCase):
         stale = sorted(expected - detected)
         self.assertFalse(
             missing or stale,
-            f"ROM games Archipelago patches with no BizHawk or SNI client that pallago neither starts (Link::Own in "
-            f"desktop/crates/pallago-core/src/play_checklist.rs) nor leaves out (LEFT_OUT here): {missing or 'none'}. "
+            f"ROM games Archipelago patches with no BizHawk or SNI client that pallago neither starts (\"link\": \"own\" "
+            f"in games/) nor leaves out (LEFT_OUT here): {missing or 'none'}. "
             f"Rows or LEFT_OUT entries that no longer match a ROM game: {stale or 'none'}.",
         )
 

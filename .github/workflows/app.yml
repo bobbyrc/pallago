@@ -6,10 +6,12 @@ on:
     branches: [main]
     paths:
       - desktop/**
+      - games/**
       - .github/workflows/app.yml
   pull_request:
     paths:
       - desktop/**
+      - games/**
       - .github/workflows/app.yml
 
 permissions:

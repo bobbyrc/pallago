@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "game": "MegaMan Battle Network 3",
+  "console": "Game Boy Advance",
+  "core": "mgba",
+  "link": "own",
+  "client": "mmbn3",
+  "ready_line": "Successfully Connected to GBA"
+}

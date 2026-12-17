@@ -1,0 +1,7 @@
+{
+  "format": 1,
+  "game": "Pokemon Emerald",
+  "console": "Game Boy Advance",
+  "core": "mgba",
+  "link": "bridge"
+}

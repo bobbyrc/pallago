@@ -59,6 +59,12 @@ def main() -> None:
     if r.returncode or "Pokemon Emerald" not in json.loads(r.stdout or "{}").get("games", []):
         fail(f"catalog.py games did not list Pokemon Emerald: {r.stdout[:500]}", r.stderr)
 
+    # rom-games: play.py reads the game files from games/ beside helper/.
+    r = subprocess.run([*cmd, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import play; print(len(play.rom_games()))",
+                        str(res / "helper")], env=env, cwd=user_dir, capture_output=True, text=True)
+    if r.returncode or r.stdout.strip() != str(len(list((res / "games").glob("*.json")))):
+        fail(f"play.py did not read the game files in {res / 'games'}: {r.stdout[:200]}", r.stderr)
+
     r = subprocess.run([*cmd, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import ra_bizhawk_bridge",
                         str(res / "bridge")], env=env, cwd=user_dir, capture_output=True, text=True)
     if r.returncode:

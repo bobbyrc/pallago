@@ -1164,6 +1164,8 @@ impl Inner {
                 own_game: supported_game(&open.info.game, self.os)
                     .filter(|g| g.link == Link::Own)
                     .map(|_| open.info.game.clone()),
+                // rom-games:
+                core_options: crate::game_files::core_options(&open.info.game),
                 // snes-sni:
                 link: supported_game(&open.info.game, self.os).map_or(Link::Bridge, |g| g.link),
                 sni_port: crate::sni::PORT,

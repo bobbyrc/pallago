@@ -11,12 +11,14 @@ on:
       - desktop/**
       - packaging/**
       - helper/**
+      - games/**
       - .github/workflows/installers.yml
   pull_request:
     paths:
       - desktop/**
       - packaging/**
       - helper/**
+      - games/**
       - .github/workflows/installers.yml
 
 permissions:

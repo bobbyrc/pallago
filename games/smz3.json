@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "game": "SMZ3",
+  "console": "Super Nintendo",
+  "core": "bsnes_mercury_performance",
+  "link": "sni",
+  "parts": {
+    "module": "worlds.smz3.Rom",
+    "roms": [
+      {
+        "label": "Super Metroid (Japan, USA)",
+        "options": "sm_options",
+        "md5_constant": "SMJUHASH"
+      },
+      {
+        "label": "A Link to the Past (Japan 1.0)",
+        "options": "lttp_options",
+        "md5_constant": "LTTPJPN10HASH"
+      }
+    ]
+  }
+}

@@ -28,7 +28,7 @@ re-litigate one.
   - `platform.rs` holds the OS-specific paths, RetroArch discovery and launch.
   - `data_folder.rs` moves the old "Pallago" settings folder to "pallago" once, before anything reads settings.
   - `play_supervisor.rs` starts and stops the game's processes; `play_checklist.rs` is the Play
-    checklist.
+    checklist and `supported_game`, built from `game_files.rs`.
   - `api.rs` is the contract with the screens; `app.rs` implements it for the whole app.
   - `seams.rs` defines the traits for processes, sockets, HTTP and the OS; `testing.rs` holds the
     shared fakes.
@@ -46,6 +46,10 @@ re-litigate one.
 - recipes: `recipes/*.json` are the PC game recipes, bundled into the app. `recipe.rs` reads and
   validates them and finds the game; `recipe_setup.rs` downloads, sets up, journals, removes and
   launches; `app_recipes.rs` is the app's side of it.
+- rom-games: `games/*.json` are the ROM games pallago can start, one file each; `games/README.md`
+  has the format and how to add one. `game_files.rs` bundles them (`BUNDLED`) and holds the cores
+  (`CORES`); `helper/play.py` reads the same files from `games/` beside `helper/`, which
+  `packaging/build_runtime.py` copies into the runtime; the screens' fake imports them too.
 
 ## Behaviour that is easy to break
 
@@ -90,6 +94,9 @@ re-litigate one.
   diff the macOS runtime's `python` folder before and after.
 - **On macOS, RetroArch starts through LaunchServices (`open`), so macOS charges its file access to
   RetroArch, not pallago (issue #7).**
+- rom-games: **A ROM game's facts live only in its `games/` file.** Don't add a game name to Rust or
+  Python code; give the file a key instead, and teach both readers (`game_files.rs` and
+  `play.py`'s `game_file_problem`), which refuse unknown keys.
 - **Tests write only to temp dirs and bind 127.0.0.1.**
 - **In Python tests, never call `readline()` on a child's stdout and then `communicate()`.**
   `communicate()` reads the raw pipe and drops what `readline()` had buffered (issue #11). Use

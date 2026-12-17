@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "game": "Gauntlet Legends",
+  "console": "Nintendo 64",
+  "core": "mupen64plus_next",
+  "link": "own",
+  "client": "gauntlet",
+  "ready_line": "pallago: the game is running in RetroArch",
+  "core_options": {
+    "mupen64plus-CountPerOp": "1"
+  }
+}

@@ -93,7 +93,8 @@ try {
   $complete = 'build\runtime\.complete'
   $inputs = @('helper\pins.env', 'helper\setup-dev.sh', 'bridge\ra_bizhawk_bridge.py', 'bridge\ra_mmbn3_shim.py', 'packaging\build-runtime.ps1',
               'packaging\build_runtime.py', 'packaging\fuse.py') +
-            @(Get-ChildItem helper -Filter *.py -File | Where-Object Name -notlike 'test_*' | ForEach-Object FullName)
+            @(Get-ChildItem helper -Filter *.py -File | Where-Object Name -notlike 'test_*' | ForEach-Object FullName) +
+            @(Get-ChildItem games -Filter *.json -File | ForEach-Object FullName)
   $rebuild = -not (Test-Path $complete)
   if (-not $rebuild) {
     $built = (Get-Item $complete).LastWriteTimeUtc

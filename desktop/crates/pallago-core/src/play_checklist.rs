@@ -2,6 +2,7 @@
 //! `PlayChecklist`): what the game needs, and whether each piece is in place.
 
 use crate::api::{ChecklistItem, ChecklistRow};
+use crate::game_files;
 use crate::platform;
 use crate::seams::Os;
 use serde::Deserialize;
@@ -24,7 +25,8 @@ pub struct PatchInfo {
 }
 
 /// How Archipelago's client for a game reaches the emulator.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Link {
     /// The shared BizHawk client, through pallago's bridge.
     Bridge,
@@ -49,168 +51,16 @@ pub struct PlayGame {
     pub link: Link,
 }
 
-/// Every ROM game pallago can start: (Archipelago game, console, core file stem, core name,
-/// downloader name, link). The GBA rows are every world in the pinned Archipelago whose BizHawk client
-/// has `system = "GBA"`. Game Boy uses Gambatte, not mGBA, because RetroArch's GET_STATUS reports
-/// the core's system id, and the bridge maps memory by it. The sixth element is the Link: how that
-/// game's Archipelago client reaches the emulator.
-const GAMES: &[(&str, &str, &str, &str, &str, Link)] = &[
-    (
-        "Pokemon Emerald",
-        "Game Boy Advance",
-        "mgba",
-        "mGBA",
-        "Nintendo - Game Boy Advance (mGBA)",
-        Link::Bridge,
-    ),
-    (
-        "Castlevania - Circle of the Moon",
-        "Game Boy Advance",
-        "mgba",
-        "mGBA",
-        "Nintendo - Game Boy Advance (mGBA)",
-        Link::Bridge,
-    ),
-    (
-        "Mario & Luigi Superstar Saga",
-        "Game Boy Advance",
-        "mgba",
-        "mGBA",
-        "Nintendo - Game Boy Advance (mGBA)",
-        Link::Bridge,
-    ),
-    (
-        "Yu-Gi-Oh! 2006",
-        "Game Boy Advance",
-        "mgba",
-        "mGBA",
-        "Nintendo - Game Boy Advance (mGBA)",
-        Link::Bridge,
-    ),
-    (
-        "Pokemon Red and Blue",
-        "Game Boy",
-        "gambatte",
-        "Gambatte",
-        "Nintendo - Game Boy / Color (Gambatte)",
-        Link::Bridge,
-    ),
-    // bridge-consoles: NES and N64 games through the BizHawk bridge.
-    (
-        "Mega Man 2",
-        "NES",
-        "fceumm",
-        "FCEUmm",
-        "Nintendo - NES / Famicom (FCEUmm)",
-        Link::Bridge,
-    ),
-    (
-        "Mega Man 3",
-        "NES",
-        "fceumm",
-        "FCEUmm",
-        "Nintendo - NES / Famicom (FCEUmm)",
-        Link::Bridge,
-    ),
-    (
-        "Castlevania 64",
-        "Nintendo 64",
-        "mupen64plus_next",
-        "Mupen64Plus-Next",
-        "Nintendo - Nintendo 64 (Mupen64Plus-Next)",
-        Link::Bridge,
-    ),
-    // own-clients:
-    (
-        "Links Awakening DX",
-        "Game Boy Color",
-        "sameboy",
-        "SameBoy",
-        "Nintendo - Game Boy / Color (SameBoy)",
-        Link::Own,
-    ),
-    (
-        "MegaMan Battle Network 3",
-        "Game Boy Advance",
-        "mgba",
-        "mGBA",
-        "Nintendo - Game Boy Advance (mGBA)",
-        Link::Own,
-    ),
-    (
-        "Gauntlet Legends",
-        "Nintendo 64",
-        "mupen64plus_next",
-        "Mupen64Plus-Next",
-        "Nintendo - Nintendo 64 (Mupen64Plus-Next)",
-        Link::Own,
-    ),
-    // The Legend of Zelda is left out: its Lua connector holds game logic nothing here could prove (docs/superpowers/specs/2026-12-16-own-clients.md).
-    // snes-sni: every SNES world of the pinned Archipelago whose client is SNIClient and that runs
-    // in RetroArch, all on bsnes-mercury (the only cores that let SNI read the game, per their
-    // setup guides). Left out: Kirby's Dream Land 3 and Yoshi's Island (their guides say RetroArch
-    // is incompatible: SA-1 and Super FX chips) and Final Fantasy Mystic Quest (no patch handler in
-    // the pinned Archipelago). SMZ3's base ROM is built from two ROMs: the Library builds it with
-    // Archipelago's own code (`play.py base`) once it has found both.
-    (
-        "A Link to the Past",
-        "Super Nintendo",
-        "bsnes_mercury_performance",
-        "bsnes-mercury",
-        "Nintendo - SNES / SFC (bsnes-mercury Performance)",
-        Link::Sni,
-    ),
-    (
-        "Super Metroid",
-        "Super Nintendo",
-        "bsnes_mercury_performance",
-        "bsnes-mercury",
-        "Nintendo - SNES / SFC (bsnes-mercury Performance)",
-        Link::Sni,
-    ),
-    (
-        "Super Mario World",
-        "Super Nintendo",
-        "bsnes_mercury_performance",
-        "bsnes-mercury",
-        "Nintendo - SNES / SFC (bsnes-mercury Performance)",
-        Link::Sni,
-    ),
-    (
-        "EarthBound",
-        "Super Nintendo",
-        "bsnes_mercury_performance",
-        "bsnes-mercury",
-        "Nintendo - SNES / SFC (bsnes-mercury Performance)",
-        Link::Sni,
-    ),
-    (
-        "Lufia II Ancient Cave",
-        "Super Nintendo",
-        "bsnes_mercury_performance",
-        "bsnes-mercury",
-        "Nintendo - SNES / SFC (bsnes-mercury Performance)",
-        Link::Sni,
-    ),
-    (
-        "SMZ3",
-        "Super Nintendo",
-        "bsnes_mercury_performance",
-        "bsnes-mercury",
-        "Nintendo - SNES / SFC (bsnes-mercury Performance)",
-        Link::Sni,
-    ),
-];
-
+/// A ROM game pallago can start, from its file in `games/` (see `game_files.rs`).
 pub fn supported_game(game: &str, os: Os) -> Option<PlayGame> {
-    let &(_, console, stem, core_name, downloader, link) =
-        GAMES.iter().find(|row| row.0 == game)?;
+    let file = game_files::find(game)?;
+    let &(stem, core_name, downloader) = game_files::CORES.iter().find(|c| c.0 == file.core)?;
     Some(PlayGame {
         core_file: platform::core_file(os, stem),
         core_name: core_name.into(),
-        console: console.into(),
+        console: file.console.clone(),
         downloader: downloader.into(),
-        link,
+        link: file.link,
     })
 }
 
@@ -503,6 +353,40 @@ mod tests {
         );
     }
 
+    // rom-games: today's result for every ROM game on every OS, pinned before the table moved to games/.
+    #[test]
+    fn supported_game_results_are_pinned() {
+        let names = [
+            "Pokemon Emerald",
+            "Castlevania - Circle of the Moon",
+            "Mario & Luigi Superstar Saga",
+            "Yu-Gi-Oh! 2006",
+            "Pokemon Red and Blue",
+            "Mega Man 2",
+            "Mega Man 3",
+            "Castlevania 64",
+            "Links Awakening DX",
+            "MegaMan Battle Network 3",
+            "Gauntlet Legends",
+            "A Link to the Past",
+            "Super Metroid",
+            "Super Mario World",
+            "EarthBound",
+            "Lufia II Ancient Cave",
+            "SMZ3",
+            "Kirby's Dream Land 3",
+            "The Legend of Zelda",
+            "",
+        ];
+        let mut got = String::new();
+        for name in names {
+            for os in [Os::MacOs, Os::Windows, Os::Linux] {
+                got += &format!("{name} | {os:?} | {:?}\n", supported_game(name, os));
+            }
+        }
+        assert_eq!(got, PINNED, "\n{got}");
+    }
+
     #[test]
     fn supported_game_uses_the_platform_core() {
         assert_eq!(
@@ -636,4 +520,66 @@ mod tests {
             "mupen64plus_next_libretro.info"
         );
     }
+
+    const PINNED: &str = r#"Pokemon Emerald | MacOs | Some(PlayGame { core_file: "mgba_libretro.dylib", core_name: "mGBA", console: "Game Boy Advance", downloader: "Nintendo - Game Boy Advance (mGBA)", link: Bridge })
+Pokemon Emerald | Windows | Some(PlayGame { core_file: "mgba_libretro.dll", core_name: "mGBA", console: "Game Boy Advance", downloader: "Nintendo - Game Boy Advance (mGBA)", link: Bridge })
+Pokemon Emerald | Linux | Some(PlayGame { core_file: "mgba_libretro.so", core_name: "mGBA", console: "Game Boy Advance", downloader: "Nintendo - Game Boy Advance (mGBA)", link: Bridge })
+Castlevania - Circle of the Moon | MacOs | Some(PlayGame { core_file: "mgba_libretro.dylib", core_name: "mGBA", console: "Game Boy Advance", downloader: "Nintendo - Game Boy Advance (mGBA)", link: Bridge })
+Castlevania - Circle of the Moon | Windows | Some(PlayGame { core_file: "mgba_libretro.dll", core_name: "mGBA", console: "Game Boy Advance", downloader: "Nintendo - Game Boy Advance (mGBA)", link: Bridge })
+Castlevania - Circle of the Moon | Linux | Some(PlayGame { core_file: "mgba_libretro.so", core_name: "mGBA", console: "Game Boy Advance", downloader: "Nintendo - Game Boy Advance (mGBA)", link: Bridge })
+Mario & Luigi Superstar Saga | MacOs | Some(PlayGame { core_file: "mgba_libretro.dylib", core_name: "mGBA", console: "Game Boy Advance", downloader: "Nintendo - Game Boy Advance (mGBA)", link: Bridge })
+Mario & Luigi Superstar Saga | Windows | Some(PlayGame { core_file: "mgba_libretro.dll", core_name: "mGBA", console: "Game Boy Advance", downloader: "Nintendo - Game Boy Advance (mGBA)", link: Bridge })
+Mario & Luigi Superstar Saga | Linux | Some(PlayGame { core_file: "mgba_libretro.so", core_name: "mGBA", console: "Game Boy Advance", downloader: "Nintendo - Game Boy Advance (mGBA)", link: Bridge })
+Yu-Gi-Oh! 2006 | MacOs | Some(PlayGame { core_file: "mgba_libretro.dylib", core_name: "mGBA", console: "Game Boy Advance", downloader: "Nintendo - Game Boy Advance (mGBA)", link: Bridge })
+Yu-Gi-Oh! 2006 | Windows | Some(PlayGame { core_file: "mgba_libretro.dll", core_name: "mGBA", console: "Game Boy Advance", downloader: "Nintendo - Game Boy Advance (mGBA)", link: Bridge })
+Yu-Gi-Oh! 2006 | Linux | Some(PlayGame { core_file: "mgba_libretro.so", core_name: "mGBA", console: "Game Boy Advance", downloader: "Nintendo - Game Boy Advance (mGBA)", link: Bridge })
+Pokemon Red and Blue | MacOs | Some(PlayGame { core_file: "gambatte_libretro.dylib", core_name: "Gambatte", console: "Game Boy", downloader: "Nintendo - Game Boy / Color (Gambatte)", link: Bridge })
+Pokemon Red and Blue | Windows | Some(PlayGame { core_file: "gambatte_libretro.dll", core_name: "Gambatte", console: "Game Boy", downloader: "Nintendo - Game Boy / Color (Gambatte)", link: Bridge })
+Pokemon Red and Blue | Linux | Some(PlayGame { core_file: "gambatte_libretro.so", core_name: "Gambatte", console: "Game Boy", downloader: "Nintendo - Game Boy / Color (Gambatte)", link: Bridge })
+Mega Man 2 | MacOs | Some(PlayGame { core_file: "fceumm_libretro.dylib", core_name: "FCEUmm", console: "NES", downloader: "Nintendo - NES / Famicom (FCEUmm)", link: Bridge })
+Mega Man 2 | Windows | Some(PlayGame { core_file: "fceumm_libretro.dll", core_name: "FCEUmm", console: "NES", downloader: "Nintendo - NES / Famicom (FCEUmm)", link: Bridge })
+Mega Man 2 | Linux | Some(PlayGame { core_file: "fceumm_libretro.so", core_name: "FCEUmm", console: "NES", downloader: "Nintendo - NES / Famicom (FCEUmm)", link: Bridge })
+Mega Man 3 | MacOs | Some(PlayGame { core_file: "fceumm_libretro.dylib", core_name: "FCEUmm", console: "NES", downloader: "Nintendo - NES / Famicom (FCEUmm)", link: Bridge })
+Mega Man 3 | Windows | Some(PlayGame { core_file: "fceumm_libretro.dll", core_name: "FCEUmm", console: "NES", downloader: "Nintendo - NES / Famicom (FCEUmm)", link: Bridge })
+Mega Man 3 | Linux | Some(PlayGame { core_file: "fceumm_libretro.so", core_name: "FCEUmm", console: "NES", downloader: "Nintendo - NES / Famicom (FCEUmm)", link: Bridge })
+Castlevania 64 | MacOs | Some(PlayGame { core_file: "mupen64plus_next_libretro.dylib", core_name: "Mupen64Plus-Next", console: "Nintendo 64", downloader: "Nintendo - Nintendo 64 (Mupen64Plus-Next)", link: Bridge })
+Castlevania 64 | Windows | Some(PlayGame { core_file: "mupen64plus_next_libretro.dll", core_name: "Mupen64Plus-Next", console: "Nintendo 64", downloader: "Nintendo - Nintendo 64 (Mupen64Plus-Next)", link: Bridge })
+Castlevania 64 | Linux | Some(PlayGame { core_file: "mupen64plus_next_libretro.so", core_name: "Mupen64Plus-Next", console: "Nintendo 64", downloader: "Nintendo - Nintendo 64 (Mupen64Plus-Next)", link: Bridge })
+Links Awakening DX | MacOs | Some(PlayGame { core_file: "sameboy_libretro.dylib", core_name: "SameBoy", console: "Game Boy Color", downloader: "Nintendo - Game Boy / Color (SameBoy)", link: Own })
+Links Awakening DX | Windows | Some(PlayGame { core_file: "sameboy_libretro.dll", core_name: "SameBoy", console: "Game Boy Color", downloader: "Nintendo - Game Boy / Color (SameBoy)", link: Own })
+Links Awakening DX | Linux | Some(PlayGame { core_file: "sameboy_libretro.so", core_name: "SameBoy", console: "Game Boy Color", downloader: "Nintendo - Game Boy / Color (SameBoy)", link: Own })
+MegaMan Battle Network 3 | MacOs | Some(PlayGame { core_file: "mgba_libretro.dylib", core_name: "mGBA", console: "Game Boy Advance", downloader: "Nintendo - Game Boy Advance (mGBA)", link: Own })
+MegaMan Battle Network 3 | Windows | Some(PlayGame { core_file: "mgba_libretro.dll", core_name: "mGBA", console: "Game Boy Advance", downloader: "Nintendo - Game Boy Advance (mGBA)", link: Own })
+MegaMan Battle Network 3 | Linux | Some(PlayGame { core_file: "mgba_libretro.so", core_name: "mGBA", console: "Game Boy Advance", downloader: "Nintendo - Game Boy Advance (mGBA)", link: Own })
+Gauntlet Legends | MacOs | Some(PlayGame { core_file: "mupen64plus_next_libretro.dylib", core_name: "Mupen64Plus-Next", console: "Nintendo 64", downloader: "Nintendo - Nintendo 64 (Mupen64Plus-Next)", link: Own })
+Gauntlet Legends | Windows | Some(PlayGame { core_file: "mupen64plus_next_libretro.dll", core_name: "Mupen64Plus-Next", console: "Nintendo 64", downloader: "Nintendo - Nintendo 64 (Mupen64Plus-Next)", link: Own })
+Gauntlet Legends | Linux | Some(PlayGame { core_file: "mupen64plus_next_libretro.so", core_name: "Mupen64Plus-Next", console: "Nintendo 64", downloader: "Nintendo - Nintendo 64 (Mupen64Plus-Next)", link: Own })
+A Link to the Past | MacOs | Some(PlayGame { core_file: "bsnes_mercury_performance_libretro.dylib", core_name: "bsnes-mercury", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (bsnes-mercury Performance)", link: Sni })
+A Link to the Past | Windows | Some(PlayGame { core_file: "bsnes_mercury_performance_libretro.dll", core_name: "bsnes-mercury", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (bsnes-mercury Performance)", link: Sni })
+A Link to the Past | Linux | Some(PlayGame { core_file: "bsnes_mercury_performance_libretro.so", core_name: "bsnes-mercury", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (bsnes-mercury Performance)", link: Sni })
+Super Metroid | MacOs | Some(PlayGame { core_file: "bsnes_mercury_performance_libretro.dylib", core_name: "bsnes-mercury", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (bsnes-mercury Performance)", link: Sni })
+Super Metroid | Windows | Some(PlayGame { core_file: "bsnes_mercury_performance_libretro.dll", core_name: "bsnes-mercury", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (bsnes-mercury Performance)", link: Sni })
+Super Metroid | Linux | Some(PlayGame { core_file: "bsnes_mercury_performance_libretro.so", core_name: "bsnes-mercury", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (bsnes-mercury Performance)", link: Sni })
+Super Mario World | MacOs | Some(PlayGame { core_file: "bsnes_mercury_performance_libretro.dylib", core_name: "bsnes-mercury", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (bsnes-mercury Performance)", link: Sni })
+Super Mario World | Windows | Some(PlayGame { core_file: "bsnes_mercury_performance_libretro.dll", core_name: "bsnes-mercury", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (bsnes-mercury Performance)", link: Sni })
+Super Mario World | Linux | Some(PlayGame { core_file: "bsnes_mercury_performance_libretro.so", core_name: "bsnes-mercury", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (bsnes-mercury Performance)", link: Sni })
+EarthBound | MacOs | Some(PlayGame { core_file: "bsnes_mercury_performance_libretro.dylib", core_name: "bsnes-mercury", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (bsnes-mercury Performance)", link: Sni })
+EarthBound | Windows | Some(PlayGame { core_file: "bsnes_mercury_performance_libretro.dll", core_name: "bsnes-mercury", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (bsnes-mercury Performance)", link: Sni })
+EarthBound | Linux | Some(PlayGame { core_file: "bsnes_mercury_performance_libretro.so", core_name: "bsnes-mercury", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (bsnes-mercury Performance)", link: Sni })
+Lufia II Ancient Cave | MacOs | Some(PlayGame { core_file: "bsnes_mercury_performance_libretro.dylib", core_name: "bsnes-mercury", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (bsnes-mercury Performance)", link: Sni })
+Lufia II Ancient Cave | Windows | Some(PlayGame { core_file: "bsnes_mercury_performance_libretro.dll", core_name: "bsnes-mercury", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (bsnes-mercury Performance)", link: Sni })
+Lufia II Ancient Cave | Linux | Some(PlayGame { core_file: "bsnes_mercury_performance_libretro.so", core_name: "bsnes-mercury", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (bsnes-mercury Performance)", link: Sni })
+SMZ3 | MacOs | Some(PlayGame { core_file: "bsnes_mercury_performance_libretro.dylib", core_name: "bsnes-mercury", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (bsnes-mercury Performance)", link: Sni })
+SMZ3 | Windows | Some(PlayGame { core_file: "bsnes_mercury_performance_libretro.dll", core_name: "bsnes-mercury", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (bsnes-mercury Performance)", link: Sni })
+SMZ3 | Linux | Some(PlayGame { core_file: "bsnes_mercury_performance_libretro.so", core_name: "bsnes-mercury", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (bsnes-mercury Performance)", link: Sni })
+Kirby's Dream Land 3 | MacOs | None
+Kirby's Dream Land 3 | Windows | None
+Kirby's Dream Land 3 | Linux | None
+The Legend of Zelda | MacOs | None
+The Legend of Zelda | Windows | None
+The Legend of Zelda | Linux | None
+ | MacOs | None
+ | Windows | None
+ | Linux | None
+"#;
 }

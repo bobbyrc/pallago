@@ -3,7 +3,6 @@ import http.server
 import io
 import json
 import os
-import re
 import socket
 import subprocess
 import sys
@@ -318,7 +317,6 @@ class ServeTests(unittest.TestCase):
 # snes-sni: worlds that read their base ROM while generating. host.py runs as pallago runs it, in its
 # own process with its own user folder, under a timeout so a file dialog fails the test instead of hanging.
 GENERATE_TIMEOUT = 120
-PLAY_CHECKLIST = os.path.join(HERE, "..", "desktop", "crates", "pallago-core", "src", "play_checklist.rs")
 ROM_DIR_ENV = "PALLAGO_TEST_ROM_DIR"
 
 
@@ -339,9 +337,8 @@ def one_player(directory: str, name: str, game: str) -> str:
 
 
 def games_table() -> list[str]:
-    with open(PLAY_CHECKLIST, encoding="utf-8") as f:
-        block = re.search(r"const GAMES\b.*?\];", f.read(), re.DOTALL)
-    return re.findall(r'\(\s*"([^"]+)",\s*"[^"]+",', block.group(0))
+    import play
+    return list(play.rom_games())
 
 
 def real_rom(game: str) -> str | None:
@@ -390,7 +387,7 @@ class GenerateRomTests(unittest.TestCase):
 
 
 class GamesTableGenerateTest(unittest.TestCase):
-    """Every game pallago lists (GAMES in play_checklist.rs) must load and shuffle on its own with default
+    """Every game pallago lists (the files in games/) must load and shuffle on its own with default
     options in pallago's runtime. A world that reads its base ROM while generating must fail fast in plain
     words without one, and generate with a real one. A Link to the Past, Lufia II and MegaMan Battle Network 3
     check the ROM's MD5, and Super Mario World decompresses graphics from it, so no synthetic ROM passes

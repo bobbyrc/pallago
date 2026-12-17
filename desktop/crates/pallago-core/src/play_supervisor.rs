@@ -20,9 +20,7 @@ pub const LINK_TIMEOUT: Duration = Duration::from_secs(90);
 /// player's config is untouched.
 pub const NETWORK_CONFIG: &str = "network_cmd_enable = \"true\"\nnetwork_cmd_port = \"55355\"\nconfig_save_on_exit = \"false\"\n";
 
-// own-clients: the Gauntlet Legends client sets this core option itself when it opens RetroArch; pallago
-// supplies it for the session only, so a player's RetroArch folders are never written.
-const GAUNTLET_CORE_OPTIONS: &str = "mupen64plus-CountPerOp = \"1\"\n";
+const CORE_OPTIONS_FILE: &str = "core-options.cfg";
 
 /// The BizHawk client logs this once it has reached the game through the bridge and recognised the ROM.
 pub const LINKED_MARKER: &str = "Running handler for";
@@ -102,6 +100,9 @@ pub struct PlayPlan {
     /// Set for a game whose own Archipelago client talks to RetroArch (Link::Own): no bridge runs, and the
     /// client is `play.py own <game> <address> <player> <patched rom>`.
     pub own_game: Option<String>,
+    // rom-games:
+    /// The text of a RetroArch core options file for this session only, from the game's file in `games/`.
+    pub core_options: Option<String>,
     // snes-sni:
     /// How the game's client reaches the emulator. For `Link::Sni`, `bridge` is SNI itself.
     pub link: Link,
@@ -450,12 +451,11 @@ impl PlaySupervisor {
             std::fs::create_dir_all(folder)?;
         }
         std::fs::write(&plan.network_config, NETWORK_CONFIG)?;
-        // own-clients: Gauntlet's options file sits next to the network config and is named in it.
-        if plan.own_game.as_deref() == Some("Gauntlet Legends") {
-            let options = plan
-                .network_config
-                .with_file_name("gauntlet-core-options.cfg");
-            std::fs::write(&options, GAUNTLET_CORE_OPTIONS)?;
+        // rom-games: a game's core options sit next to the network config and are named in it, so a
+        // player's RetroArch folders are never written.
+        if let Some(core_options) = &plan.core_options {
+            let options = plan.network_config.with_file_name(CORE_OPTIONS_FILE);
+            std::fs::write(&options, core_options)?;
             let config = format!(
                 "{NETWORK_CONFIG}global_core_options = \"true\"\ncore_options_path = \"{}\"\n",
                 path_string(&options)
@@ -654,6 +654,7 @@ mod tests {
             config: None,
             patched: false,
             own_game: None,
+            core_options: None,
             // snes-sni:
             link: Link::Bridge,
             sni_port: 0,
@@ -1306,18 +1307,17 @@ mod tests {
         assert!(!run.await.unwrap());
     }
 
-    // own-clients:
+    // own-clients: rom-games: the bytes are today's for Gauntlet Legends, from its file in games/.
     #[tokio::test]
-    async fn network_config_names_gauntlets_core_options_only_for_gauntlet() {
+    async fn network_config_names_core_options_only_for_a_game_that_sets_them() {
         let quits = Arc::new(AtomicUsize::new(0));
         let launcher = FakeLauncher::new();
         let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
 
         let mut gauntlet = plan(Os::Linux);
         gauntlet.own_game = Some("Gauntlet Legends".into());
-        let options = gauntlet
-            .network_config
-            .with_file_name("gauntlet-core-options.cfg");
+        gauntlet.core_options = crate::game_files::core_options("Gauntlet Legends");
+        let options = gauntlet.network_config.with_file_name("core-options.cfg");
         supervisor.open_retroarch(&gauntlet, 0).unwrap();
         let written = std::fs::read_to_string(&gauntlet.network_config).unwrap();
         assert_eq!(
@@ -1329,7 +1329,7 @@ mod tests {
         );
         assert_eq!(
             std::fs::read_to_string(&options).unwrap(),
-            GAUNTLET_CORE_OPTIONS
+            "mupen64plus-CountPerOp = \"1\"\n"
         );
 
         let mut other_own = plan(Os::Linux);
@@ -1342,7 +1342,7 @@ mod tests {
         assert!(
             !other_own
                 .network_config
-                .with_file_name("gauntlet-core-options.cfg")
+                .with_file_name("core-options.cfg")
                 .exists()
         );
 
@@ -1355,7 +1355,7 @@ mod tests {
         assert!(
             !bridge
                 .network_config
-                .with_file_name("gauntlet-core-options.cfg")
+                .with_file_name("core-options.cfg")
                 .exists()
         );
         supervisor.stop();

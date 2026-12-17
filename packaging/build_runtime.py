@@ -6,6 +6,7 @@
   build/runtime/helper/*.py    every non-test helper script
   build/runtime/bridge/ra_bizhawk_bridge.py
   build/runtime/bridge/ra_mmbn3_shim.py
+  build/runtime/games/*.json   one file per ROM game, beside helper/ where play.py reads it
   build/runtime/.complete      written last
 
 Run it through packaging/build-runtime.sh or packaging/build-runtime.ps1. Standard library only.
@@ -275,6 +276,9 @@ def main() -> int:
     (RT / "bridge").mkdir()
     shutil.copy(ROOT / "bridge" / "ra_bizhawk_bridge.py", RT / "bridge")  # beside helper/, as HelperConfig expects
     shutil.copy(ROOT / "bridge" / "ra_mmbn3_shim.py", RT / "bridge")
+    (RT / "games").mkdir()
+    for f in sorted((ROOT / "games").glob("*.json")):  # rom-games: beside helper/, where play.py's GAMES_DIR points
+        shutil.copy(f, RT / "games")
 
     py = RT / "python" / ("python.exe" if sys.platform == "win32" else "bin/python3.13")
     # PYTHONDONTWRITEBYTECODE: otherwise the modules compileall itself imports get timestamp .pyc files first,

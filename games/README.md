@@ -1,0 +1,64 @@
+# ROM games
+
+Every ROM game pallago can start is one JSON file here, named by a kebab-case id
+(`pokemon-emerald.json`). The app reads these files at build time
+(`desktop/crates/pallago-core/src/game_files.rs`), the helper reads them at run time
+(`helper/play.py`, from `games/` beside `helper/`, in the repository and in the packaged runtime),
+and the screens' fake reads them too (`desktop/ui/src/lib/fake/fake.ts`). There is no other list.
+
+## The format
+
+```json
+{ "format": 1, "game": "Pokemon Emerald", "console": "Game Boy Advance",
+  "core": "mgba", "link": "bridge" }
+```
+
+- `format`: always `1`.
+- `game`: the game's name exactly as Archipelago writes it in a patch file.
+- `console`: the console as a player says it; the checklist shows it ("plays Game Boy Advance games").
+- `core`: the RetroArch core's file stem. It must be one of the cores in `CORES` in
+  `game_files.rs`, which holds each core's display name and its name in RetroArch's core downloader.
+- `link`: how Archipelago's client for the game reaches RetroArch: `bridge` (the shared BizHawk
+  client, through pallago's bridge), `sni` (the SNI client, through pallago's SNI) or `own` (the
+  game's own client).
+
+Optional keys, only where a game needs them:
+
+- `client` and `ready_line`, both required with `"link": "own"` and allowed only with it.
+  `client` names the start function in `OWN_CLIENTS` in `helper/play.py`; `ready_line` is the start
+  of the line that client logs once it has reached the game.
+- `parts`, for a game whose base ROM Archipelago builds from several ROMs (SMZ3):
+  `{ "module": "worlds.smz3.Rom", "roms": [ { "label", "options", "md5_constant" }, ... ] }`.
+  Per ROM: the name a player understands, the Archipelago settings group whose `rom_file` it fills,
+  and the name of the module's constant holding its MD5. The Library builds the base ROM with
+  Archipelago's own code (`play.py base`) once it has found every part.
+- `"base": "rom_file"`, for a world that builds its base ROM itself from its own `rom_file` setting
+  (the NES games: a headerless ROM plus the world's own iNES header). `play.py patch` points that
+  setting at the player's ROM for the patch only.
+- `core_options`, RetroArch core options pallago sets for this game's session only, as
+  `{ "option": "value" }`. They go into a file next to pallago's network config and never into the
+  player's RetroArch folders. Gauntlet Legends sets `mupen64plus-CountPerOp`, which its own client
+  would otherwise set itself.
+
+Both readers refuse an unknown key, an unknown `format`, `link`, `core` or `base`, and a broken
+`parts`.
+
+## Adding a game
+
+1. Add `games/<id>.json`.
+2. Add `<id>` to `BUNDLED` in `game_files.rs`. A test fails if a file here is missing from it.
+3. For a new core, add it to `CORES`. For `"link": "own"`, add its start function to `OWN_CLIENTS`.
+4. Run `mise run test`. The helper tests check the files against the pinned Archipelago: every GBA,
+   NES, N64 and SNI game it has must be here or left out with a reason in `helper/test_play.py`.
+
+## Why some cores, and why some games are left out
+
+- **Game Boy uses Gambatte, not mGBA.** RetroArch's `GET_STATUS` reports the core's system id, and
+  the bridge maps memory by it.
+- **Super Nintendo games run on bsnes-mercury.** It is the only core that lets SNI read the game,
+  per the games' setup guides.
+- **Kirby's Dream Land 3 and Yoshi's Island are left out: they need a different core.** bsnes-mercury
+  can't run their SA-1 and Super FX chips, and their guides call RetroArch incompatible.
+- **Final Fantasy Mystic Quest is left out:** the pinned Archipelago has no patch handler for it.
+- **The Legend of Zelda is left out:** its Lua connector holds game logic nothing here could prove
+  (`docs/superpowers/specs/2026-12-16-own-clients.md`).
