@@ -92,6 +92,14 @@ re-litigate one.
   against it, write the uv version into every `astral-sh/setup-uv` step, `packaging/linux/Containerfile` and `uv` in
   `mise.toml`'s `[tools]`, and
   diff the macOS runtime's `python` folder before and after.
+- evermore: **ap-soeclient and OpenSSL are built from pinned source** by `packaging/build_runtime.py`, with
+  `packaging/soeclient.patch`. To bump the client: set `SOECLIENT_COMMIT`, then `APCLIENTPP_COMMIT` and
+  `WSWRAP_COMMIT` to the commits its submodules point at (`git submodule status` in a clone), and each `*_SHA256` to
+  the SHA-256 of `https://github.com/<repo>/archive/<commit>.tar.gz`. To bump OpenSSL (stay on 3.x: the client's
+  vendored asio does not build against 4), set `OPENSSL_VERSION` and `OPENSSL_SHA256` from the release's `.sha256`
+  file on github.com/openssl/openssl. **Every OpenSSL security release for the pinned line means a bump.** Then
+  `build_runtime.py --soeclient-only` and `packaging/smoke_soeclient.py` must pass; the patch must still apply
+  in full, and the TLS host check in it must stay.
 - **On macOS, RetroArch starts through LaunchServices (`open`), so macOS charges its file access to
   RetroArch, not pallago (issue #7).**
 - rom-games: **A ROM game's facts live only in its `games/` file.** Don't add a game name to Rust or

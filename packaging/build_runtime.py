@@ -7,9 +7,11 @@
   build/runtime/bridge/ra_bizhawk_bridge.py
   build/runtime/bridge/ra_mmbn3_shim.py
   build/runtime/games/*.json   one file per ROM game, beside helper/ where play.py reads it
+  build/runtime/soeclient/     evermore: ap-soeclient, built from pinned source with packaging/soeclient.patch
   build/runtime/.complete      written last
 
 Run it through packaging/build-runtime.sh or packaging/build-runtime.ps1. Standard library only.
+`build_runtime.py --soeclient-only` builds just the client, into helper/.dev/soeclient, for `mise run dev`.
 """
 
 import hashlib
@@ -118,8 +120,9 @@ def strip(root: Path, patterns: list[str]) -> None:
             remove(path)
 
 
-# GitHub serves release assets from github.com, which redirects to one of these.
-DOWNLOAD_HOSTS = {"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
+# GitHub serves release assets from github.com, which redirects to one of these (codeload: source archives).
+DOWNLOAD_HOSTS = {"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com",
+                  "codeload.github.com"}
 MAX_ARCHIVE = 200_000_000  # each archive is 20 to 35 MB
 
 
@@ -163,27 +166,160 @@ def safe_member(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo:
     return tarfile.data_filter(member, dest)
 
 
+def fetch_pinned(url: str, name: str, want: str, what: str, downloads: Path, fetch=download) -> Path:
+    """downloads/name, fetched from url unless a copy with the pinned SHA-256 is already there. A mismatch stops the
+    build before anything is unpacked."""
+    archive = downloads / name
+    if not (archive.exists() and sha256(archive) == want):
+        downloads.mkdir(parents=True, exist_ok=True)
+        part = archive.with_name(name + ".part")
+        fetch(url, part)
+        got = sha256(part)
+        if got != want:
+            part.unlink()
+            sys.exit(f"build_runtime: {what} has SHA-256 {got}, but helper/pins.env expects {want}. Not unpacking it.")
+        part.replace(archive)
+    return archive
+
+
 def install_python(pins: dict, t: dict, stage: Path, downloads: Path, fetch=download) -> None:
     """Unpacks the pinned python-build-standalone archive into stage/python, after checking its SHA-256. A verified
     archive stays in downloads, so a rebuild does not fetch it again."""
     version, release = pins["PYTHON_VERSION"], pins["PYTHON_BUILD"]
     name = f"cpython-{version}+{release}-{t['platform']}-install_only_stripped.tar.gz"
-    want = pins[sha_key(t)]
-    archive = downloads / name
-    if not (archive.exists() and sha256(archive) == want):
-        downloads.mkdir(parents=True, exist_ok=True)
-        part = archive.with_name(name + ".part")
-        fetch(f"https://github.com/astral-sh/python-build-standalone/releases/download/{release}/"
-              f"{urllib.parse.quote(name)}", part)
-        got = sha256(part)
-        if got != want:
-            part.unlink()
-            sys.exit(f"build_runtime: the Python archive for {t['platform']} has SHA-256 {got}, but helper/pins.env "
-                     f"expects {want} ({sha_key(t)}). Not unpacking it.")
-        part.replace(archive)
+    archive = fetch_pinned(f"https://github.com/astral-sh/python-build-standalone/releases/download/{release}/"
+                           f"{urllib.parse.quote(name)}", name, pins[sha_key(t)],
+                           f"the Python archive for {t['platform']} ({sha_key(t)})", downloads, fetch)
     stage.mkdir(parents=True)
     with tarfile.open(archive) as tar:
         tar.extractall(stage, filter=safe_member)
+
+
+# evermore: ap-soeclient and the two libraries its repository takes as git submodules, each a GitHub source archive
+# pinned by commit and SHA-256 in helper/pins.env: (pin prefix, repository, folder in the client's source tree).
+SOECLIENT_SOURCES = [("SOECLIENT", "black-sliver/ap-soeclient", "."),
+                     ("APCLIENTPP", "black-sliver/apclientpp", "subprojects/apclientpp"),
+                     ("WSWRAP", "black-sliver/wswrap", "subprojects/wswrap")]
+SOECLIENT_PATCH = ROOT / "packaging" / "soeclient.patch"
+SOECLIENT_INCLUDES = ["subprojects/json/include", "subprojects/valijson/include", "subprojects/wswrap/include",
+                      "subprojects/apclientpp", "subprojects/asio/include", "subprojects/websocketpp"]
+# The client's own build-native.sh and build-cross-mingw.sh flags.
+SOECLIENT_FLAGS = ["-std=c++17", "-Os", "-fexceptions", "-Wno-deprecated-declarations", "-DASIO_STANDALONE",
+                   "-DWSWRAP_SEND_EXCEPTIONS", '-DGAME_H="games/soe/soe.hpp"', "src/main.cpp", "src/games/soe/soe.cpp"]
+# macOS: (slice, OpenSSL target, oldest macOS). The client uses std::filesystem, which needs 10.15.
+MAC_SLICES = [("arm64", "darwin64-arm64-cc", "11.0"), ("x86_64", "darwin64-x86_64-cc", "10.15")]
+MSYS = Path("C:/msys64")  # Windows: MSYS2's UCRT64 toolchain (gcc, make, perl, zlib), as on GitHub's runners
+
+
+def unpack_source(archive: Path, dest: Path) -> None:
+    """Unpacks a GitHub source archive's single top folder as dest."""
+    with tempfile.TemporaryDirectory(dir=dest.parent.parent) as tmp, tarfile.open(archive) as tar:
+        tar.extractall(tmp, filter=safe_member)
+        (top,) = Path(tmp).iterdir()
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        remove(dest)
+        shutil.move(top, dest)
+
+
+def soeclient_sources(pins: dict, work: Path, downloads: Path, fetch=download) -> Path:
+    """The client's source tree in work/src, every archive checked against its pin, with pallago's patch applied."""
+    src = work / "src"
+    for key, repo, folder in SOECLIENT_SOURCES:
+        commit = pins[f"{key}_COMMIT"]
+        archive = fetch_pinned(f"https://github.com/{repo}/archive/{commit}.tar.gz", f"{repo.split('/')[1]}-{commit}.tar.gz",
+                               pins[f"{key}_SHA256"], f"{repo} at {commit} ({key}_SHA256)", downloads, fetch)
+        unpack_source(archive, (src / folder).resolve() if folder != "." else src)
+    # Its own repository: inside pallago's, git apply would read the paths from pallago's root and skip them silently.
+    run("git", "init", "--quiet", cwd=src)
+    # git apply changes nothing unless every hunk applies; --check first only makes the message plain.
+    check = subprocess.run(["git", "apply", "--check", str(SOECLIENT_PATCH)], cwd=src, capture_output=True, text=True)
+    if check.returncode:
+        sys.exit(f"build_runtime: packaging/soeclient.patch does not apply to ap-soeclient {pins['SOECLIENT_COMMIT']}:\n"
+                 f"{check.stderr}")
+    run("git", "apply", SOECLIENT_PATCH, cwd=src)
+    applied = sum(p.read_text(encoding="utf-8").count("// pallago:") for p in
+                  (src / "src" / "main.cpp", src / "subprojects" / "wswrap" / "include" / "wswrap_websocketpp.hpp"))
+    if applied != SOECLIENT_PATCH.read_text(encoding="utf-8").count("// pallago:"):
+        sys.exit("build_runtime: packaging/soeclient.patch did not apply in full")
+    return src
+
+
+def msys_path(path: Path) -> str:
+    """C:\\a\\b as MSYS2's /c/a/b; MSYS2 turns it back for the native compiler."""
+    drive, rest = os.path.splitdrive(str(path.resolve()))
+    return f"/{drive.rstrip(':').lower()}{rest.replace(os.sep, '/')}"
+
+
+def build(cmd: list, cwd: Path, env: dict | None = None) -> None:
+    """Runs a build command; on Windows inside MSYS2's UCRT64 shell, where OpenSSL's Configure and make expect to be."""
+    if sys.platform != "win32":
+        run(*cmd, cwd=cwd, env=env)
+        return
+    import shlex
+    bash = MSYS / "usr" / "bin" / "bash.exe"
+    if not bash.exists():
+        sys.exit(f"build_runtime: {bash} is missing; the soeclient build needs MSYS2 with mingw-w64-ucrt-x86_64-gcc, "
+                 "mingw-w64-ucrt-x86_64-zlib, make and perl")
+    run(bash, "-lc", shlex.join(str(c) for c in cmd), cwd=cwd,
+        env={**(env or os.environ), "MSYSTEM": "UCRT64", "CHERE_INVOKING": "1"})
+
+
+def build_openssl(src: Path, prefix: Path, target: str, env: dict) -> None:
+    """A static OpenSSL, only the two libraries and their headers. no-autoload-config: otherwise it reads an
+    openssl.cnf from a folder fixed at build time, which on a player's computer anyone might create."""
+    p = msys_path(prefix) if sys.platform == "win32" else str(prefix)
+    build(["perl", "Configure", target, "no-shared", "no-tests", "no-docs", "no-apps", "no-module",
+           "no-autoload-config", f"--prefix={p}", "--libdir=lib"], src, env)
+    build(["make", f"-j{os.cpu_count() or 2}", "build_libs"], src, env)
+    build(["make", "install_dev"], src, env)
+
+
+def build_soeclient(pins: dict, dest: Path, cacert: Path, fetch=download) -> None:
+    """dest/soeclient (soeclient.exe on Windows), statically linked against the pinned OpenSSL, with cacert.pem (the
+    bundled certifi's) and both licences beside it. macOS gets one universal binary of both slices."""
+    work, downloads = B / "soeclient", B / "downloads"
+    remove(work)
+    work.mkdir(parents=True)
+    src = soeclient_sources(pins, work, downloads, fetch)
+    version = pins["OPENSSL_VERSION"]
+    openssl = fetch_pinned(f"https://github.com/openssl/openssl/releases/download/openssl-{version}/"
+                           f"openssl-{version}.tar.gz", f"openssl-{version}.tar.gz", pins["OPENSSL_SHA256"],
+                           f"OpenSSL {version} (OPENSSL_SHA256)", downloads, fetch)
+    exe = "soeclient.exe" if sys.platform == "win32" else "soeclient"
+    if sys.platform == "darwin":
+        slices = [(arch, target, ["clang++", "-arch", arch, f"-mmacosx-version-min={floor}", "-flto"],
+                   {**os.environ, "MACOSX_DEPLOYMENT_TARGET": floor}, ["-lz"]) for arch, target, floor in MAC_SLICES]
+    elif sys.platform == "win32":
+        slices = [("x86_64", "mingw64", ["g++", "-static", "-static-libgcc", "-static-libstdc++"], None,
+                   ["-lz", "-lcrypt32", "-lws2_32", "-lgdi32", "-luser32", "-ladvapi32", "-pthread"])]
+    else:
+        slices = [("x86_64", "linux-x86_64", ["g++", "-static-libgcc", "-static-libstdc++", "-flto"], None,
+                   ["-lz", "-pthread", "-ldl"])]
+    built = []
+    for arch, target, compiler, env, libs in slices:
+        ossl_src, prefix = work / f"openssl-{arch}", work / f"openssl-{arch}-install"
+        unpack_source(openssl, ossl_src)
+        build_openssl(ossl_src, prefix, target, env)
+        lib = prefix / "lib"
+        out = work / f"{exe}-{arch}"
+        if sys.platform == "win32":
+            lib, out_arg, inc = msys_path(lib), msys_path(out), msys_path(prefix / "include")
+        else:
+            lib, out_arg, inc = str(lib), str(out), str(prefix / "include")
+        build([*compiler, *SOECLIENT_FLAGS, *(f"-I{i}" for i in SOECLIENT_INCLUDES), f"-I{inc}",
+               f"{lib}/libssl.a", f"{lib}/libcrypto.a", *libs, "-o", out_arg], src, env)
+        build(["strip", out_arg], src, env)
+        built.append(out)
+    remove(dest)
+    dest.mkdir(parents=True)
+    if sys.platform == "darwin":
+        run("lipo", "-create", *built, "-output", dest / exe)
+    else:
+        shutil.copy(built[0], dest / exe)
+    shutil.copy(cacert, dest / "cacert.pem")
+    shutil.copy(src / "LICENSE", dest / "LICENSE")
+    shutil.copy(work / f"openssl-{slices[0][0]}" / "LICENSE.txt", dest / "OPENSSL-LICENSE.txt")
+    print(f"soeclient: {(dest / exe).stat().st_size / 1e6:.1f} MB")
 
 
 def build_python(pins: dict, t: dict, requirements: Path, constraints: list) -> Path:
@@ -227,6 +363,10 @@ def build_speedups(dest: Path) -> None:
 
 def main() -> int:
     pins = dev.read_pins(ROOT / "helper" / "pins.env")
+    if sys.argv[1:] == ["--soeclient-only"]:  # evermore: for `mise run dev`, with the dev venv's certifi
+        (cacert,) = (DEV / "venv").glob("**/certifi/cacert.pem")
+        build_soeclient(pins, DEV / "soeclient", cacert)
+        return 0
     dev.check_uv(pins)
     run(sys.executable, ROOT / "helper" / "dev.py", "setup")
     plan = targets()
@@ -279,6 +419,9 @@ def main() -> int:
     (RT / "games").mkdir()
     for f in sorted((ROOT / "games").glob("*.json")):  # rom-games: beside helper/, where play.py's GAMES_DIR points
         shutil.copy(f, RT / "games")
+    # evermore: the CA bundle is the runtime's own certifi; the client must find one to check room certificates.
+    (cacert,) = (RT / "python").glob("**/certifi/cacert.pem")
+    build_soeclient(pins, RT / "soeclient", cacert)
 
     py = RT / "python" / ("python.exe" if sys.platform == "win32" else "bin/python3.13")
     # PYTHONDONTWRITEBYTECODE: otherwise the modules compileall itself imports get timestamp .pyc files first,
@@ -287,7 +430,7 @@ def main() -> int:
         RT / "python", RT / "Archipelago", RT / "helper", RT / "bridge",
         env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
 
-    for part in ("python", "Archipelago", "helper", "bridge"):
+    for part in ("python", "Archipelago", "helper", "bridge", "soeclient"):
         size = sum(p.stat().st_size for p in (RT / part).rglob("*") if p.is_file() and not p.is_symlink())
         print(f"{size / 1e6:8.1f} MB  {RT / part}")
     (RT / ".complete").touch()  # last step: a runtime without it is partial

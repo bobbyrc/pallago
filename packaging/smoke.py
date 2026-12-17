@@ -70,6 +70,14 @@ def main() -> None:
     if r.returncode:
         fail("bridge import", r.stderr)
 
+    # evermore: the Secret of Evermore client runs and checks a room's TLS certificate names the room's host.
+    soeclient = res / "soeclient" / ("soeclient.exe" if os.name == "nt" else "soeclient")
+    r = subprocess.run([*cmd, str(Path(__file__).resolve().parent / "smoke_soeclient.py"), str(soeclient)], env=env,
+                       cwd=user_dir, capture_output=True, text=True, timeout=180)
+    if r.returncode:
+        fail(f"soeclient: {r.stdout[-500:]}", r.stderr)
+    print(r.stdout.strip())
+
     marker = Path(tempfile.mkdtemp(prefix="pallago-marker-")) / "marker"
     marker.write_text("")
     marker_mtime = marker.stat().st_mtime

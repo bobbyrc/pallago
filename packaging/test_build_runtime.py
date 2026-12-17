@@ -180,5 +180,76 @@ class Pins(unittest.TestCase):
             build_runtime.dev.check_uv(PINS)
 
 
+# evermore: the Secret of Evermore client's sources, pinned and patched.
+FAKE_PATCH = """pallago's test patch
+
+diff --git a/src/main.cpp b/src/main.cpp
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -1 +1,2 @@
+ int main() {}
++// pallago: one
+diff --git a/subprojects/wswrap/include/wswrap_websocketpp.hpp b/subprojects/wswrap/include/wswrap_websocketpp.hpp
+--- a/subprojects/wswrap/include/wswrap_websocketpp.hpp
++++ b/subprojects/wswrap/include/wswrap_websocketpp.hpp
+@@ -1 +1,2 @@
+ // wswrap
++// pallago: two
+"""
+
+
+class SoeclientSources(unittest.TestCase):
+    def setUp(self):
+        # The work folder sits inside another git repository, as build/ does inside pallago's.
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, self.tmp)
+        build_runtime.run("git", "init", "--quiet", cwd=self.tmp)
+        self.archives = {"ap-soeclient": tar_bytes(("ap-soeclient-x/src/main.cpp", b"int main() {}\n")),
+                         "apclientpp": tar_bytes(("apclientpp-x/apclient.hpp", b"// apclientpp\n")),
+                         "wswrap": tar_bytes(("wswrap-x/include/wswrap_websocketpp.hpp", b"// wswrap\n"))}
+        self.pins = dict(PINS)
+        for key, repo, _ in build_runtime.SOECLIENT_SOURCES:
+            self.pins[f"{key}_SHA256"] = hashlib.sha256(self.archives[repo.split("/")[1]]).hexdigest()
+        self.fetched = []
+
+    def fetch(self, url, dest):
+        self.fetched.append(url)
+        dest.write_bytes(self.archives[url.split("/")[4]])
+
+    def sources(self, patch: str) -> Path:
+        patch_file = self.tmp / "soeclient.patch"
+        patch_file.write_text(patch, encoding="utf-8")
+        with mock.patch.object(build_runtime, "SOECLIENT_PATCH", patch_file):
+            return build_runtime.soeclient_sources(self.pins, self.tmp / "work", self.tmp / "downloads", self.fetch)
+
+    def test_each_pinned_archive_lands_in_its_folder_and_the_patch_applies(self):
+        src = self.sources(FAKE_PATCH)
+        self.assertEqual((src / "src" / "main.cpp").read_text(), "int main() {}\n// pallago: one\n")
+        self.assertEqual((src / "subprojects" / "wswrap" / "include" / "wswrap_websocketpp.hpp").read_text(),
+                         "// wswrap\n// pallago: two\n")
+        self.assertTrue((src / "subprojects" / "apclientpp" / "apclient.hpp").exists())
+        self.assertEqual(self.fetched, [f"https://github.com/{repo}/archive/{self.pins[key + '_COMMIT']}.tar.gz"
+                                        for key, repo, _ in build_runtime.SOECLIENT_SOURCES])
+
+    def test_a_patch_that_does_not_apply_stops_the_build(self):
+        with self.assertRaises(SystemExit) as e:
+            self.sources(FAKE_PATCH.replace(" int main() {}", " int main() { return 1; }"))
+        self.assertIn("soeclient.patch does not apply", str(e.exception.code))
+
+    def test_the_real_patch_marks_every_hunk(self):
+        hunks = re.split(r"\n@@ |\ndiff --git ", build_runtime.SOECLIENT_PATCH.read_text(encoding="utf-8"))
+        hunks = [h for h in hunks[1:] if not h.startswith("a/")]  # drop the header and the per-file lines
+        self.assertEqual(len(hunks), 9)
+        for hunk in hunks:
+            self.assertIn("// pallago:", hunk, "every hunk says why")
+
+    def test_every_source_and_openssl_is_pinned_by_commit_and_checksum(self):
+        for key, _, _ in build_runtime.SOECLIENT_SOURCES:
+            self.assertRegex(PINS.get(f"{key}_COMMIT", ""), r"^[0-9a-f]{40}$", key)
+            self.assertRegex(PINS.get(f"{key}_SHA256", ""), r"^[0-9a-f]{64}$", key)
+        self.assertRegex(PINS.get("OPENSSL_VERSION", ""), r"^3\.\d+\.\d+$")
+        self.assertRegex(PINS.get("OPENSSL_SHA256", ""), r"^[0-9a-f]{64}$")
+
+
 if __name__ == "__main__":
     unittest.main()

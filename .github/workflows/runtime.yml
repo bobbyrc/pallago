@@ -61,6 +61,11 @@ jobs:
       # The cached venv links to this exact uv-managed Python, which a fresh runner doesn't have yet.
       - name: Pinned Python
         run: uv python install "$(grep '^PYTHON_VERSION=' helper/pins.env | cut -d= -f2)"
+      # evermore: soeclient builds with MSYS2's UCRT64 gcc (packaging/build_runtime.py); MSYS2 is on the runner.
+      - name: MSYS2 toolchain for soeclient
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: C:\msys64\usr\bin\bash.exe -lc "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-zlib make perl"
       - name: Build runtime
         run: uv run --no-project --python 3.13 packaging/build_runtime.py
       - name: Smoke test the moved runtime

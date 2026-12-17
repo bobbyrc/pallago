@@ -1,0 +1,96 @@
+pallago's changes to ap-soeclient (black-sliver/ap-soeclient, MIT), applied by packaging/build_runtime.py
+before it compiles the client; the build stops if any hunk fails. Each hunk's comment, marked "pallago:",
+says why. No game logic changes.
+
+diff --git a/src/main.cpp b/src/main.cpp
+index 6479386..04321ec 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -78,4 +78,5 @@ decltype(USB2SNES::LEGACY_URI) constexpr USB2SNES::LEGACY_URI;
+ #define CERT_STORE "cacert.pem"
+ #endif
++std::string cert_store = CERT_STORE; // pallago: set in main() to cacert.pem beside the executable
+ 
+ 
+@@ -182,5 +183,5 @@ void connect_ap(std::string uri="")
+ 
+     printf("Connecting to AP...\n");
+-    ap.reset(new APClient(uuid, GAME::Name, uri.empty() ? APClient::DEFAULT_URI : uri, CERT_STORE));
++    ap.reset(new APClient(uuid, GAME::Name, uri.empty() ? APClient::DEFAULT_URI : uri, cert_store)); // pallago: cacert.pem beside the executable
+ 
+     // clear game's cache. read below on socket_connected_handler
+@@ -316,4 +317,5 @@ void create_game()
+     set_status_color("game", "#ff0000");
+     game->set_game_started_handler([]() {
++        printf("pallago: the game is running\n"); // pallago: the ready line; nothing else says seed and slot were read
+         game->clear_cache(); // is this good enough?
+         set_status_color("game", "#ffff00");
+@@ -407,4 +409,22 @@ bool read_command(std::string& cmd)
+     HANDLE hStdin = GetStdHandle(STD_INPUT_HANDLE);
+     DWORD n = 0;
++    if (GetFileType(hStdin) == FILE_TYPE_PIPE) {
++        // pallago: started with a pipe, not a console, so the console reads below would never see a line
++        DWORD avail = 0;
++        if (PeekNamedPipe(hStdin, NULL, 0, NULL, &avail, NULL) && avail) {
++            char buf[256];
++            if (ReadFile(hStdin, buf, avail < sizeof(buf) ? avail : sizeof(buf), &n, NULL))
++                cmd_buf.append(buf, n);
++        }
++        size_t nl = cmd_buf.find('\n');
++        if (nl == cmd_buf.npos) {
++            Sleep(5); // wait as poll() does on the other systems
++            return false;
++        }
++        cmd = cmd_buf.substr(0, nl);
++        cmd_buf.erase(0, nl + 1);
++        while (!cmd.empty() && cmd.back() == '\r') cmd.pop_back();
++        return !cmd.empty();
++    }
+     INPUT_RECORD rec;
+     if (!PeekConsoleInputA(hStdin, &rec, 1, &n) || n < 1) return false;
+@@ -594,4 +614,12 @@ void start()
+ int main(int argc, char** argv)
+ {
++    // pallago: unbuffered, so each line reaches pallago as it is printed (Windows has no line buffering)
++    setvbuf(stdout, NULL, _IONBF, 0);
++#ifndef __EMSCRIPTEN__
++    // pallago: the working directory is pallago's data folder, so find cacert.pem beside the executable
++    std::string exe = argc > 0 ? argv[0] : "";
++    size_t slash = exe.find_last_of("/\\");
++    if (slash != exe.npos) cert_store = exe.substr(0, slash + 1) + CERT_STORE;
++#endif
+ #ifdef __EMSCRIPTEN__
+     is_https = EM_ASM_INT({
+diff --git a/subprojects/wswrap/include/wswrap_websocketpp.hpp b/subprojects/wswrap/include/wswrap_websocketpp.hpp
+index f44ed34..0e4b814 100644
+--- a/subprojects/wswrap/include/wswrap_websocketpp.hpp
++++ b/subprojects/wswrap/include/wswrap_websocketpp.hpp
+@@ -106,5 +106,5 @@ namespace wswrap {
+             bool is_init;
+             if (_secure)
+-                is_init = init_wss(!is_localhost, cert_store);
++                is_init = init_wss(!is_localhost, cert_store, uri.get_host()); // pallago: the host to check, below
+             else
+                 is_init = init_ws();
+@@ -297,5 +297,5 @@ namespace wswrap {
+         }
+ 
+-        bool init_wss(bool validate_cert, const std::string& cert_store)
++        bool init_wss(bool validate_cert, const std::string& cert_store, const std::string& host="") // pallago: the host to check
+         {
+             #ifdef WSWRAP_WITH_SSL
+@@ -306,5 +306,5 @@ namespace wswrap {
+ 
+             std::string store_path = cert_store; // make a copy for capture
+-            client.set_tls_init_handler([this, validate_cert, store_path] (std::weak_ptr<void>) -> SSLContextPtr {
++            client.set_tls_init_handler([this, validate_cert, store_path, host] (std::weak_ptr<void>) -> SSLContextPtr { // pallago: host, for the check
+                 SSLContextPtr ctx = std::make_shared<SSLContext>(SSLContext::sslv23);
+                 asio::error_code ec;
+@@ -353,4 +353,7 @@ namespace wswrap {
+                     ctx->set_verify_mode(asio::ssl::verify_peer, ec);
+                     if (ec) warn("Error in ssl init: mode: %s\n", ec.message().c_str());
++                    // pallago: verify_peer alone accepts any trusted certificate for any host; check it names this one
++                    if (!host.empty()) ctx->set_verify_callback(asio::ssl::rfc2818_verification(host), ec);
++                    if (ec) warn("Error in ssl init: host check: %s\n", ec.message().c_str());
+                 }
+                 return ctx;

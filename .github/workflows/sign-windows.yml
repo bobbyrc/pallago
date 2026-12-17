@@ -55,6 +55,11 @@ jobs:
         shell: bash
         run: rustup toolchain install
 
+      # evermore: soeclient builds with MSYS2's UCRT64 gcc (packaging/build_runtime.py); MSYS2 is on the runner.
+      - name: MSYS2 toolchain for soeclient
+        shell: pwsh
+        run: C:\msys64\usr\bin\bash.exe -lc "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-zlib make perl"
+
       # The slow runtime and Rust builds happen before the Azure sign-in, because the OIDC sign-in is short-lived.
       # The signed pass then only re-signs and re-bundles.
       - name: Build once, unsigned (warms the caches)
