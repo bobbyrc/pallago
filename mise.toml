@@ -74,6 +74,16 @@ esac
 '''
 run_windows = "pwsh -NoProfile -File packaging/build-tauri-windows.ps1"
 
+[tasks.covers]
+description = "Rebuild desktop/crates/pallago-core/data/library-covers.json from IGDB (needs IGDB_CLIENT_ID and IGDB_CLIENT_SECRET in ~/.config/pallago/secrets.env, and `mise run setup`)"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+secrets="$HOME/.config/pallago/secrets.env"
+if [ -f "$secrets" ]; then set -a; . "$secrets"; set +a; fi
+exec uv run --no-project --python 3.13 helper/covers.py
+'''
+
 [tasks.screenshots]
 description = "Update the committed screen screenshots in desktop/ui/screenshots/"
 dir = "desktop/ui"

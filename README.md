@@ -130,6 +130,7 @@ becomes the room's server console:
 | `mise run dev` | The app plus a fresh local room on `127.0.0.1:38300` |
 | `mise run room [player]` | Only the local room, on `127.0.0.1:38300` |
 | `mise run test` | Rust fmt, clippy and tests; the screens' type check, component tests and Playwright; helper and packaging tests |
+| `mise run covers` | Rebuilds the IGDB cover list (see below). Needs the two IGDB keys |
 | `mise run screenshots` | Rewrites the committed screenshots in `desktop/ui/screenshots/` |
 | `mise run installer` | Builds this OS's installer into `build/installers/` |
 | `mise run dmg` | macOS: builds `build/installers/pallago.dmg` |
@@ -140,6 +141,30 @@ becomes the room's server console:
 
 Version pins (Python, the Archipelago commit, the Universal Tracker tag) live in
 [`helper/pins.env`](helper/pins.env). Development and packaging both read them.
+
+## Game covers from IGDB
+
+ROM games get box art from libretro-thumbnails and PC games from Steam. Every other game, which means
+community games and official games with no box art, gets its cover from
+[IGDB](https://www.igdb.com/) through a prebuilt list, `desktop/crates/pallago-core/data/library-covers.json`
+(game name to IGDB image id). The app ships that list, fetches a newer copy from this repository's `main`
+at most once a day, and only ever downloads the images it names. **The app holds no IGDB key and makes no
+IGDB API call.**
+
+To refresh the list, run `mise run covers` and commit the new file. It looks up every official and
+community game by exact title (see `helper/covers.py` for the matching rules), and takes the keys from
+`~/.config/pallago/secrets.env`, outside the repository:
+
+```sh
+IGDB_CLIENT_ID=...
+IGDB_CLIENT_SECRET=...
+```
+
+Get both by registering an application in the [Twitch developer console](https://dev.twitch.tv/console)
+(IGDB's API is free for non-commercial use under the Twitch Developer Service Agreement; see the
+[IGDB API docs](https://api-docs.igdb.com/)). `helper/covers-overrides.json` fixes games the rule gets
+wrong: a game name maps to an IGDB game id, or to `null` for "never a cover". The task needs
+`mise run setup` first, for the official game names.
 
 ## Building installers
 

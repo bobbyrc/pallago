@@ -540,12 +540,12 @@ export class Fake {
         fake.libraryView = { ...fake.libraryView, scanning: false, scanDone: 0, scanTotal: 0 };
         fake.emit({ kind: "library", value: fake.libraryView });
       },
-      // library-frontend: hold=art keeps a cover loading; libraryArtFail has none; other platforms and SMZ3 have none.
+      // library-frontend: hold=art keeps a cover loading; libraryArtFail has none; other platforms (unless IGDB_COVERS lists them) and SMZ3 have none.
       async libraryArt(game) {
         fake.record("libraryArt", [game]);
         if (fake.hold === "art") return new Promise<string | null>(() => {});
         const platform = fake.libraryView.games.find((g) => g.name === game)?.platform ?? (game === "Stardew Valley" ? "pc" : "other");
-        const style = ART[platform];
+        const style = ART[platform] ?? (IGDB_COVERS.has(game) ? IGDB_STYLE : undefined);
         if (fake.scenario === "libraryArtFail" || game === "SMZ3" || !style) return null;
         return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(coverSvg(game, style));
       },
@@ -1522,6 +1522,10 @@ const ART: Partial<Record<Platform, { from: string; to: string; label: string }>
   gbc: { from: "#4a1f5e", to: "#b45fd6", label: "GAME BOY COLOR" },
   gba: { from: "#1f3a5e", to: "#4f8fd6", label: "GAME BOY ADVANCE" },
 };
+
+// igdb-covers: community and "Other games" titles the prebuilt IGDB list covers; the rest keep the placeholder.
+const IGDB_COVERS = new Set(["A Hat in Time", "Celeste 64", "Metal Gear Solid", "Hollow Knight", "Factorio"]);
+const IGDB_STYLE = { from: "#3a2f4a", to: "#9a7fb5", label: "IGDB" };
 
 /** A 300x400 cover: a gradient, the console at the top, the game's name on a white band at the bottom. */
 function coverSvg(game: string, style: { from: string; to: string; label: string }): string {

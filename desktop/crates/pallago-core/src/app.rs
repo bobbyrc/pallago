@@ -193,6 +193,7 @@ struct Inner {
     // library-frontend:
     /// Caps the cover downloads running at once.
     art_slots: tokio::sync::Semaphore,
+    covers: crate::library_art::Covers,
     art_fetch: Arc<dyn crate::seams::Fetch>,
     // community:
     community_fetch: Arc<dyn crate::seams::Fetch>,
@@ -339,6 +340,7 @@ impl App {
             host_launcher.launch(&config).map(Some)
         });
 
+        let covers = crate::library_art::Covers::load(&data_dir);
         let workspace = data_dir.join("Hosted");
         // twitch:
         let twitch_saved = loaded.twitch.clone();
@@ -416,6 +418,7 @@ impl App {
                 library: Mutex::new(LibraryState::default()),
                 // library-frontend:
                 art_slots: tokio::sync::Semaphore::new(4),
+                covers,
                 art_fetch,
                 community_fetch,
                 ap_version,
@@ -1417,14 +1420,31 @@ impl Backend for App {
 
     // library-frontend:
     async fn library_art(&self, game: String) -> Option<String> {
-        let url = self.inner.library_art_url(&game)?;
+        // The IGDB list is tried after the game's own source, and a fresh copy is fetched in the
+        // background, so a cover never waits for it.
+        if self.inner.covers.first_refresh() {
+            let inner = self.inner.clone();
+            tokio::spawn(async move {
+                inner
+                    .covers
+                    .refresh(&*inner.art_fetch, &inner.data_dir)
+                    .await;
+            });
+        }
         let _permit = self.inner.art_slots.acquire().await.ok()?;
-        crate::library_art::art(
-            &*self.inner.art_fetch,
-            &self.inner.data_dir.join("art"),
-            &url,
-        )
-        .await
+        for url in [
+            self.inner.library_art_url(&game),
+            self.inner.covers.url(&game),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let dir = self.inner.data_dir.join("art");
+            if let Some(cover) = crate::library_art::art(&*self.inner.art_fetch, &dir, &url).await {
+                return Some(cover);
+            }
+        }
+        None
     }
 
     // community:
@@ -2133,8 +2153,8 @@ impl Inner {
     }
 
     // library-frontend:
-    /// The cover's URL: a game in the scanned list is a ROM game; any other game comes from its
-    /// bundled recipe's Steam app.
+    /// The cover's own source: a game in the scanned list is a ROM game; any other game comes from its
+    /// bundled recipe's Steam app. A game with neither (a community game, say) has none here.
     fn library_art_url(&self, game: &str) -> Option<String> {
         let platform = lock(&self.library)
             .games
@@ -4364,6 +4384,98 @@ mod tests {
             parts.fetch.asked(),
             vec![crate::library_art::steam_art_url(413150)]
         );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // igdb-covers:
+    const JPEG: [u8; 5] = [0xFF, 0xD8, 0xFF, 0xE0, 9];
+
+    fn igdb_app(name: &str, list: Option<&str>) -> (PathBuf, Parts, App) {
+        let dir = temp_dir(name);
+        if let Some(list) = list {
+            fs::write(dir.join("library-covers.json"), list).unwrap();
+        }
+        let mut parts = Parts::new(&dir);
+        parts.recipes = vec![crate::recipe::BUNDLED[0].to_string()];
+        let app = new_app(&dir, None, &Recorder::new(), &parts);
+        (dir, parts, app)
+    }
+
+    #[tokio::test]
+    async fn library_art_for_a_community_game_comes_from_the_igdb_list() {
+        let (dir, parts, app) = igdb_app("library-art-igdb", Some(r#"{"Hades II": "co1abc"}"#));
+        let url = crate::library_art::igdb_cover_url("co1abc").unwrap();
+        parts.fetch.answer(&url, 200, JPEG.to_vec());
+        let cover = app.library_art("Hades II".into()).await.unwrap();
+        assert!(cover.starts_with("data:image/jpeg;base64,"));
+        assert_eq!(parts.fetch.asked(), vec![url]);
+        assert_eq!(app.library_art("Not Listed".into()).await, None);
+        assert_eq!(
+            parts.fetch.asked().len(),
+            1,
+            "a game the list lacks asks for nothing"
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn library_art_tries_the_games_own_source_before_igdb() {
+        let list = r#"{"Stardew Valley": "co1sdv"}"#;
+        let steam = crate::library_art::steam_art_url(413150);
+        let igdb = crate::library_art::igdb_cover_url("co1sdv").unwrap();
+
+        let (dir, parts, app) = igdb_app("library-art-order-steam", Some(list));
+        parts.fetch.answer(&steam, 200, JPEG.to_vec());
+        parts.fetch.answer(&igdb, 200, JPEG.to_vec());
+        assert!(app.library_art("Stardew Valley".into()).await.is_some());
+        assert_eq!(
+            parts.fetch.asked(),
+            vec![steam.clone()],
+            "Steam's cover wins"
+        );
+        fs::remove_dir_all(&dir).unwrap();
+
+        let (dir, parts, app) = igdb_app("library-art-order-igdb", Some(list));
+        parts.fetch.answer(&igdb, 200, JPEG.to_vec());
+        assert!(app.library_art("Stardew Valley".into()).await.is_some());
+        assert_eq!(
+            parts.fetch.asked(),
+            vec![steam, igdb],
+            "no Steam cover, so IGDB's"
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_first_cover_starts_a_background_refresh_of_the_list() {
+        let (dir, parts, app) = igdb_app("library-art-refresh", None);
+        let url = crate::library_art::igdb_cover_url("new123").unwrap();
+        parts.fetch.answer(
+            crate::library_art::COVERS_URL,
+            200,
+            br#"{"Hades II": "new123"}"#.to_vec(),
+        );
+        parts.fetch.answer(&url, 200, JPEG.to_vec());
+        assert_eq!(
+            app.library_art("Hades II".into()).await,
+            None,
+            "the bundled list has no cover for it"
+        );
+        for _ in 0..5 {
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            parts
+                .fetch
+                .asked()
+                .contains(&crate::library_art::COVERS_URL.to_string())
+        );
+        assert!(
+            app.library_art("Hades II".into()).await.is_some(),
+            "the downloaded list is used"
+        );
+        let asks = |u: &str| parts.fetch.asked().iter().filter(|a| *a == u).count();
+        assert_eq!(asks(crate::library_art::COVERS_URL), 1, "once per run");
         fs::remove_dir_all(&dir).unwrap();
     }
 
