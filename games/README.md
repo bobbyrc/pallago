@@ -33,7 +33,7 @@ Optional keys, only where a game needs them:
   and the name of the module's constant holding its MD5. The Library builds the base ROM with
   Archipelago's own code (`play.py base`) once it has found every part.
 - `"base": "rom_file"`, for a world that builds its base ROM itself from its own `rom_file` setting
-  (the NES games: a headerless ROM plus the world's own iNES header). `play.py patch` points that
+  (the NES games: a headerless ROM plus the world's own iNES header; Zillion, whose patcher reads that file). `play.py patch` points that
   setting at the player's ROM for the patch only.
 - `core_options`, RetroArch core options pallago sets for this game's session only, as
   `{ "option": "value" }`. They go into a file next to pallago's network config and never into the

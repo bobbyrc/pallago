@@ -106,18 +106,36 @@ def read_manifest(patch: str) -> dict:
         raise PlayError("This isn't an Archipelago patch file, or it is damaged.")
     if not manifest.get("game") or not manifest.get("player_name"):
         raise PlayError("This patch file doesn't say which game or player it is for.")
-    # base_checksum is a string, or a list when the patch accepts several base ROMs (e.g. cartridge and Advance Collection).
-    raw = manifest.get("base_checksum") or ""
-    checksums = [raw] if isinstance(raw, str) else [c for c in raw if isinstance(c, str)]
-    checksums = [c.lower() for c in checksums if c]
+    checksums = checksums_of(manifest.get("base_checksum"))
+    ending = manifest.get("result_file_ending") or ""
+    # An auto patch (Zillion's) writes neither into its manifest; the handler Archipelago registered for the file has both.
+    if not checksums or not ending:
+        handler = registered_handler(patch)
+        checksums = checksums or checksums_of(getattr(handler, "hash", None))
+        ending = ending or getattr(handler, "result_file_ending", None) or ""
     return {
         "game": manifest["game"],
         "player_name": manifest["player_name"],
         "server": manifest.get("server") or "",
         "base_checksum": checksums[0] if checksums else "",
         "base_checksums": checksums,
-        "result_file_ending": manifest.get("result_file_ending") or "",
+        "result_file_ending": ending,
     }
+
+
+def checksums_of(raw) -> list[str]:
+    """A base checksum is a string, or a list when the patch accepts several base ROMs (e.g. cartridge and Advance
+    Collection); lowercase, empties dropped."""
+    checksums = [raw] if isinstance(raw, str) else [c for c in raw or [] if isinstance(c, str)]
+    return [c.lower() for c in checksums if c]
+
+
+def registered_handler(patch: str):
+    """The patch handler class Archipelago registered for this file's ending, or None."""
+    use_user_dir()
+    import worlds  # noqa: F401  registers every world's patch handler
+    from worlds.Files import AutoPatchRegister
+    return AutoPatchRegister.get_handler(patch)
 
 
 def use_user_dir() -> None:

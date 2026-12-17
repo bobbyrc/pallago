@@ -64,6 +64,40 @@ class PlayTest(unittest.TestCase):
         _, info = self.run_main("info", self.patch_file())
         self.assertEqual(info["base_checksums"], ["605b89b67018abcea91e693a4dd25be3"])
 
+    def test_info_fills_what_the_manifest_lacks_from_the_registered_handler(self):
+        # An auto patch (Zillion's .apzl) writes only the game, the player, the server and versions.
+        bare = {"compatible_version": 5, "version": 7, "server": "", "player": 1, "player_name": "Bridge", "game": "Zillion",
+                "patch_file_ending": ".apzl"}
+
+        class Handler:
+            hash = "D4BF9E7BCF9A48DA53785D2AE7BC4270"
+            result_file_ending = ".sms"
+
+        with mock.patch("play.registered_handler", return_value=Handler) as registered:
+            code, info = self.run_main("info", self.patch_file(bare, "AP_1_P1_Bridge.apzl"))
+        self.assertEqual(code, 0)
+        registered.assert_called_once()
+        self.assertEqual(info, {"game": "Zillion", "player_name": "Bridge", "server": "",
+                                "base_checksum": "d4bf9e7bcf9a48da53785d2ae7bc4270",
+                                "base_checksums": ["d4bf9e7bcf9a48da53785d2ae7bc4270"], "result_file_ending": ".sms"})
+
+    def test_info_keeps_the_manifests_own_checksum_and_ending(self):
+        class Handler:
+            hash = ["ffffffffffffffffffffffffffffffff"]
+            result_file_ending = ".bin"
+
+        with mock.patch("play.registered_handler", return_value=Handler) as registered:
+            _, info = self.run_main("info", self.patch_file())
+        registered.assert_not_called()
+        self.assertEqual(info["base_checksums"], ["605b89b67018abcea91e693a4dd25be3"])
+        self.assertEqual(info["result_file_ending"], ".gba")
+
+    def test_info_leaves_them_empty_when_the_handler_has_neither(self):
+        bare = {k: v for k, v in MANIFEST.items() if k not in ("base_checksum", "result_file_ending")}
+        with mock.patch("play.registered_handler", return_value=None):
+            _, info = self.run_main("info", self.patch_file(bare))
+        self.assertEqual((info["base_checksum"], info["base_checksums"], info["result_file_ending"]), ("", [], ""))
+
     def test_info_keeps_the_room_address(self):
         _, info = self.run_main("info", self.patch_file({**MANIFEST, "server": "archipelago.gg:38281"}))
         self.assertEqual(info["server"], "archipelago.gg:38281")
@@ -602,7 +636,7 @@ class GameFilesTest(unittest.TestCase):
             ("A Link to the Past (Japan 1.0)", "lttp_options", "LTTPJPN10HASH"),
         ])})
         self.assertEqual(sorted(n for n, g in play.rom_games().items() if g.get("base") == "rom_file"),
-                         ["Mega Man 2", "Mega Man 3"])
+                         ["Mega Man 2", "Mega Man 3", "Zillion"])
 
 
 class OwnClientTest(unittest.TestCase):
@@ -823,6 +857,24 @@ class OwnClientsTest(unittest.TestCase):
             for text in texts:
                 games.update(re.findall(r'^\s*game(?:: str)? = "([^"]+)"', text, re.M))
         return games
+
+    def test_every_game_file_has_a_base_checksum(self):
+        """A patch whose manifest lacks the base checksum gets it from its registered handler (play.read_manifest), so
+        every game in games/ must have one there, or pallago could never match the player's ROM (Zillion's did not)."""
+        self.assertTrue(os.path.isdir(ARCHIPELAGO), f"No Archipelago checkout at {ARCHIPELAGO}; run `mise run setup`.")
+        script = ("import json, sys; sys.path.insert(0, sys.argv[1]); import play, worlds\n"
+                  "from worlds.Files import AutoPatchRegister\n"
+                  "handlers = AutoPatchRegister.patch_types\n"
+                  "print(json.dumps({g: play.checksums_of(getattr(handlers.get(g), 'hash', None)) for g in play.rom_games()}))")
+        with tempfile.TemporaryDirectory() as d:
+            env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+            env.update(SKIP_REQUIREMENTS_UPDATE="1", PYTHONPATH=ARCHIPELAGO, PALLAGO_AP_USER_DIR=d)
+            run = subprocess.run([sys.executable, "-c", script, HELPER], capture_output=True, text=True, env=env,
+                                 cwd=ARCHIPELAGO, timeout=300)
+        self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+        checksums = json.loads(run.stdout.strip().splitlines()[-1])
+        self.assertEqual(set(checksums), set(play.rom_games()))
+        self.assertFalse([g for g, c in checksums.items() if not c], checksums)
 
     def test_every_rom_game_is_startable_or_left_out(self):
         self.assertTrue(os.path.isdir(ARCHIPELAGO), f"No Archipelago checkout at {ARCHIPELAGO}; run `mise run setup`.")
