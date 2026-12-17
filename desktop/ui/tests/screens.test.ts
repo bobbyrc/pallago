@@ -532,6 +532,28 @@ describe("Library game info", () => {
     expect(document.querySelectorAll(".game-card .description")).toHaveLength(0);
   });
 
+  // smz3:
+  it("shows each of SMZ3's two ROMs, and names the one that is missing", async () => {
+    start("libraryOnePart", "home");
+    await fireEvent.click(await button(/^Super Metroid & A Link to the Past Crossover/));
+    const dialog = await screen.findByRole("dialog", { name: "Super Metroid & A Link to the Past Crossover" });
+    expect(card("Super Metroid & A Link to the Past Crossover").textContent).toContain("Needs ROM");
+    expect(within(dialog).getByText("Super Metroid (Japan, USA)")).toBeTruthy();
+    expect(within(dialog).getByText("A Link to the Past (Japan 1.0)").nextElementSibling?.textContent).toBe("Missing");
+    expect(within(dialog).getByText(/builds this game from your ROMs of Super Metroid \(Japan, USA\) and A Link to the Past \(Japan 1\.0\)/)).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: "Play by myself" })).toBeNull();
+  });
+
+  it("makes SMZ3 ready once both of its ROMs are found", async () => {
+    start("libraryMixed", "home");
+    await screen.findByRole("button", { name: /^Pokemon Emerald/ });
+    expect(card("Super Metroid & A Link to the Past Crossover").textContent).toContain("Ready");
+    await fireEvent.click(card("Super Metroid & A Link to the Past Crossover"));
+    const dialog = await screen.findByRole("dialog", { name: "Super Metroid & A Link to the Past Crossover" });
+    expect(within(dialog).queryByText("Missing")).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "Play by myself" })).toBeTruthy();
+  });
+
   it("shows no description box for a game without one", async () => {
     start("libraryMixed", "home");
     await fireEvent.click(await button(/^Mario & Luigi Superstar Saga/));
@@ -592,6 +614,7 @@ describe("Library order", () => {
     expect(card("Kirby's Dream Land 3").textContent).toContain("Not supported");
     expect(card("Pokemon Emerald").textContent).not.toContain("Not supported");
     expect(card("Pokemon Emerald").textContent).toContain("Needs ROM");
+    expect(card("Super Metroid & A Link to the Past Crossover").textContent).toContain("Needs ROM");
     expect(card("Kirby's Dream Land 3").querySelectorAll(".pill")).toHaveLength(1);
   });
 });
@@ -990,7 +1013,8 @@ describe("Library community games", () => {
     expect(rail.map((b) => b.textContent?.replace(/\d+$/, ""))).toEqual(["Installed", "All games", "Official games", "Community games"]);
     expect(rail[1].getAttribute("aria-pressed")).toBe("true");
     // 25 official games; 7 listed, less two 18+ ones and the two installed; the 2 installed ones once each, not twice.
-    expect(rail.map((b) => Number(b.textContent?.match(/\d+$/)?.[0]))).toEqual([5, 30, 25, 5]);
+    // smz3: Installed counts SMZ3 too, ready with both of its ROMs.
+    expect(rail.map((b) => Number(b.textContent?.match(/\d+$/)?.[0]))).toEqual([6, 30, 25, 5]);
     expect(screen.getAllByRole("button", { name: /^Celeste 64/ })).toHaveLength(1);
   });
 

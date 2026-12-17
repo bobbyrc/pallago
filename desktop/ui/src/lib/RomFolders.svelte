@@ -10,7 +10,8 @@
   } = $props();
 
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-  const found = $derived(view.games.filter((g) => g.rom).length);
+  // smz3: a ROM built from others (SMZ3's) is no file of the player's, so it isn't counted.
+  const found = $derived(view.games.filter((g) => g.rom && !g.parts.length).length);
   const summary = $derived(
     `Found ${plural(found, "ROM")}` + (view.unrecognisedCount ? ` · ${plural(view.unrecognisedCount, "unrecognised file")}` : ""));
 </script>

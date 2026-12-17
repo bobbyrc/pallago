@@ -131,6 +131,17 @@ class PlayTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(out["error"], "That ROM isn't the version Pokemon Emerald needs.")
 
+    def test_a_single_rom_for_smz3_names_the_two_it_is_built_from(self):
+        rom = os.path.join(self.tmp.name, "sm.sfc")
+        with open(rom, "wb") as f:
+            f.write(b"sm")
+        manifest = {**MANIFEST, "game": "SMZ3", "base_checksum": "3a177ba9879e3dd04fb623a219d175b2",
+                    "result_file_ending": ".sfc"}
+        code, reply = self.run_main("rom", self.patch_file(manifest, "AP_1_P1_Bridge.apsmz3"), rom)
+        self.assertEqual(code, 1)
+        self.assertEqual(reply["error"], "pallago builds SMZ3 from your Super Metroid (Japan, USA) and A Link to the "
+                                         "Past (Japan 1.0) ROMs. Add the folders holding them to the Library.")
+
     def test_rom_inside_a_zip(self):
         rom = os.path.join(self.tmp.name, "Emerald.zip")
         with zipfile.ZipFile(rom, "w") as z:
@@ -212,7 +223,6 @@ class SniGamesTableTest(unittest.TestCase):
     LEFT_OUT = {
         "Kirby's Dream Land 3": "its setup guide says RetroArch is incompatible (SA-1)",
         "Yoshi's Island": "its setup guide says RetroArch is not supported (Super FX)",
-        "SMZ3": "its base ROM is built from two ROMs",
         "Final Fantasy Mystic Quest": "no patch handler in the pinned Archipelago",
     }
 
@@ -474,6 +484,82 @@ print(hasattr(Fake, "source_data"))
         self.assertIn(players_rom, saved, "patch() must not discard the player's own rom_file")
         self.assertNotIn(base, saved)
         self.assertEqual(run.stdout.strip().splitlines()[-1], "False")
+
+
+# smz3: SMZ3's base ROM is built by the world's own get_base_rom_bytes() from two ROMs. Synthetic ROMs stand in, with
+# the world's MD5 constants and the patch hash pointed at them, in a subprocess so Archipelago's caches stay out.
+class BaseTest(NesBaseTest):
+    SCRIPT = """
+import contextlib, hashlib, io, json, sys
+import play
+play.use_user_dir()
+import settings, worlds
+import worlds.smz3.Rom as rom
+sm, lttp, other_sm, out1, out2 = sys.argv[1:6]
+md5 = lambda path: hashlib.md5(open(path, "rb").read()).hexdigest()
+rom.SMJUHASH, rom.LTTPJPN10HASH = md5(sm), md5(lttp)
+combined = bytes(rom.combine_smz3_rom(open(sm, "rb").read(), open(lttp, "rb").read()))
+rom.SMZ3ProcedurePatch.hash = sys.argv[6] if len(sys.argv) > 6 else hashlib.md5(combined).hexdigest()
+def run(*args):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        play.main(list(args))
+    return json.loads(out.getvalue().splitlines()[-1])
+results = [run("base", "SMZ3", sm, lttp, out1)]
+rom.SMJUHASH = md5(other_sm)  # a second build in the same process, from another file, must not reuse the first image
+results.append(run("base", "SMZ3", other_sm, lttp, out2))
+group = settings.get_settings()
+print(json.dumps({"results": results, "combined": hashlib.md5(combined).hexdigest(),
+                  "sm": vars(group.sm_options).get("rom_file"), "lttp": vars(group.lttp_options).get("rom_file")}))
+"""
+
+    def rom(self, name: str, size: int, seed: int) -> str:
+        path = os.path.join(self.tmp.name, name)
+        with open(path, "wb") as f:
+            f.write(bytes((i * seed + i // 251) % 256 for i in range(size)))
+        return path
+
+    def build(self, *extra: str) -> tuple[dict, list[str]]:
+        sm, lttp = self.rom("sm.sfc", 0x300000, 7), self.rom("lttp.sfc", 0x100000, 13)
+        other = self.rom("other.sfc", 0x300000, 11)
+        outs = [os.path.join(self.tmp.name, "roms", n) for n in ("one.sfc", "two.sfc")]
+        run = self.run_python(self.SCRIPT, sm, lttp, other, *outs, *extra)
+        return json.loads(run.stdout.strip().splitlines()[-1]), outs
+
+    def test_builds_with_archipelagos_own_code_and_restores_the_settings(self):
+        reply, (one, two) = self.build()
+        self.assertEqual(reply["results"][0], {"ok": True})
+        with open(one, "rb") as f:
+            self.assertEqual(hashlib.md5(f.read()).hexdigest(), reply["combined"])
+        self.assertEqual(os.path.getsize(one), 0x600000)
+        self.assertEqual(reply["sm"], None, "sm_options.rom_file must be put back")
+        self.assertEqual(reply["lttp"], None, "lttp_options.rom_file must be put back")
+        self.assertEqual(sorted(os.listdir(os.path.dirname(one))), ["one.sfc"], "no temp file left, no stale second image")
+        self.assertIn("error", reply["results"][1], "the second build's image differs, so its MD5 check must fail")
+
+    def test_an_image_with_the_wrong_md5_is_not_written(self):
+        reply, (one, _) = self.build("0" * 32)
+        self.assertIn("isn't the ROM its patches need", reply["results"][0]["error"])
+        self.assertFalse(os.path.exists(one))
+        self.assertEqual(reply["sm"], None)
+
+    def test_a_wrong_or_missing_part_is_named(self):
+        sm, lttp = self.rom("sm.sfc", 64, 7), self.rom("lttp.sfc", 64, 13)
+        out = os.path.join(self.tmp.name, "out.sfc")
+        gone = os.path.join(self.tmp.name, "missing.sfc")
+        script = "import sys, play\nsys.exit(play.main(sys.argv[1:]))\n"
+        env = {**os.environ, "PALLAGO_AP_USER_DIR": self.user_dir, "SKIP_REQUIREMENTS_UPDATE": "1",
+               "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": os.pathsep.join([ARCHIPELAGO, HELPER])}
+        for parts, error in [
+            ((sm, lttp), "That Super Metroid (Japan, USA) ROM isn't the version SMZ3 needs."),
+            ((gone, lttp), "Couldn't read your Super Metroid (Japan, USA) ROM: "),
+        ]:
+            with self.subTest(error=error):
+                run = subprocess.run([sys.executable, "-W", "ignore", "-c", script, "base", "SMZ3", *parts, out],
+                                     cwd=self.cwd, env=env, capture_output=True, text=True, timeout=300)
+                self.assertEqual(run.returncode, 1, run.stderr)
+                self.assertTrue(json.loads(run.stdout.strip().splitlines()[-1])["error"].startswith(error))
+                self.assertFalse(os.path.exists(out))
 
 
 class OwnClientTest(unittest.TestCase):

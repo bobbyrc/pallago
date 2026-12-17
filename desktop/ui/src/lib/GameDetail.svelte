@@ -102,6 +102,10 @@
         <button class="plain link" onclick={oninvited}>I was invited</button>
       {:else if !g.checkable}
         <p>Archipelago knows no checksum for this game's ROM, so pallago can't tell which file it is.</p>
+      {:else if g.parts.length}
+        <!-- smz3: -->
+        <p>pallago builds this game from your ROMs of {g.parts.map((p) => p.label).join(" and ")}. Add the folders you keep them in; pallago only reads them.</p>
+        <button class="accent-button" onclick={onaddfolder}>Add a ROM folder…</button>
       {:else}
         <!-- library-home: -->
         <p>pallago needs your ROM of this game. Add the folder you keep it in; pallago only reads it.</p>
@@ -133,7 +137,18 @@
     {/if}
   </div>
 
-  {#if g?.rom}
+  {#if g?.parts.length}
+    <!-- smz3: each ROM the game is built from, found or missing. -->
+    <h3 class="label caps">ROMs</h3>
+    {#each g.parts as part (part.label)}
+      <p class="file-name">{part.label}</p>
+      {#if part.rom}
+        <p class="where">{where(part.rom)}{part.rom.note ? ` · ${part.rom.note}` : ""}</p>
+      {:else}
+        <p class="missing">Missing</p>
+      {/if}
+    {/each}
+  {:else if g?.rom}
     <h3 class="label caps">ROM</h3>
     <p class="file-name">{nameOf(g.rom)}</p>
     {#if suffixOf(g.rom)}<p class="file-suffix">{suffixOf(g.rom)}</p>{/if}
@@ -175,5 +190,6 @@
   .link:disabled { opacity: 0.45; cursor: default; }
   .file-name { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
   .file-suffix { font-size: 12px; color: var(--muted); }
+  .missing { font-size: 12px; color: var(--hint); }
   .where { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; user-select: text; }
 </style>

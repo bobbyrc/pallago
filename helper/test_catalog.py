@@ -152,6 +152,16 @@ class Roms(unittest.TestCase):
         names = [g["game"] for g in reply["games"]]
         self.assertEqual(names, sorted(names, key=str.casefold))
 
+    def test_smz3_lists_the_two_roms_its_base_is_built_from(self):
+        games = {g["game"]: g for g in catalog.list_roms()["games"]}
+        self.assertEqual(games["SMZ3"]["parts"], [
+            {"label": "Super Metroid (Japan, USA)", "hashes": games["Super Metroid"]["hashes"], "rom_file_ending": ".sfc"},
+            {"label": "A Link to the Past (Japan 1.0)", "hashes": games["A Link to the Past"]["hashes"],
+             "rom_file_ending": ".sfc"},
+        ])
+        self.assertEqual(games["SMZ3"]["hashes"], ["3a177ba9879e3dd04fb623a219d175b2"], "the combined image's MD5")
+        self.assertEqual([g for g in games if "parts" in games[g]], ["SMZ3"], "single-ROM games report what they did")
+
 
 class Options(unittest.TestCase):
     def test_emerald_schema(self):
