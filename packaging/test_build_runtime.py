@@ -46,7 +46,7 @@ class RealRequirements(unittest.TestCase):
 
     def test_its_only_git_requirement_is_zilliandomizer(self):
         built = []
-        build_runtime.wheel_git_requirements(self.data, lambda url, commit: built.append(url) or Path("/w.whl"))
+        build_runtime.wheel_git_requirements(self.data, lambda url, commit: built.append(url) or Path("/w.whl").absolute())
         self.assertEqual(built, ["https://github.com/beauxq/zilliandomizer"])
 
 
