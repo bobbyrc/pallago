@@ -3,7 +3,7 @@
 //! only reads the folders: it never writes, copies, moves or renames a file there, and never follows
 //! a symlink. A ROM Play can't use as is (zipped or fixed) is copied into Pallago's own data folder.
 
-use crate::api::{LibraryFile, LibraryGame, LibraryView, Platform};
+use crate::api::{LibraryFile, LibraryGame, LibraryPart, LibraryView, Platform};
 use crate::catalog::{CatalogError, CatalogRun};
 use crate::play_checklist::supported_game;
 use crate::seams::Os;
@@ -34,6 +34,21 @@ pub struct RomGame {
     /// The world's docstring as Archipelago ships it; empty when there is none.
     #[serde(default)]
     pub description: String,
+    // smz3:
+    /// The ROMs Archipelago builds this game's base ROM from (SMZ3); empty for a one-ROM game.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<RomPart>,
+}
+
+// smz3:
+/// One of the ROMs a game's base ROM is built from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RomPart {
+    /// What a player calls it, like "Super Metroid (Japan, USA)".
+    pub label: String,
+    /// Its MD5s, lowercase hex.
+    pub hashes: Vec<String>,
+    pub rom_file_ending: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -146,8 +161,14 @@ pub struct Targets {
 /// The endings and hashes a scan looks for.
 pub fn targets(games: &[RomGame]) -> Targets {
     let mut targets = Targets::default();
-    for game in games.iter().filter(|g| !g.rom_file_ending.is_empty()) {
-        let ending = game.rom_file_ending.to_ascii_lowercase();
+    // smz3: a part is looked for like any other game's ROM.
+    let parts = games
+        .iter()
+        .flat_map(|g| &g.parts)
+        .map(|p| (&p.rom_file_ending, &p.hashes));
+    let wholes = games.iter().map(|g| (&g.rom_file_ending, &g.hashes));
+    for (ending, hashes) in wholes.chain(parts).filter(|(e, _)| !e.is_empty()) {
+        let ending = ending.to_ascii_lowercase();
         let aliases: &[&str] = match ending.as_str() {
             ".sfc" => &[".smc"],
             ".z64" => &[".v64", ".n64"],
@@ -156,7 +177,7 @@ pub fn targets(games: &[RomGame]) -> Targets {
         targets
             .endings
             .extend(aliases.iter().map(|a| a.to_string()));
-        for md5 in &game.hashes {
+        for md5 in hashes {
             targets
                 .hashes
                 .insert(md5.to_ascii_lowercase(), ending.clone());
@@ -660,6 +681,82 @@ pub fn found_roms(games: &[RomGame], roms: &BTreeMap<String, String>) -> BTreeMa
         .collect()
 }
 
+// smz3:
+/// A base ROM to build from its parts with `play.py base`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Build {
+    pub game: String,
+    /// The built ROM's MD5: the one the game's patches need.
+    pub md5: String,
+    /// One file per part, in the game's order.
+    pub parts: Vec<PathBuf>,
+    /// Where it goes: `<copies_dir>/<md5><ending>`.
+    pub output: PathBuf,
+}
+
+// smz3:
+/// For each game built from parts: the builds still needed (every part found, and its built ROM
+/// missing or no longer matching its MD5). A built ROM in `copies_dir` that is stale, or whose
+/// parts are no longer all found, is forgotten and deleted.
+pub fn builds(
+    games: &[RomGame],
+    roms: &mut BTreeMap<String, String>,
+    copies_dir: &Path,
+) -> Vec<Build> {
+    let mut builds = Vec::new();
+    for game in games.iter().filter(|g| !g.parts.is_empty()) {
+        let Some(md5) = game.hashes.first().map(|h| h.to_ascii_lowercase()) else {
+            continue;
+        };
+        let key = rom_key(&md5);
+        let parts: Option<Vec<PathBuf>> = game
+            .parts
+            .iter()
+            .map(|part| {
+                part.hashes
+                    .iter()
+                    .filter_map(|h| roms.get(&rom_key(&h.to_ascii_lowercase())))
+                    .map(PathBuf::from)
+                    .find(|path| path.is_file())
+            })
+            .collect();
+        let valid = roms
+            .get(&key)
+            .is_some_and(|path| md5_file(Path::new(path)).is_ok_and(|have| have == md5));
+        if valid && parts.is_some() {
+            continue;
+        }
+        // A player's own file chosen in Play stays remembered; only pallago's built ROM goes.
+        if let Some(path) = roms.get(&key).map(PathBuf::from)
+            && (path.starts_with(copies_dir) || !valid)
+        {
+            roms.remove(&key);
+            if path.starts_with(copies_dir) {
+                let _ = fs::remove_file(&path);
+            }
+        }
+        if let Some(parts) = parts {
+            let output = copies_dir.join(format!(
+                "{md5}{}",
+                game.rom_file_ending.to_ascii_lowercase()
+            ));
+            builds.push(Build {
+                game: game.game.clone(),
+                md5,
+                parts,
+                output,
+            });
+        }
+    }
+    builds
+}
+
+// smz3:
+/// True when the file's MD5 is `md5`: a built ROM is remembered only then.
+pub fn has_md5(path: &Path, md5: &str) -> bool {
+    md5_file(path).is_ok_and(|have| have.eq_ignore_ascii_case(md5))
+}
+
 /// The settings key Play remembers a ROM under (`app.rs` `rom_key`).
 pub fn rom_key(md5: &str) -> String {
     format!("rom.{md5}")
@@ -781,20 +878,31 @@ pub fn view(
         .map(|game| {
             let (title, description) =
                 crate::library_info::resolve(&info, &game.game, &game.description);
-            let rom = game
-                .hashes
+            let found = |hashes: &[String]| {
+                hashes
+                    .iter()
+                    .find_map(|md5| {
+                        roms.get(&rom_key(&md5.to_ascii_lowercase()))
+                            .filter(|p| exists(p))
+                    })
+                    .map(|path| match copies.get(path) {
+                        Some(source) => file_view(source),
+                        None => file_view(&RomSource {
+                            file: PathBuf::from(path),
+                            ..Default::default()
+                        }),
+                    })
+            };
+            let rom = found(&game.hashes);
+            // smz3: each ROM the game is built from, found or not.
+            let parts = game
+                .parts
                 .iter()
-                .find_map(|md5| {
-                    roms.get(&rom_key(&md5.to_ascii_lowercase()))
-                        .filter(|p| exists(p))
+                .map(|part| LibraryPart {
+                    label: part.label.clone(),
+                    rom: found(&part.hashes),
                 })
-                .map(|path| match copies.get(path) {
-                    Some(source) => file_view(source),
-                    None => file_view(&RomSource {
-                        file: PathBuf::from(path),
-                        ..Default::default()
-                    }),
-                });
+                .collect();
             let play_supported = supported_game(&game.game, os).is_some();
             LibraryGame {
                 name: game.game.clone(),
@@ -808,6 +916,7 @@ pub fn view(
                 patch_file_endings: game.patch_file_endings.clone(),
                 // library-frontend:
                 platform: platform_of(&game.rom_file_ending),
+                parts,
             }
         })
         .collect();
@@ -845,6 +954,7 @@ mod tests {
             patch_file_endings: vec![],
             rom_file_ending: ".sfc".into(),
             description: String::new(),
+            parts: vec![],
         };
         let games = [
             game("Super Metroid", &["aa", "bb"]),
@@ -892,6 +1002,7 @@ mod tests {
             patch_file_endings: vec![".apemerald".into()],
             rom_file_ending: ".gba".into(),
             description: "Catch them all.".into(),
+            parts: vec![],
         }
     }
 
@@ -906,6 +1017,7 @@ mod tests {
             patch_file_endings: vec![".apx".into()],
             rom_file_ending: ending.into(),
             description: String::new(),
+            parts: vec![],
         }
     }
 
@@ -1396,6 +1508,7 @@ mod tests {
             patch_file_endings: vec![],
             rom_file_ending: String::new(),
             description: text.into(),
+            parts: vec![],
         };
         let mut smz3 = game("SMZ3", ".sfc", &["aa"]);
         smz3.description = "A developer note.".into();
@@ -1441,10 +1554,191 @@ mod tests {
         assert!(by("SMZ3").description.contains("both ROMs"));
         assert_eq!(by("Hollow Knight").description, "A kingdom.");
         assert!(by("Pokemon Emerald").play_supported);
-        assert!(!by("SMZ3").play_supported, "a ROM game pallago can't start");
+        assert!(
+            by("SMZ3").play_supported,
+            "smz3: built from two ROMs, then started like any SNES game"
+        );
+        assert!(
+            !by("Kirby's Dream Land 3").play_supported,
+            "a ROM game pallago can't start"
+        );
         assert!(!by("Hollow Knight").play_supported);
         assert_eq!(by("Hollow Knight").platform, Platform::Other);
         assert!(!by("Hollow Knight").checkable && by("Hollow Knight").rom.is_none());
+    }
+
+    // smz3: SMZ3 with its combined MD5 and two parts, like catalog.py reports it.
+    fn smz3(combined: &str) -> RomGame {
+        let part = |label: &str, md5: &str| RomPart {
+            label: label.into(),
+            hashes: vec![md5.into()],
+            rom_file_ending: ".sfc".into(),
+        };
+        RomGame {
+            parts: vec![
+                part("Super Metroid (Japan, USA)", "aa"),
+                part("A Link to the Past (Japan 1.0)", "bb"),
+            ],
+            ..game("SMZ3", ".sfc", &[combined])
+        }
+    }
+
+    // smz3:
+    #[test]
+    fn a_games_parts_are_scan_targets() {
+        let t = targets(&[smz3("cc")]);
+        assert_eq!(t.hashes.get("aa").map(String::as_str), Some(".sfc"));
+        assert_eq!(t.hashes.get("bb").map(String::as_str), Some(".sfc"));
+        assert!(t.endings.contains(".smc"));
+    }
+
+    // smz3:
+    #[test]
+    fn builds_need_every_part_and_drop_a_built_rom_whose_part_is_gone() {
+        let dir = temp_dir("library-builds");
+        let copies = dir.join("copies");
+        fs::create_dir_all(&copies).unwrap();
+        let (sm, lttp) = (dir.join("sm.sfc"), dir.join("lttp.sfc"));
+        fs::write(&sm, "sm").unwrap();
+        fs::write(&lttp, "lttp").unwrap();
+        let combined = md5_of(b"built");
+        let game = smz3(&combined);
+        let path = |p: &Path| p.to_string_lossy().into_owned();
+        let mut roms = BTreeMap::from([(rom_key("aa"), path(&sm))]);
+
+        assert_eq!(
+            builds(std::slice::from_ref(&game), &mut roms, &copies),
+            vec![],
+            "one part only"
+        );
+
+        roms.insert(rom_key("bb"), path(&lttp));
+        let output = copies.join(format!("{combined}.sfc"));
+        let planned = builds(std::slice::from_ref(&game), &mut roms, &copies);
+        assert_eq!(
+            planned,
+            vec![Build {
+                game: "SMZ3".into(),
+                md5: combined.clone(),
+                parts: vec![sm.clone(), lttp.clone()],
+                output: output.clone(),
+            }]
+        );
+
+        // Built and remembered: nothing more to do, until the file no longer matches its MD5.
+        fs::write(&output, "built").unwrap();
+        roms.insert(rom_key(&combined), path(&output));
+        assert_eq!(
+            builds(std::slice::from_ref(&game), &mut roms, &copies),
+            vec![]
+        );
+        fs::write(&output, "damaged").unwrap();
+        assert_eq!(
+            builds(std::slice::from_ref(&game), &mut roms, &copies),
+            planned
+        );
+        assert!(
+            !roms.contains_key(&rom_key(&combined)) && !output.exists(),
+            "a damaged build is dropped"
+        );
+
+        // A part's folder forgotten: the built ROM goes with it.
+        fs::write(&output, "built").unwrap();
+        roms.insert(rom_key(&combined), path(&output));
+        roms.remove(&rom_key("bb"));
+        assert_eq!(
+            builds(std::slice::from_ref(&game), &mut roms, &copies),
+            vec![]
+        );
+        assert!(!roms.contains_key(&rom_key(&combined)));
+        assert!(!output.exists());
+        assert!(
+            sm.exists() && lttp.exists(),
+            "the player's ROMs are never touched"
+        );
+
+        // A combined ROM the player chose in Play, outside pallago's folder, stays.
+        let own = dir.join("own.sfc");
+        fs::write(&own, "built").unwrap();
+        roms.insert(rom_key(&combined), path(&own));
+        assert_eq!(
+            builds(std::slice::from_ref(&game), &mut roms, &copies),
+            vec![]
+        );
+        assert_eq!(roms.get(&rom_key(&combined)), Some(&path(&own)));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // smz3:
+    #[test]
+    fn view_names_each_part_found_or_missing_and_is_ready_only_once_built() {
+        let dir = temp_dir("library-parts");
+        let sm = dir.join("sm.sfc");
+        let built = dir.join("cc.sfc");
+        fs::write(&sm, "sm").unwrap();
+        fs::write(&built, "built").unwrap();
+        let state = LibraryState {
+            games: Some(vec![smz3("cc")]),
+            ..Default::default()
+        };
+        let path = |p: &Path| p.to_string_lossy().into_owned();
+        let show = |roms: &BTreeMap<String, String>| {
+            view(
+                &state,
+                &BTreeSet::new(),
+                &[],
+                roms,
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                Os::MacOs,
+            )
+            .games
+            .remove(0)
+        };
+        let mut roms = BTreeMap::from([(rom_key("aa"), path(&sm))]);
+        let one = show(&roms);
+        assert_eq!(
+            one.parts,
+            vec![
+                LibraryPart {
+                    label: "Super Metroid (Japan, USA)".into(),
+                    rom: Some(LibraryFile {
+                        path: path(&sm),
+                        entry: None,
+                        note: None
+                    }),
+                },
+                LibraryPart {
+                    label: "A Link to the Past (Japan 1.0)".into(),
+                    rom: None
+                },
+            ]
+        );
+        assert!(one.play_supported && !one.play_ready);
+        roms.insert(rom_key("bb"), path(&sm));
+        roms.insert(rom_key("cc"), path(&built));
+        let both = show(&roms);
+        assert!(both.parts.iter().all(|p| p.rom.is_some()));
+        assert!(both.play_ready);
+        assert!(emerald_view_has_no_parts());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn emerald_view_has_no_parts() -> bool {
+        let state = LibraryState {
+            games: Some(vec![emerald()]),
+            ..Default::default()
+        };
+        let v = view(
+            &state,
+            &BTreeSet::new(),
+            &[],
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            Os::MacOs,
+        );
+        v.games[0].parts.is_empty()
     }
 
     #[test]
@@ -1456,6 +1750,7 @@ mod tests {
                 patch_file_endings: vec![],
                 rom_file_ending: String::new(),
                 description: String::new(),
+                parts: vec![],
             },
             emerald(),
         ];

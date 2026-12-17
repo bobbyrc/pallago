@@ -149,8 +149,9 @@ const GAMES: &[(&str, &str, &str, &str, &str, Link)] = &[
     // snes-sni: every SNES world of the pinned Archipelago whose client is SNIClient and that runs
     // in RetroArch, all on bsnes-mercury (the only cores that let SNI read the game, per their
     // setup guides). Left out: Kirby's Dream Land 3 and Yoshi's Island (their guides say RetroArch
-    // is incompatible: SA-1 and Super FX chips), SMZ3 (its base ROM is built from two ROMs) and
-    // Final Fantasy Mystic Quest (no patch handler in the pinned Archipelago).
+    // is incompatible: SA-1 and Super FX chips) and Final Fantasy Mystic Quest (no patch handler in
+    // the pinned Archipelago). SMZ3's base ROM is built from two ROMs: the Library builds it with
+    // Archipelago's own code (`play.py base`) once it has found both.
     (
         "A Link to the Past",
         "Super Nintendo",
@@ -185,6 +186,14 @@ const GAMES: &[(&str, &str, &str, &str, &str, Link)] = &[
     ),
     (
         "Lufia II Ancient Cave",
+        "Super Nintendo",
+        "bsnes_mercury_performance",
+        "bsnes-mercury",
+        "Nintendo - SNES / SFC (bsnes-mercury Performance)",
+        Link::Sni,
+    ),
+    (
+        "SMZ3",
         "Super Nintendo",
         "bsnes_mercury_performance",
         "bsnes-mercury",
@@ -550,6 +559,7 @@ mod tests {
             "Super Mario World",
             "EarthBound",
             "Lufia II Ancient Cave",
+            "SMZ3",
         ] {
             for os in [Os::MacOs, Os::Windows, Os::Linux] {
                 let found = supported_game(game, os).unwrap_or_else(|| panic!("{game}"));

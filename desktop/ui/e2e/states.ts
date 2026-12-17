@@ -259,11 +259,20 @@ export const states: State[] = [
     } },
   { name: "library-detail-zip", query: "screen=home&scenario=libraryMixed",
     reach: async (p) => { await p.getByRole("button", { name: /^Super Metroid(?! &)/ }).click(); await expect(p.getByText(/in SNES\.zip · header removed/)).toBeVisible(); } },
-  // game-info: SMZ3 shown by its full name with a description, a game pallago can't set up, and the "Other games" group.
+  // game-info: SMZ3 shown by its full name with a description. smz3: both of its ROMs found, so it is ready.
   { name: "library-detail-smz3", query: "screen=home&scenario=libraryMixed",
     reach: async (p) => {
       await p.getByRole("button", { name: /^Super Metroid & A Link to the Past Crossover/ }).click();
-      await expect(p.getByRole("dialog", { name: "Super Metroid & A Link to the Past Crossover" }).getByText(/doors leading between them/)).toBeVisible();
+      const dialog = p.getByRole("dialog", { name: "Super Metroid & A Link to the Past Crossover" });
+      await expect(dialog.getByText(/doors leading between them/)).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "Play by myself" })).toBeVisible();
+    } },
+  // smz3: one of SMZ3's two ROMs found; the missing one is named.
+  { name: "library-detail-smz3-one-part", query: "screen=home&scenario=libraryOnePart",
+    reach: async (p) => {
+      await p.getByRole("button", { name: /^Super Metroid & A Link to the Past Crossover/ }).click();
+      const dialog = p.getByRole("dialog", { name: "Super Metroid & A Link to the Past Crossover" });
+      await expect(dialog.getByText("Missing")).toBeVisible();
     } },
   { name: "library-detail-unsupported", query: "screen=home&scenario=libraryMixed",
     reach: async (p) => {

@@ -6,7 +6,7 @@ import { Fake } from "../src/lib/fake/fake";
 
 const game = (name: string, more: Partial<LibraryGame> = {}): LibraryGame => ({
   name, title: name, description: "", checkable: true, rom: null, playReady: false, patch: null, patchFileEndings: [],
-  playSupported: true, platform: "gba", ...more,
+  playSupported: true, platform: "gba", parts: [], ...more,
 });
 const listed = (id: string, gameName: string): ListedWorld => ({
   id, game: gameName, description: `About ${gameName}.`, authors: ["Ann"], version: "1.0.0", repo: `o/${id}`, size: 1000, installedVersion: null,

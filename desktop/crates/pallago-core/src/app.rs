@@ -2016,7 +2016,7 @@ impl Inner {
                 None => match self.library_run.as_ref() {
                     None => Err(library::NO_HELPER.to_string()),
                     Some(run) => {
-                        library::rom_games(run, self.catalog_cache("roms-2.json").as_deref())
+                        library::rom_games(run, self.catalog_cache("roms-3.json").as_deref())
                             .await
                             .map_err(|e| {
                                 eprintln!("pallago: couldn't list the Library's games: {e:?}");
@@ -2070,6 +2070,18 @@ impl Inner {
                             &settings.rom_folders,
                         )
                     });
+                    // smz3: a game built from several ROMs gets its base ROM once all are found.
+                    let mut builds = Vec::new();
+                    self.update_settings(|settings| {
+                        builds = library::builds(
+                            &games,
+                            &mut settings.roms,
+                            &self.data_dir.join("roms"),
+                        );
+                    });
+                    for build in builds {
+                        self.build_base(build).await;
+                    }
                     let mut state = lock(&self.library);
                     state.games = Some(games);
                     state.error = None;
@@ -2082,6 +2094,42 @@ impl Inner {
             }
         }
         self.emit_library();
+    }
+
+    // smz3:
+    /// Builds a base ROM from its parts with Archipelago's own code, and remembers it only when its
+    /// MD5 is the one the game's patches need.
+    async fn build_base(&self, build: library::Build) {
+        let Some(helper) = self.helper.as_ref() else {
+            return;
+        };
+        let mut config = helper.running("play.py");
+        config
+            .arguments
+            .extend(["base".to_string(), build.game.clone()]);
+        config
+            .arguments
+            .extend(build.parts.iter().map(|p| p.to_string_lossy().into_owned()));
+        config
+            .arguments
+            .push(build.output.to_string_lossy().into_owned());
+        let lines = self.supervisor.run_script(config).await;
+        if let Some(error) = play_script_error(&lines) {
+            eprintln!("pallago: couldn't build {}'s ROM: {error}", build.game);
+            return;
+        }
+        if !library::has_md5(&build.output, &build.md5) {
+            eprintln!(
+                "pallago: {}'s built ROM isn't the one its patches need",
+                build.game
+            );
+            let _ = fs::remove_file(&build.output);
+            return;
+        }
+        let path = build.output.to_string_lossy().into_owned();
+        self.update_settings(|settings| {
+            settings.roms.insert(library::rom_key(&build.md5), path);
+        });
     }
 
     // library-frontend:
@@ -3185,6 +3233,13 @@ mod tests {
                         .to_string()])
                     }
                     "patch" => Some(vec![json!({"ok": true}).to_string()]),
+                    // smz3: builds the base ROM from its parts: here the bytes "smz3 base".
+                    "base" => {
+                        let output = Path::new(config.arguments.last()?);
+                        fs::create_dir_all(output.parent()?).ok()?;
+                        fs::write(output, "smz3 base").ok()?;
+                        Some(vec![json!({"ok": true}).to_string()])
+                    }
                     // snes-sni: a good SNES ROM is good too.
                     "rom" if arg(3).ends_with("good.gba") || arg(3).ends_with("good.sfc") => Some(vec![json!({"ok": true}).to_string()]),
                     "rom" => Some(vec![json!({"ok": false, "error": "That isn't the right ROM for this patch."}).to_string()]),
@@ -4226,6 +4281,73 @@ mod tests {
         assert_eq!(view.games[0].rom, None);
         assert!(view.unrecognised.is_empty());
         assert!(rom.exists(), "the Library never touches a ROM");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // smz3: both parts found builds SMZ3's ROM, Play uses it, and losing a part drops it.
+    #[tokio::test]
+    async fn library_builds_smz3_from_both_parts_and_drops_it_with_a_part() {
+        let dir = temp_dir("library-smz3");
+        let md5 = |b: &[u8]| crate::library::hex(<md5::Md5 as md5::Digest>::new_with_prefix(b));
+        let (sm, lttp, combined) = (md5(b"sm rom"), md5(b"lttp rom"), md5(b"smz3 base"));
+        let reply = json!({"version": "0.6.3", "games": [{
+            "game": "SMZ3", "hashes": [combined], "patch_file_endings": [".apsmz3"], "rom_file_ending": ".sfc",
+            "parts": [
+                {"label": "Super Metroid (Japan, USA)", "hashes": [sm], "rom_file_ending": ".sfc"},
+                {"label": "A Link to the Past (Japan 1.0)", "hashes": [lttp], "rom_file_ending": ".sfc"},
+            ],
+        }]});
+        let mut parts = Parts::new(&dir);
+        parts.catalog = Some(Arc::new(move |_: Vec<String>, _: Option<Vec<u8>>| {
+            let bytes = reply.to_string().into_bytes();
+            Box::pin(async move { Ok(bytes) }) as BoxFuture<'static, Result<Vec<u8>, CatalogError>>
+        }));
+        let (one, two) = (dir.join("one"), dir.join("two"));
+        fs::create_dir_all(&one).unwrap();
+        fs::create_dir_all(&two).unwrap();
+        fs::write(one.join("Super Metroid.sfc"), "sm rom").unwrap();
+        fs::write(two.join("Zelda.sfc"), "lttp rom").unwrap();
+        let sink = Recorder::new();
+        let app = new_app(&dir, Some(make_helper(&dir)), &sink, &parts);
+
+        app.library_add_folder(one.to_string_lossy().into_owned())
+            .await;
+        let game = sink.last_library().unwrap().games.remove(0);
+        assert!(!game.play_ready);
+        assert_eq!(
+            game.parts[0].rom.as_ref().map(|r| r.path.clone()),
+            Some(one.join("Super Metroid.sfc").to_string_lossy().into_owned())
+        );
+        assert_eq!(game.parts[1].rom, None, "the missing part is named");
+
+        app.library_add_folder(two.to_string_lossy().into_owned())
+            .await;
+        let game = sink.last_library().unwrap().games.remove(0);
+        assert!(game.play_ready, "{game:?}");
+        let built = dir.join("roms").join(format!("{combined}.sfc"));
+        assert_eq!(fs::read(&built).unwrap(), b"smz3 base");
+        let base = parts
+            .launcher
+            .configs()
+            .into_iter()
+            .find(|c| c.arguments.get(1).map(String::as_str) == Some("base"))
+            .expect("play.py base ran");
+        assert_eq!(
+            &base.arguments[2..],
+            [
+                "SMZ3".to_string(),
+                one.join("Super Metroid.sfc").to_string_lossy().into_owned(),
+                two.join("Zelda.sfc").to_string_lossy().into_owned(),
+                built.to_string_lossy().into_owned(),
+            ]
+        );
+
+        app.library_remove_folder(two.to_string_lossy().into_owned())
+            .await;
+        let game = sink.last_library().unwrap().games.remove(0);
+        assert!(!game.play_ready);
+        assert!(!built.exists(), "the built ROM goes with its part's folder");
+        assert!(one.join("Super Metroid.sfc").exists() && two.join("Zelda.sfc").exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 

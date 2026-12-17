@@ -13,7 +13,8 @@ Run from the Archipelago directory (or with it on PYTHONPATH). Each command prin
       -> {"version": "0.6.9", "games": [{"game", "hashes": [md5, ...], "patch_file_endings": [".aplttp"],
           "rom_file_ending": ".sfc", "description": "..."}, ...]}: every game Archipelago has loaded, except its
           hidden worlds. "hashes" (the base ROM's MD5s, [] when Archipelago can't check it), "patch_file_endings"
-          and "rom_file_ending" are empty unless Archipelago patches a ROM for the game.
+          and "rom_file_ending" are empty unless Archipelago patches a ROM for the game. A game whose base ROM
+          Archipelago builds from several ROMs (SMZ3) also has "parts": [{"label", "hashes", "rom_file_ending"}].
   catalog.py options <game>
       -> {"game": "...", "groups": [{"name": "Game Options", "collapsed": false, "options": [OPTION, ...]}, ...]}
       OPTION = {"key", "name", "description", "type", "default", ...}, where type is one of
@@ -127,6 +128,14 @@ def list_roms() -> dict:
         game["patch_file_endings"].append(ending)
     for game in games.values():
         game["hashes"].sort()
+    # smz3: each part's MD5 comes from the world's own constant, so a new pin can't leave a stale copy here.
+    import importlib
+    from play import PARTS
+    for name, (module_name, parts) in PARTS.items():
+        if name in games:
+            module = importlib.import_module(module_name)
+            games[name]["parts"] = [{"label": label, "hashes": [getattr(module, constant)],
+                                     "rom_file_ending": games[name]["rom_file_ending"]} for label, _, constant in parts]
     return {"version": __version__, "games": sorted(games.values(), key=lambda g: g["game"].casefold())}
 
 

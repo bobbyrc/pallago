@@ -105,7 +105,7 @@ export class Fake {
     // community-library: Archipelago loads installed community games with the rest, so the helper lists them too.
     for (const w of this.communityView.installed) {
       if (this.scenario.startsWith("library") && !this.libraryView.games.some((g) => g.name === w.game)) {
-        this.libraryView.games.push({ name: w.game, title: w.game, description: "", checkable: false, rom: null, playReady: false, patch: null, patchFileEndings: [], playSupported: false, platform: "other" });
+        this.libraryView.games.push({ name: w.game, title: w.game, description: "", checkable: false, rom: null, playReady: false, patch: null, patchFileEndings: [], playSupported: false, platform: "other", parts: [] });
       }
     }
     this.overlayView = initialOverlay(this.scenario);
@@ -1553,7 +1553,7 @@ function longGames(): LibraryGame[] {
     const rom: LibraryFile | null = n % 7 === 0 ? { path: `/home/player/ROMs/Long/${name}.rom`, entry: null, note: null } : null;
     return {
       name, title: name, description: "", checkable: true, rom, playReady: rom !== null, patch: null, patchFileEndings: [`.ap${platforms[i % platforms.length]}`],
-      playSupported: n % 7 === 0 || n % 5 === 0, platform: platforms[i % platforms.length],
+      playSupported: n % 7 === 0 || n % 5 === 0, platform: platforms[i % platforms.length], parts: [],
     };
   });
 }
@@ -1562,11 +1562,12 @@ function longGames(): LibraryGame[] {
 const ROM_GAMES = new Set(["Pokemon Emerald", "Castlevania - Circle of the Moon", "Mario & Luigi Superstar Saga",
   "Yu-Gi-Oh! 2006", "MegaMan Battle Network 3", "Pokemon Red and Blue", "Links Awakening DX", "Mega Man 2", "Mega Man 3",
   "Super Metroid", "Super Mario World", "EarthBound", "Lufia II Ancient Cave", "A Link to the Past", "Castlevania 64",
-  "Gauntlet Legends"]);
+  "Gauntlet Legends", "SMZ3"]);
 // snes-sni: the scenarios whose SNES start (Super Metroid) asks to download SNI; romNoRetroArchNoSni also asks for RetroArch.
 const SNI_SCENARIOS = ["romNoSni", "romSniDownloadFails", "romNoRetroArchNoSni"];
 
 /** Scenarios: none (no folders), `libraryMixed`, `libraryPlay` (Emerald's patch remembered), `libraryUnrecognised`,
+ *  `libraryOnePart` (libraryMixed without A Link to the Past's ROM, so SMZ3 has one of its two ROMs),
  *  `libraryArtFail` (libraryMixed, with no cover art), `libraryLong` (libraryMixed plus 379 more games, 400 in all). */
 function initialLibrary(scenario: string): LibraryView {
   const games: LibraryGame[] = LIBRARY_GAMES.map(([name, ending]) => ({
@@ -1574,6 +1575,7 @@ function initialLibrary(scenario: string): LibraryView {
     checkable: ending !== "", rom: null, playReady: false, patch: null, patchFileEndings: ending ? [ending] : [],
     playSupported: false,
     platform: PLATFORM_OF[name] ?? "other",   // library-frontend
+    parts: [],
   }));
   // rom-onboarding: the games in play_checklist.rs's GAMES table can start, so none says "Not in pallago yet".
   for (const g of games) if (ROM_GAMES.has(g.name)) g.playSupported = true;
@@ -1585,11 +1587,22 @@ function initialLibrary(scenario: string): LibraryView {
     "A Link to the Past": file("/home/player/ROMs/SNES/Zelda no Densetsu - Kamigami no Triforce (Japan).sfc"),
     "Super Metroid": file("/Volumes/Backup/Games/SNES.zip", "Super Metroid (Japan, USA) (En,Ja).smc", "header removed"),
   };
+  if (scenario === "libraryOnePart") delete roms["A Link to the Past"];
   view.folders = ["/home/player/ROMs", "/Volumes/Backup/Games"];
   for (const game of games) {
     game.rom = roms[game.name] ?? null;
     game.playReady = game.name === "Pokemon Emerald";
     if (game.playReady && scenario === "libraryPlay") game.patch = "/home/player/Downloads/AP_12345_P1_Bridge.apemerald";
+  }
+  // smz3: built from the two ROMs above; ready, with pallago's built ROM, once both are found.
+  const smz3 = games.find((g) => g.name === "SMZ3")!;
+  smz3.parts = [
+    { label: "Super Metroid (Japan, USA)", rom: roms["Super Metroid"] ?? null },
+    { label: "A Link to the Past (Japan 1.0)", rom: roms["A Link to the Past"] ?? null },
+  ];
+  if (smz3.parts.every((p) => p.rom)) {
+    smz3.rom = file("/home/player/Library/Application Support/pallago/roms/3a177ba9879e3dd04fb623a219d175b2.sfc");
+    smz3.playReady = true;
   }
   // library-frontend: Red and Blue is playable with no ROM here; Yu-Gi-Oh! 2006 has no checksum, so no file matches.
   games.find((g) => g.name === "Yu-Gi-Oh! 2006")!.checkable = false;

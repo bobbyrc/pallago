@@ -459,6 +459,20 @@ pub struct LibraryGame {
     // library-frontend:
     /// The console, from the ROM's file ending.
     pub platform: Platform,
+    // smz3:
+    /// The ROMs pallago builds this game's ROM from, each found or not; empty for a one-ROM game.
+    pub parts: Vec<LibraryPart>,
+}
+
+// smz3:
+/// One ROM a game's ROM is built from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryPart {
+    /// Like "Super Metroid (Japan, USA)".
+    pub label: String,
+    /// Where it was found; None while it is missing.
+    pub rom: Option<LibraryFile>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

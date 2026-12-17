@@ -336,6 +336,18 @@ export interface LibraryGame {
   // library-frontend:
   /** The console, from the ROM's file ending. */
   platform: Platform;
+  // smz3:
+  /** The ROMs pallago builds this game's ROM from, each found or not; empty for a one-ROM game. */
+  parts: LibraryPart[];
+}
+
+// smz3:
+/** One ROM a game's ROM is built from. */
+export interface LibraryPart {
+  /** Like "Super Metroid (Japan, USA)". */
+  label: string;
+  /** Where it was found; null while it is missing. */
+  rom: LibraryFile | null;
 }
 
 export interface LibraryView {

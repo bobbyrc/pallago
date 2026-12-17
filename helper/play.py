@@ -16,6 +16,8 @@ A <rom> is the game file itself or a .zip holding exactly one game file.
                                         (slot <player>, patched <rom>); prints "Running handler for <game>" once the
                                         client has reached the game; runs until stopped
   play.py sni-client <address>          runs Archipelago's SNI Client headless against the room at <address>, talking to the game through pallago's SNI; runs until stopped
+  play.py base <game> <rom>... <output> builds the base ROM of a game made from several ROMs (PARTS) with Archipelago's own
+                                        code, from one ROM per part in PARTS order; prints {"ok": true}
 
 Every failure prints {"error": "<plain words>"} as the last line of stdout and exits 1.
 """
@@ -32,6 +34,16 @@ import urllib.parse
 import zipfile
 
 SNI_ADDRESS = "ws://127.0.0.1:23074"  # pallago's own SNI, started bound to loopback
+
+
+# smz3: games whose base ROM Archipelago builds from several ROMs. Per game: the module that builds it, and per part
+# the label a player understands, the settings group whose rom_file Archipelago reads, and that module's MD5 constant.
+PARTS = {
+    "SMZ3": ("worlds.smz3.Rom", [
+        ("Super Metroid (Japan, USA)", "sm_options", "SMJUHASH"),
+        ("A Link to the Past (Japan 1.0)", "lttp_options", "LTTPJPN10HASH"),
+    ]),
+}
 
 
 class PlayError(Exception):
@@ -87,6 +99,9 @@ def read_rom(manifest: dict, rom: str) -> bytes:
     except (OSError, zipfile.BadZipFile) as e:
         raise PlayError(f"Couldn't read that ROM: {e}") from e
     if manifest["base_checksums"] and hashlib.md5(data).hexdigest() not in manifest["base_checksums"]:
+        if game in PARTS:
+            labels = " and ".join(label for label, _, _ in PARTS[game][1])
+            raise PlayError(f"pallago builds {game} from your {labels} ROMs. Add the folders holding them to the Library.")
         raise PlayError(f"That ROM isn't the version {game} needs.")
     return data
 
@@ -98,7 +113,11 @@ def use_rom_file(game: str, path: str):
     """Points the world's own rom_file setting at path; returns (group, previous value or _UNSET) so the caller can restore it."""
     import settings
     from worlds.AutoWorld import AutoWorldRegister
-    group = getattr(settings.get_settings(), AutoWorldRegister.world_types[game].settings_key)
+    return set_rom_file(getattr(settings.get_settings(), AutoWorldRegister.world_types[game].settings_key), path)
+
+
+def set_rom_file(group, path: str):
+    """Points one settings group's rom_file at path; returns (group, previous value or _UNSET) for restore_rom_file."""
     previous = vars(group).get("rom_file", _UNSET)
     group.rom_file = path
     return group, previous
@@ -141,6 +160,48 @@ def patch(patch_file: str, rom: str, output: str) -> None:
     handler.source_data = rom_bytes
     os.makedirs(os.path.dirname(output) or ".", exist_ok=True)
     container.patch(output)
+
+
+def build_base(game: str, roms: list[str], output: str) -> None:
+    """Builds the base ROM of a game in PARTS with the world's own get_base_rom_bytes(), from one ROM per part, and
+    writes it to output only when its MD5 is the one the game's patches need."""
+    if game not in PARTS or len(roms) != len(PARTS[game][1]):
+        raise PlayError(f"pallago doesn't build a base ROM for {game}.")
+    module_name, parts = PARTS[game]
+    use_user_dir()
+    import importlib
+    import settings
+    import worlds  # noqa: F401  registers every world's settings and patch handler
+    from Utils import read_snes_rom
+    from worlds.Files import AutoPatchRegister
+    settings.no_gui = True  # a missing ROM must raise, never open Archipelago's file dialog
+    module = importlib.import_module(module_name)
+    for (label, _, constant), rom in zip(parts, roms):
+        try:
+            with open(rom, "rb") as f:
+                data = bytes(read_snes_rom(f))
+        except OSError as e:
+            raise PlayError(f"Couldn't read your {label} ROM: {e}") from e
+        if hashlib.md5(data).hexdigest() != getattr(module, constant):
+            raise PlayError(f"That {label} ROM isn't the version {game} needs.")
+    build = module.get_base_rom_bytes
+    overrides = []
+    try:
+        for (_, key, _), rom in zip(parts, roms):
+            overrides.append(set_rom_file(getattr(settings.get_settings(), key), rom))
+        vars(build).pop("base_rom_bytes", None)  # the world caches its image on the function: never reuse another call's
+        data = build()
+    finally:
+        vars(build).pop("base_rom_bytes", None)
+        for group, previous in overrides:
+            restore_rom_file(group, previous)
+    if hashlib.md5(data).hexdigest() != AutoPatchRegister.patch_types[game].hash:
+        raise PlayError(f"pallago couldn't build {game} from your ROMs: the result isn't the ROM its patches need.")
+    os.makedirs(os.path.dirname(output) or ".", exist_ok=True)
+    temp = output + ".tmp"
+    with open(temp, "wb") as f:
+        f.write(data)
+    os.replace(temp, output)
 
 
 def client_args(address: str, environ: dict[str, str]) -> list[str]:
@@ -336,8 +397,11 @@ def main(argv: list[str]) -> int:
                 own(game, address, player, rom)
             case ["sni-client", address]:
                 sni_client(address)
+            case ["base", game, *rest] if len(rest) >= 2:
+                build_base(game, rest[:-1], rest[-1])
+                print(json.dumps({"ok": True}))
             case _:
-                raise PlayError("usage: play.py info|rom|patch|client|own|sni-client ...")
+                raise PlayError("usage: play.py info|rom|patch|client|own|sni-client|base ...")
     except PlayError as e:
         print(json.dumps({"error": str(e)}), flush=True)
         return 1
