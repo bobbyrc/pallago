@@ -999,13 +999,15 @@ class OwnClientsTest(unittest.TestCase):
         return games
 
     def test_every_game_file_has_a_base_checksum(self):
-        """A patch whose manifest lacks the base checksum gets it from its registered handler (play.read_manifest), so
-        every game in games/ must have one there, or pallago could never match the player's ROM (Zillion's did not)."""
+        """A patch whose manifest lacks the base checksum gets it from its games/ "patch" block or its registered handler
+        (play.read_manifest), so every game in games/ must have one there, or pallago could never match the player's ROM
+        (Zillion's did not)."""
         self.assertTrue(os.path.isdir(ARCHIPELAGO), f"No Archipelago checkout at {ARCHIPELAGO}; run `mise run setup`.")
         script = ("import json, sys; sys.path.insert(0, sys.argv[1]); import play, worlds\n"
                   "from worlds.Files import AutoPatchRegister\n"
                   "handlers = AutoPatchRegister.patch_types\n"
-                  "print(json.dumps({g: play.checksums_of(getattr(handlers.get(g), 'hash', None)) for g in play.rom_games()}))")
+                  "print(json.dumps({g: f.get('patch', {}).get('base_checksums') or play.checksums_of(getattr(handlers.get(g), 'hash', None))\n"
+                  "                  for g, f in play.rom_games().items()}))")
         with tempfile.TemporaryDirectory() as d:
             env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
             env.update(SKIP_REQUIREMENTS_UPDATE="1", PYTHONPATH=ARCHIPELAGO, PALLAGO_AP_USER_DIR=d)
