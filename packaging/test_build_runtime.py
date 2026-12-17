@@ -218,7 +218,7 @@ class SoeclientSources(unittest.TestCase):
 
     def sources(self, patch: str) -> Path:
         patch_file = self.tmp / "soeclient.patch"
-        patch_file.write_text(patch, encoding="utf-8")
+        patch_file.write_bytes(patch.encode())  # LF, as .gitattributes keeps the real one
         with mock.patch.object(build_runtime, "SOECLIENT_PATCH", patch_file):
             return build_runtime.soeclient_sources(self.pins, self.tmp / "work", self.tmp / "downloads", self.fetch)
 
