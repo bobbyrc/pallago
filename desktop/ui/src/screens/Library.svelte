@@ -144,7 +144,7 @@
   // library-frontend: the status pill on each card, from what pallago can do with the game.
   const romStatus = (g: LibraryGame): Status =>
     g.playReady ? { kind: "ready", text: "Ready" }
-    : !g.playSupported ? { kind: "off", text: "Not in pallago yet" }
+    : !g.playSupported ? { kind: "off", text: "Not supported" }
     : !g.checkable ? { kind: "off", text: "ROM can't be checked" }
     : { kind: "needs", text: "Needs ROM" };
   const pcStatus = (s: RecipeStatus): Status => {
@@ -157,8 +157,8 @@
     }
   };
   const entries: Entry[] = $derived([
-    ...view.games.map((g): Entry => ({ key: "rom:" + g.name, name: g.name, platform: g.platform, status: romStatus(g), rom: g })),
-    ...recipes.map((r): Entry => ({ key: "pc:" + r.id, name: r.game, platform: "pc", status: pcStatus(r.status), recipe: r })),
+    ...view.games.map((g): Entry => ({ key: "rom:" + g.name, name: g.name, title: g.title, description: g.description, platform: g.platform, status: romStatus(g), rom: g })),
+    ...recipes.map((r): Entry => ({ key: "pc:" + r.id, name: r.game, title: r.title, description: r.description, platform: "pc", status: pcStatus(r.status), recipe: r })),
   ]);
 
   // Filters: the status segment, the platform rail and the search box.
@@ -168,7 +168,7 @@
   const norm = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
   const q = $derived(norm(query.trim()));
   const visible = $derived(entries.filter((e) =>
-    (status === "all" || e.status.kind === status) && (platform === "all" || e.platform === platform) && norm(e.name).includes(q)));
+    (status === "all" || e.status.kind === status) && (platform === "all" || e.platform === platform) && (norm(e.title).includes(q) || norm(e.name).includes(q))));
 
   // Ready first, then needs something, then off; the incoming order is kept within each rank.
   const RANK = { ready: 0, needs: 1, off: 2 };
@@ -370,7 +370,7 @@
               {#each shelf.entries as entry (entry.key)}
                 {@const idx = indexOf.get(entry.key) ?? 0}
                 <li onfocusin={() => (current = idx)}>
-                  <GameCard name={entry.name} platform={entry.platform} status={entry.status} {load}
+                  <GameCard name={entry.name} title={entry.title} platform={entry.platform} status={entry.status} {load}
                     tabindex={idx === current ? 0 : -1}
                     onopen={() => openGame(entry.key)} onkey={(e) => keyNav(e, idx)} />
                 </li>
@@ -383,10 +383,10 @@
   </div>
 
   {#if openEntry}
-    <GameDrawer label={openEntry.name} onclose={closeDrawer}>
+    <GameDrawer label={openEntry.title} onclose={closeDrawer}>
       <!-- library-home: -->
       <GameDetail entry={openEntry} {load} onplay={play} onchoosepatch={choosePatch} onaddfolder={addFolder} onrecipe={onRecipe}
-        onsolo={onSolo} onfriends={onFriends} onchoosefolder={chooseInstallFolder}
+        onsolo={onSolo} onfriends={onFriends} oninvited={onInvited} onchoosefolder={chooseInstallFolder}
         folderError={openEntry.recipe ? (folderError[openEntry.recipe.id] ?? "") : ""} />
     </GameDrawer>
   {:else if drawer?.kind === "folders"}

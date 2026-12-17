@@ -598,7 +598,7 @@ class OwnClientsTest(unittest.TestCase):
             run = subprocess.run([sys.executable, os.path.join(HELPER, "catalog.py"), "roms"],
                                  capture_output=True, text=True, env=env, cwd=ARCHIPELAGO, timeout=300)
         self.assertEqual(run.returncode, 0, run.stderr[-2000:])
-        return {g["game"] for g in json.loads(run.stdout)["games"]}
+        return {g["game"] for g in json.loads(run.stdout)["games"] if g["patch_file_endings"]}
 
     def games_with_a_bizhawk_or_sni_client(self) -> set[str]:
         """Games whose world folder has a BizHawk or SNI client; pallago starts those through its own bridges."""

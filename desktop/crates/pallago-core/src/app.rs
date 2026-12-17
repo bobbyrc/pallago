@@ -1968,6 +1968,15 @@ impl Inner {
         library::found_roms(library.games.as_deref().unwrap_or_default(), &roms)
     }
 
+    // game-info: the games with a recipe, which the PC list shows.
+    fn recipe_game_names(&self) -> std::collections::BTreeSet<String> {
+        self.recipe_texts
+            .iter()
+            .filter_map(|t| serde_json::from_str::<serde_json::Value>(t).ok())
+            .filter_map(|v| v.get("game")?.as_str().map(str::to_string))
+            .collect()
+    }
+
     fn library_view(&self) -> api::LibraryView {
         let (folders, roms, copies, patches) = {
             let settings = lock(&self.settings);
@@ -1980,6 +1989,7 @@ impl Inner {
         };
         library::view(
             &lock(&self.library),
+            &self.recipe_game_names(),
             &folders,
             &roms,
             &copies,
@@ -2006,7 +2016,7 @@ impl Inner {
                 None => match self.library_run.as_ref() {
                     None => Err(library::NO_HELPER.to_string()),
                     Some(run) => {
-                        library::rom_games(run, self.catalog_cache("roms.json").as_deref())
+                        library::rom_games(run, self.catalog_cache("roms-2.json").as_deref())
                             .await
                             .map_err(|e| {
                                 eprintln!("pallago: couldn't list the Library's games: {e:?}");
@@ -2309,8 +2319,8 @@ impl Inner {
     async fn catalog_games(&self) -> Result<Vec<String>, String> {
         let reply = self
             .catalog()?
-            // recipes: a new name, so a list cached before it carried world versions is asked again.
-            .games(self.catalog_cache("games-2.json").as_deref())
+            // recipes, game-info: a new name, so a list cached before it carried world versions or descriptions is asked again.
+            .games(self.catalog_cache("games-3.json").as_deref())
             .await
             .map_err(|e| e.message())?;
         lock(&self.community).loads = Some(reply.installed);

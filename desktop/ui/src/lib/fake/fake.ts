@@ -629,7 +629,7 @@ export class Fake {
       async recipes() {
         fake.record("recipes", []);
         const { id, game, status } = fake.recipeView;
-        return [{ id, game, status }];
+        return [{ id, game, title: game, description: "Stardew Valley is an open-ended country-life RPG. You can farm, fish, mine, fight, complete quests, befriend villagers, and uncover dark secrets.", status }];
       },
       async recipeOpen(id) {
         fake.record("recipeOpen", [id]);
@@ -1469,7 +1469,19 @@ const LIBRARY_GAMES: [string, string][] = [
   ["Pokemon Emerald", ".apemerald"], ["Pokemon Red and Blue", ".apblue"], ["SMZ3", ".apsmz3"],
   ["Super Mario Land 2", ".apsml2"], ["Super Mario World", ".apsmw"], ["Super Metroid", ".apsm"],
   ["The Legend of Zelda", ".aptloz"], ["Yoshi's Island", ".apyi"], ["Yu-Gi-Oh! 2006", ".apygo06"],
+  // game-info: games Archipelago has no ROM for, which pallago can't set up: no endings, so they are "Other games".
+  ["Factorio", ""], ["Hollow Knight", ""], ["Terraria", ""],
 ];
+
+// game-info: what the core adds to a game: Archipelago's own text, or pallago's override (SMZ3's title and text).
+const GAME_INFO: Record<string, { title?: string; description: string }> = {
+  "A Link to the Past": { description: "The Legend of Zelda: A Link to the Past is an action/adventure game. Take on the role of Link, a boy who is destined to save the land of Hyrule." },
+  "Pokemon Emerald": { description: "Pokémon Emerald is the definitive Gen III Pokémon game and one of the most beloved in the franchise. Catch, train, and battle Pokémon, explore the Hoenn region and become the Pokémon champion!" },
+  "Super Metroid": { description: "Super Metroid is the 2D action-adventure game in which Samus Aran explores the planet Zebes. This version randomizes item locations, the skills you need, and even the connections between the main areas." },
+  "SMZ3": { title: "Super Metroid & A Link to the Past Crossover", description: "Joins Super Metroid and A Link to the Past into one game, with doors leading between them and both games' items shuffled together. It needs both ROMs." },
+  "Factorio": { description: "Factorio is a game about automation. You play as an engineer who has crash landed on the planet Nauvis. Build a factory, research new technologies, and become more efficient in your quest to build a rocket and return home." },
+  "Hollow Knight": { description: "Beneath the fading town of Dirtmouth sleeps a vast, ancient kingdom. As the enigmatic Knight, you'll traverse the depths, unravel its mysteries and conquer its evils." },
+};
 
 // library-frontend: the console each game runs on, by the ROM's ending; any other name is "other".
 const PLATFORM_OF: Record<string, Platform> = {
@@ -1522,7 +1534,7 @@ function longGames(): LibraryGame[] {
     const name = `${words[i % words.length]} ${n}`;
     const rom: LibraryFile | null = n % 7 === 0 ? { path: `/home/player/ROMs/Long/${name}.rom`, entry: null, note: null } : null;
     return {
-      name, checkable: true, rom, playReady: rom !== null, patch: null, patchFileEndings: [`.ap${platforms[i % platforms.length]}`],
+      name, title: name, description: "", checkable: true, rom, playReady: rom !== null, patch: null, patchFileEndings: [`.ap${platforms[i % platforms.length]}`],
       playSupported: n % 7 === 0 || n % 5 === 0, platform: platforms[i % platforms.length],
     };
   });
@@ -1530,7 +1542,9 @@ function longGames(): LibraryGame[] {
 
 // rom-onboarding: mirrors GAMES in desktop/crates/pallago-core/src/play_checklist.rs.
 const ROM_GAMES = new Set(["Pokemon Emerald", "Castlevania - Circle of the Moon", "Mario & Luigi Superstar Saga",
-  "Yu-Gi-Oh! 2006", "Pokemon Red and Blue"]);
+  "Yu-Gi-Oh! 2006", "MegaMan Battle Network 3", "Pokemon Red and Blue", "Links Awakening DX", "Mega Man 2", "Mega Man 3",
+  "Super Metroid", "Super Mario World", "EarthBound", "Lufia II Ancient Cave", "A Link to the Past", "Castlevania 64",
+  "Gauntlet Legends"]);
 // snes-sni: the scenarios whose SNES start (Super Metroid) asks to download SNI; romNoRetroArchNoSni also asks for RetroArch.
 const SNI_SCENARIOS = ["romNoSni", "romSniDownloadFails", "romNoRetroArchNoSni"];
 
@@ -1538,8 +1552,9 @@ const SNI_SCENARIOS = ["romNoSni", "romSniDownloadFails", "romNoRetroArchNoSni"]
  *  `libraryArtFail` (libraryMixed, with no cover art), `libraryLong` (libraryMixed plus 379 more games, 400 in all). */
 function initialLibrary(scenario: string): LibraryView {
   const games: LibraryGame[] = LIBRARY_GAMES.map(([name, ending]) => ({
-    name, checkable: true, rom: null, playReady: false, patch: null, patchFileEndings: [ending],
-    playSupported: name === "Pokemon Emerald",
+    name, title: GAME_INFO[name]?.title ?? name, description: GAME_INFO[name]?.description ?? "",
+    checkable: ending !== "", rom: null, playReady: false, patch: null, patchFileEndings: ending ? [ending] : [],
+    playSupported: false,
     platform: PLATFORM_OF[name] ?? "other",   // library-frontend
   }));
   // rom-onboarding: the games in play_checklist.rs's GAMES table can start, so none says "Not in pallago yet".
@@ -1559,7 +1574,6 @@ function initialLibrary(scenario: string): LibraryView {
     if (game.playReady && scenario === "libraryPlay") game.patch = "/home/player/Downloads/AP_12345_P1_Bridge.apemerald";
   }
   // library-frontend: Red and Blue is playable with no ROM here; Yu-Gi-Oh! 2006 has no checksum, so no file matches.
-  games.find((g) => g.name === "Pokemon Red and Blue")!.playSupported = true;
   games.find((g) => g.name === "Yu-Gi-Oh! 2006")!.checkable = false;
   const unrecognised = scenario === "libraryUnrecognised"
     ? Array.from({ length: 120 }, (_, i) => file(`/Volumes/Backup/Games/Unsorted/Homebrew ${String(i + 1).padStart(3, "0")}.gba`))

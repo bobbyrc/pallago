@@ -5,8 +5,9 @@
   import Icon from "./Icon.svelte";
   import { platformInfo } from "./platforms";
 
-  let { name, platform, load, dim = false, shown = $bindable(false) }: {
-    name: string; platform: Platform; load: (game: string) => Promise<string | null>; dim?: boolean; shown?: boolean;
+  // `name` finds the art; `title` (default: the name) is what the placeholder prints.
+  let { name, title = name, platform, load, dim = false, shown = $bindable(false) }: {
+    name: string; title?: string; platform: Platform; load: (game: string) => Promise<string | null>; dim?: boolean; shown?: boolean;
   } = $props();
   let src = $state<string | null | undefined>(undefined);   // undefined while loading
   const info = $derived(platformInfo(platform));
@@ -21,7 +22,7 @@
       style="background: linear-gradient(160deg, {info.from}, {info.to})">
       <span class="short">{info.short}</span>
       <Icon name={info.icon} size={26} />
-      <span class="title">{name}</span>
+      <span class="title">{title}</span>
     </div>
   {/if}
 </div>

@@ -7,11 +7,13 @@ Run from the Archipelago directory (or with it on PYTHONPATH). Each command prin
           "installed": [{"file": "x.apworld", "game": "...", "error": "..." or null}, ...],
           "world_versions": {"Stardew Valley": "7.4.25", ...}}: "installed" is every .apworld in Archipelago's
           user worlds folder, with why it didn't load ("game" is "" when unknown); "world_versions" is each listed
-          game's world version ("0.0.0" when the world names none).
+          game's world version ("0.0.0" when the world names none), and "descriptions" is each listed game's
+          docstring ("" when none).
   catalog.py roms
       -> {"version": "0.6.9", "games": [{"game", "hashes": [md5, ...], "patch_file_endings": [".aplttp"],
-          "rom_file_ending": ".sfc"}, ...]}: every game Archipelago patches a ROM for, and the base ROM's MD5s
-          ([] when Archipelago can't check it).
+          "rom_file_ending": ".sfc", "description": "..."}, ...]}: every game Archipelago has loaded, except its
+          hidden worlds. "hashes" (the base ROM's MD5s, [] when Archipelago can't check it), "patch_file_endings"
+          and "rom_file_ending" are empty unless Archipelago patches a ROM for the game.
   catalog.py options <game>
       -> {"game": "...", "groups": [{"name": "Game Options", "collapsed": false, "options": [OPTION, ...]}, ...]}
       OPTION = {"key", "name", "description", "type", "default", ...}, where type is one of
@@ -45,13 +47,25 @@ def load_worlds():
     return AutoWorldRegister.world_types
 
 
+def listed_games(worlds) -> list[str]:
+    """The games the Library offers: every world except the hidden ones and the generic and tracker worlds."""
+    return [n for n, w in worlds.items() if not w.hidden and n not in ("Archipelago", "Universal Tracker")]
+
+
+def describe_world(world) -> str:
+    """The world's docstring, cleaned, with every line break turned into a space ("" when it has none)."""
+    return " ".join(cleandoc(world.__doc__ or "").split())
+
+
 def list_games() -> dict:
     from Utils import __version__
     worlds = load_worlds()
-    names = sorted((n for n, w in worlds.items() if not w.hidden), key=str.casefold)
+    names = sorted(listed_games(worlds), key=str.casefold)
     # recipes: each game's world_version ("7.4.25"), which PC game recipes match against.
     versions = {n: worlds[n].world_version.as_simple_string() for n in names}
-    return {"version": __version__, "games": names, "installed": installed_worlds(), "world_versions": versions}
+    descriptions = {n: describe_world(worlds[n]) for n in names}
+    return {"version": __version__, "games": names, "installed": installed_worlds(), "world_versions": versions,
+            "descriptions": descriptions}
 
 
 def manifest_game(path: str) -> str:
@@ -89,21 +103,30 @@ def installed_worlds() -> list[dict]:
 
 
 def list_roms() -> dict:
+    """Every game Archipelago has loaded (hidden worlds such as the generic "Archipelago" and Universal
+    Tracker left out); the ROM fields are filled only for the games Archipelago patches a ROM for."""
     from Utils import __version__
     from worlds.Files import AutoPatchRegister
-    load_worlds()
+    worlds = load_worlds()
     games: dict[str, dict] = {}
+
+    def entry(game: str) -> dict:
+        return games.setdefault(game, {"game": game, "hashes": [], "patch_file_endings": [], "rom_file_ending": "",
+                                       "description": describe_world(worlds[game]) if game in worlds else ""})
+
+    for name in listed_games(worlds):
+        entry(name)
     # file_endings, not patch_types: patch_types keeps one class per game, so Red and Blue would lose Red.
     for ending, patch in sorted(AutoPatchRegister.file_endings.items()):
-        entry = games.setdefault(patch.game, {"game": patch.game, "hashes": [], "patch_file_endings": [],
-                                              "rom_file_ending": getattr(patch, "result_file_ending", "")})
+        game = entry(patch.game)
+        game["rom_file_ending"] = getattr(patch, "result_file_ending", "")
         known = getattr(patch, "hash", None)
         for md5 in [known] if isinstance(known, str) else (known or []):
-            if md5 not in entry["hashes"]:
-                entry["hashes"].append(md5)
-        entry["patch_file_endings"].append(ending)
-    for entry in games.values():
-        entry["hashes"].sort()
+            if md5 not in game["hashes"]:
+                game["hashes"].append(md5)
+        game["patch_file_endings"].append(ending)
+    for game in games.values():
+        game["hashes"].sort()
     return {"version": __version__, "games": sorted(games.values(), key=lambda g: g["game"].casefold())}
 
 

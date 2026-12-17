@@ -9,14 +9,14 @@ export const PLATFORMS: { id: Platform; label: string; short: string; icon: stri
   { id: "gb", label: "Game Boy", short: "GB", icon: "gamepad", from: "#5f6b2a", to: "#3c4517" },
   { id: "gbc", label: "Game Boy Color", short: "GBC", icon: "gamepad", from: "#a0397a", to: "#6e2253" },
   { id: "gba", label: "Game Boy Advance", short: "GBA", icon: "gamepad", from: "#2f63b8", to: "#1d4185" },
-  { id: "other", label: "Other", short: "Other", icon: "gamepad", from: "#6b6355", to: "#48423a" },
+  { id: "other", label: "Other games", short: "Other", icon: "gamepad", from: "#6b6355", to: "#48423a" },
 ];
 export const platformInfo = (id: Platform) => PLATFORMS.find((p) => p.id === id) ?? PLATFORMS[PLATFORMS.length - 1];
 
 /** A card's or the drawer's status pill: `ready` is the accent colour, `needs` a call to action, `off` dimmed. */
 export type Status = { kind: "ready" | "needs" | "off"; text: string };
 /** One card: a ROM game (`rom`) or a PC game (`recipe`). */
-export type Entry = { key: string; name: string; platform: Platform; status: Status; rom?: LibraryGame; recipe?: RecipeGame };
+export type Entry = { key: string; name: string; title: string; description: string; platform: Platform; status: Status; rom?: LibraryGame; recipe?: RecipeGame };
 
 export const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 /** The ROM's own name, then what to add: "in SNES.zip · header removed". */
