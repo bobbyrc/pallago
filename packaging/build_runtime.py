@@ -364,7 +364,7 @@ def build_speedups(dest: Path) -> None:
 def main() -> int:
     pins = dev.read_pins(ROOT / "helper" / "pins.env")
     if sys.argv[1:] == ["--soeclient-only"]:  # evermore: for `mise run dev`, with the dev venv's certifi
-        (cacert,) = (DEV / "venv").glob("**/certifi/cacert.pem")
+        (cacert,) = (DEV / "venv").glob("**/site-packages/certifi/cacert.pem")
         build_soeclient(pins, DEV / "soeclient", cacert)
         return 0
     dev.check_uv(pins)
@@ -420,7 +420,7 @@ def main() -> int:
     for f in sorted((ROOT / "games").glob("*.json")):  # rom-games: beside helper/, where play.py's GAMES_DIR points
         shutil.copy(f, RT / "games")
     # evermore: the CA bundle is the runtime's own certifi; the client must find one to check room certificates.
-    (cacert,) = (RT / "python").glob("**/certifi/cacert.pem")
+    (cacert,) = (RT / "python").glob("**/site-packages/certifi/cacert.pem")
     build_soeclient(pins, RT / "soeclient", cacert)
 
     py = RT / "python" / ("python.exe" if sys.platform == "win32" else "bin/python3.13")
