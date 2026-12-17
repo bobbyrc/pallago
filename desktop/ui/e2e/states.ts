@@ -587,6 +587,16 @@ export const states: State[] = [
       await expect(p.getByRole("button", { name: "Open the tracker" })).toBeEnabled();
     } },
   { name: "no-link-pick", query: "screen=noLink" },
+  // finished-rom: the game list names where each website game's ROM comes from.
+  { name: "no-link-pick-site", query: "screen=noLink&scenario=libraryFinishedRom",
+    reach: (p) => expect(p.getByText("Its ROM comes from finalfantasyrandomizer.com · plays in RetroArch")).toBeVisible() },
+  // finished-rom: a game made on its website: the file to send is the website's settings file, so no save.
+  { name: "no-link-site-settings", query: "screen=noLink&scenario=libraryFinishedRom",
+    reach: async (p) => {
+      await p.locator("label.game", { hasText: "Its ROM comes from finalfantasyrandomizer.com" }).click();
+      await p.getByRole("button", { name: "Next" }).click();
+      await expect(p.getByText("Send your friend the settings file (.yaml) the website gave you, then wait for their link.")).toBeVisible();
+    } },
   { name: "no-link-sent", query: "screen=noLink",
     reach: async (p) => {
       await p.locator("label.game", { hasText: "Stardew Valley" }).click();

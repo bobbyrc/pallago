@@ -65,9 +65,11 @@
   // Each playable choice has a key for its radio: "rom:<name>" or "recipe:<id>".
   const playable = $derived([
     ...(library ?? []).filter((g) => g.playReady).map((g) => ({ key: `rom:${g.name}`, game: g.name, recipe: null as string | null, note: "ROM found · plays in RetroArch", pair: "pair-join" })),
+    // finished-rom: never Ready (the ROM comes from the website), but startable: step 2 asks for the website's files.
+    ...(library ?? []).filter((g) => g.finishedRom && g.playSupported).map((g) => ({ key: `rom:${g.name}`, game: g.name, recipe: null as string | null, note: `Its ROM comes from ${g.finishedRom!.siteName} · plays in RetroArch`, pair: "pair-join" })),
     ...(recipes ?? []).filter((r) => READY.includes(r.status.kind)).map((r) => ({ key: `recipe:${r.id}`, game: r.game, recipe: r.id, note: "Found on this computer", pair: "pair-player-file" })),
   ]);
-  const needsRom = $derived((library ?? []).filter((g) => g.playSupported && !g.playReady));
+  const needsRom = $derived((library ?? []).filter((g) => g.playSupported && !g.playReady && !g.finishedRom));
   const needsInstall = $derived((recipes ?? []).filter((r) => r.status.kind === "notFound"));
   const loading = $derived(library === null || recipes === null);
   const chosen = $derived(playable.find((p) => p.key === selected) ?? null);
@@ -157,7 +159,7 @@
 
   // invited: writes the file for the friend, in Documents unless the player picks another folder.
   async function makeFile() {
-    if (!picked) return;
+    if (!picked || settingsSite) return;  // finished-rom: the website's own settings file is the one to send
     busy = true;
     startError = "";
     try {
@@ -278,12 +280,15 @@
         <p class="small">{site.about}</p>
         <div class="actions">
           <button class="second" onclick={() => void shell.openLink(site.site)}>Open {site.siteName}</button>
-          {#if siteFiles}
+          {#if forFriend}
+            <!-- finished-rom: the file to send the friend is the website's own settings file. -->
+          {:else if siteFiles}
             <button class="second" onclick={chooseSiteFiles}>Choose other files…</button>
           {:else}
             <button class="accent-button" onclick={chooseSiteFiles}>Choose the two files…</button>
           {/if}
         </div>
+        {#if forFriend}<p class="small">Send your friend the settings file (.yaml) the website gave you, then wait for their link.</p>{/if}
         {#if siteFiles}
           <p class="small">Name: {siteFiles.name}</p>
           <p class="small">Game: {fileName(siteFiles.rom)}</p>
@@ -337,7 +342,9 @@
     {#if startError}<p class="small hint" role="alert">{startError}</p>{/if}
     <div class="foot">
       <button class="plain back" onclick={() => (pick ? onDone() : (step = 1))}><Icon name="chevronLeft" size={12} /> Back</button>
-      <button class="accent-button" disabled={!canStart} onclick={start}>{forFriend ? "Make the file" : withFriends ? "Next" : "Start playing"}</button>
+      {#if !(forFriend && settingsSite)}
+        <button class="accent-button" disabled={!canStart} onclick={start}>{forFriend ? "Make the file" : withFriends ? "Next" : "Start playing"}</button>
+      {/if}
     </div>
   {:else if step === 3 && picked}
     <!-- invited: the file is made; the friend setting up the game needs it. -->

@@ -1695,7 +1695,8 @@ function initialLibrary(scenario: string): LibraryView {
     if (game.playReady && scenario === "libraryPlay") game.patch = "/home/player/Downloads/AP_12345_P1_Bridge.apemerald";
   }
   // finished-rom: a website game is ready without a ROM here; its ROM is the one the player makes on the website.
-  for (const g of games) if (g.finishedRom) Object.assign(g, { playSupported: true, playReady: true });
+  // finished-rom: startable, but never Ready: the player makes the ROM on the website.
+  for (const g of games) if (g.finishedRom) Object.assign(g, { playSupported: true, playReady: false });
   // smz3: built from the two ROMs above; ready, with pallago's built ROM, once both are found.
   const smz3 = games.find((g) => g.name === "SMZ3")!;
   smz3.parts = [

@@ -5,6 +5,7 @@ import KeysOption from "../src/lib/KeysOption.svelte";
 import { Fake } from "../src/lib/fake/fake";
 // runfix-progress:
 import Starting from "../src/screens/Starting.svelte";
+import PlayAlone from "../src/screens/PlayAlone.svelte";
 import type { Backend, PallagoEvent, SavedGame, Shell, StartView, StepState } from "../src/lib/api";
 
 // polish: "reduce motion" on, as the screenshots run.
@@ -1082,6 +1083,32 @@ describe("Library community games", () => {
 
 // finished-rom: a ROM game the player makes on a website, from the drawer to the settings files and the checklist.
 describe("Finished ROM games", () => {
+  it("never says Ready, since the player still makes the ROM on the website, and stays pickable", async () => {
+    start("libraryFinishedRom");
+    const card = await button(/^Final Fantasy(?! Mystic)/);
+    expect(within(card).getByText("Needs ROM")).toBeTruthy();
+    expect(within(card).queryByText("Ready")).toBeNull();
+    cleanup();
+    const solo = new Fake({ scenario: "libraryFinishedRom", delayMs: 0, now: () => 0 });
+    fakes.push(solo);
+    render(PlayAlone, { backend: solo.backend, shell: solo.shell, onDone: () => {}, onStarted: () => {}, onLibrary: () => {} });
+    expect(await screen.findByText("Its ROM comes from finalfantasyrandomizer.com · plays in RetroArch")).toBeTruthy();
+    expect(screen.queryByText(/Final Fantasy.*Needs its ROM/)).toBeNull();
+  });
+
+  it("making a file for a friend: a settings-first game points to the website's file and offers no save", async () => {
+    const fake = new Fake({ scenario: "libraryFinishedRom", delayMs: 0, now: () => 0 });
+    fakes.push(fake);
+    render(PlayAlone, { backend: fake.backend, shell: fake.shell, forFriend: true, onDone: () => {}, onStarted: () => {}, onLibrary: () => {} });
+    await fireEvent.click(await screen.findByText("Final Fantasy", { exact: true }));
+    await fireEvent.click(await button("Next"));
+    expect(await screen.findByText("Send your friend the settings file (.yaml) the website gave you, then wait for their link.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open finalfantasyrandomizer.com" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Make the file" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Choose the two files…" })).toBeNull();
+    expect(fake.calls.some((c) => c.method === "savePlayerFile")).toBe(false);
+  });
+
   it("shows the website in the drawer and opens it only on the button", async () => {
     const fake = start("libraryFinishedRom");
     await fireEvent.click(await button(/^Final Fantasy(?! Mystic)/));

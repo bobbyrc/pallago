@@ -924,14 +924,15 @@ pub fn view(
                 })
                 .collect();
             let play_supported = supported_game(&game.game, os).is_some();
-            // finished-rom: the website makes the ROM, so the game needs none in the player's folders.
+            // finished-rom: the player makes the ROM on the website, so the game is never Ready here; the
+            // screens start it from `finished_rom` instead.
             let finished_rom = game_files::site_step(&game.game);
             LibraryGame {
                 name: game.game.clone(),
                 title,
                 description,
                 checkable: !game.hashes.is_empty(),
-                play_ready: play_supported && (finished_rom.is_some() || rom.is_some()),
+                play_ready: play_supported && finished_rom.is_none() && rom.is_some(),
                 play_supported,
                 rom,
                 finished_rom,
@@ -1570,9 +1571,8 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    // finished-rom: a game its website finishes is ready without a ROM in the player's folders.
     #[test]
-    fn a_finished_rom_game_is_ready_without_a_rom() {
+    fn a_finished_rom_game_is_never_ready_since_its_rom_comes_from_a_website() {
         let state = LibraryState {
             games: Some(vec![game("Final Fantasy", ".nes", &[])]),
             ..Default::default()
@@ -1589,7 +1589,8 @@ mod tests {
         let [fantasy] = &view.games[..] else {
             panic!("{view:?}")
         };
-        assert!(fantasy.play_supported && fantasy.play_ready);
+        // finished-rom: the player still makes the ROM on the website, so the Library must not say Ready.
+        assert!(fantasy.play_supported && !fantasy.play_ready);
         assert_eq!(fantasy.rom, None);
         assert_eq!(
             fantasy.finished_rom.as_ref().map(|s| s.site_name.as_str()),

@@ -1124,6 +1124,47 @@ class FinishedRomTest(unittest.TestCase):
             with self.subTest(game=name, case=cases.index((name, edit))):
                 self.assertIsNotNone(play.game_file_problem(self.broken(name, edit)))
 
+    def apmq_patch(self, romname: str) -> str:
+        """A .apmq as Archipelago writes it: its manifest and setup.yaml with the ROM's name."""
+        path = os.path.join(self.tmp.name, "AP_1_P1_Bridge.apmq")
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("archipelago.json", json.dumps({"game": "Final Fantasy Mystic Quest", "player_name": "Bridge"}))
+            z.writestr("setup.yaml", f"romname: {romname}\n")
+        return path
+
+    # finished-rom: the app checks a chosen ROM with `play.py rom <patch> <rom>`; this is that path, end to end.
+    def test_rom_command_checks_a_mystic_quest_rom_against_its_patch(self):
+        patch = self.apmq_patch("MQ-SEED-0001")
+        code, reply = self.run_main("rom", patch, self.file("right.sfc", mq_rom("MQ-SEED-0001")))
+        self.assertEqual((code, reply), (0, {"ok": True}))
+        code, reply = self.run_main("rom", patch, self.file("other.sfc", mq_rom("MQ-SEED-0002")))
+        self.assertEqual((code, reply), (1, {"error": "That ROM was made from a different game's file. "
+                                                     "Make it again from this game's file."}))
+
+    def test_patch_value_refuses_an_entry_over_its_limit(self):
+        path = os.path.join(self.tmp.name, "big.apmq")
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("setup.yaml", "romname: x\n" + "#" * (play.PATCH_ENTRY_LIMIT + 1))
+        self.assertIsNone(play.patch_value(path, "setup.yaml", "romname"))
+
+    def test_site_files_refuses_deeply_nested_yaml(self):
+        nested = "a: " + "[" * 5000 + "]" * 5000 + "\n"
+        code, reply = self.run_main("site-files", "Final Fantasy", self.file("ff.nes", ff_rom()), self.file("deep.yaml", nested))
+        self.assertEqual((code, reply), (1, {"error": "That isn't a settings file from finalfantasyrandomizer.com."}))
+
+    def test_read_rom_refuses_a_rom_over_the_limit(self):
+        manifest = {"game": "Pokemon Emerald", "player_name": "Bridge", "base_checksums": [], "result_file_ending": ".gba"}
+        big = self.file("big.gba", b"")
+        with open(big, "wb") as f:
+            f.truncate(play.ANY_ROM_LIMIT + 1)
+        zipped = os.path.join(self.tmp.name, "big.zip")
+        with zipfile.ZipFile(zipped, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("big.gba", bytes(play.ANY_ROM_LIMIT + 1))
+        for rom in (big, zipped):
+            with self.subTest(rom=os.path.basename(rom)), self.assertRaises(play.PlayError) as caught:
+                play.read_rom(manifest, rom)
+            self.assertEqual(str(caught.exception), "That file is too big to be a Pokemon Emerald ROM.")
+
     def test_check_names_the_rom(self):
         self.assertEqual(play.check_finished("Final Fantasy", ff_rom(), None), "Bridge")
 

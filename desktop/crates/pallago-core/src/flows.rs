@@ -2066,18 +2066,33 @@ impl App {
                 .get(&site_rom_key(&record.game, &record.name))
                 .cloned()
                 .filter(|rom| Path::new(rom).exists());
-            return remembered.map(PathBuf::from).ok_or_else(|| {
-                let site = game_files::site_step(&record.game);
-                let extension = game_files::find(&record.game)
-                    .and_then(|f| f.finished_rom.as_ref())
-                    .map_or("", |f| f.rom.extension.as_str());
+            let site_name =
+                game_files::site_step(&record.game).map_or_else(String::new, |s| s.site_name);
+            let extension = game_files::find(&record.game)
+                .and_then(|f| f.finished_rom.as_ref())
+                .map_or("", |f| f.rom.extension.as_str());
+            let Some(rom) = remembered.map(PathBuf::from) else {
                 let message = format!(
-                    "Choose your {} ROM from {}: the {extension} file the website gave you with your settings file.",
+                    "Choose your {} ROM from {site_name}: the {extension} file the website gave you with your settings file.",
                     record.game,
-                    site.map_or_else(String::new, |s| s.site_name),
                 );
-                fail(message, StartFix::ChooseFile)
-            });
+                return Err(fail(message, StartFix::ChooseFile));
+            };
+            // Any file can be chosen; only the website's own kind is read, so a zip or another file
+            // gets these words, not the patch reader's.
+            let ending = rom
+                .extension()
+                .map(|e| format!(".{}", e.to_string_lossy().to_lowercase()))
+                .unwrap_or_default();
+            if ending == ".zip" {
+                let message = format!("Unzip it first, then choose the {extension} file inside.");
+                return Err(fail(message, StartFix::ChooseFile));
+            }
+            if ending != extension.to_lowercase() {
+                let message = format!("That isn't a {} ROM from {site_name}.", record.game);
+                return Err(fail(message, StartFix::ChooseFile));
+            }
+            return Ok(rom);
         }
         // invited:
         if record.joined.is_some() {

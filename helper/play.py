@@ -52,6 +52,8 @@ OPTIONAL_KEYS = {"client", "ready_line", "parts", "base", "core_options", "needs
 FINISHED_KEYS = {"site", "made_from", "about", "rom"}
 ROM_KEYS = {"extension", "skip", "title_at", "title", "name_at", "name_length", "original_sizes"}
 ROM_LIMIT = 16 * 1024 * 1024
+ANY_ROM_LIMIT = 64 * 1024 * 1024  # read_rom serves every game: GBA ROMs reach 32 MiB, N64 64 MiB
+PATCH_ENTRY_LIMIT = 64 * 1024  # a patch's small YAML entry, such as Mystic Quest's setup.yaml
 SETTINGS_LIMIT = 1024 * 1024  # the website's settings file is untrusted input; real ones are far smaller
 
 
@@ -163,8 +165,12 @@ def patch_value(patch_file: str, entry: str, key: str):
     """One key of a patch zip's YAML entry; None when the zip, the entry or the key is missing."""
     try:
         with zipfile.ZipFile(patch_file) as z:
-            doc = yaml.safe_load(z.read(entry))
-    except (OSError, KeyError, zipfile.BadZipFile, yaml.YAMLError):
+            if z.getinfo(entry).file_size > PATCH_ENTRY_LIMIT:
+                return None
+            with z.open(entry) as f:
+                raw = f.read(PATCH_ENTRY_LIMIT + 1)  # the declared size can lie
+            doc = None if len(raw) > PATCH_ENTRY_LIMIT else yaml.safe_load(raw)
+    except (OSError, KeyError, zipfile.BadZipFile, yaml.YAMLError, RecursionError):
         return None
     return doc.get(key) if isinstance(doc, dict) else None
 
@@ -281,18 +287,24 @@ def read_rom(manifest: dict, rom: str, patch_file: str | None = None) -> bytes:
     game = manifest["game"]
     finished = rom_games().get(game, {}).get("finished_rom")
     ending = (finished["rom"]["extension"] if finished else manifest["result_file_ending"]).lower()
+    too_big = f"That file is too big to be a {game} ROM."
     try:
         if zipfile.is_zipfile(rom):
             with zipfile.ZipFile(rom) as z:
                 names = [n for n in z.namelist() if not n.startswith("__MACOSX/") and n.lower().endswith(ending)]
                 if len(names) != 1:
                     raise PlayError(f"That zip should hold exactly one {game} ROM ({ending} file).")
-                data = z.read(names[0])
+                if z.getinfo(names[0]).file_size > ANY_ROM_LIMIT:
+                    raise PlayError(too_big)
+                with z.open(names[0]) as f:
+                    data = f.read(ANY_ROM_LIMIT + 1)  # the declared size can lie
         else:
             with open(rom, "rb") as f:
-                data = f.read()
+                data = f.read(ANY_ROM_LIMIT + 1)
     except (OSError, zipfile.BadZipFile) as e:
         raise PlayError(f"Couldn't read that ROM: {e}") from e
+    if len(data) > ANY_ROM_LIMIT:
+        raise PlayError(too_big)
     if finished:
         name = check_finished(game, data, patch_file)
         if finished["made_from"] == "settings" and name != manifest["player_name"]:
@@ -476,7 +488,7 @@ def site_files(game: str, paths: list[str]) -> dict:
         if len(raw) > SETTINGS_LIMIT:
             raise PlayError(not_settings)
         documents = [doc for doc in yaml.safe_load_all(raw.decode("utf-8")) if doc is not None]
-    except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, RecursionError) as e:  # RecursionError: deeply nested YAML
         raise PlayError(not_settings) from e
     if not documents or not all(isinstance(doc, dict) for doc in documents):
         raise PlayError(not_settings)
@@ -798,7 +810,7 @@ def main(argv: list[str]) -> int:
             case ["info", patch_file]:
                 print(json.dumps(read_manifest(patch_file)))
             case ["rom", patch_file, rom]:
-                read_rom(read_manifest(patch_file), rom)
+                read_rom(read_manifest(patch_file), rom, patch_file)
                 print(json.dumps({"ok": True}))
             case ["patch", patch_file, rom, output]:
                 patch(patch_file, rom, output)

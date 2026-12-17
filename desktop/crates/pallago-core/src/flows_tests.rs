@@ -3431,7 +3431,7 @@ async fn a_website_rom_added_to_a_joined_game_starts_without_a_patch() {
 
     assert!(view.done);
     assert_eq!(step_of(&view, StartStep::SetUp).state, StepState::Done);
-    assert!(flow.launcher.play_calls("patch").is_empty(), "pallago never patches a website ROM");
+    assert!(flow.launcher.play_calls("patch").is_empty(), "pallago never patches a ROM the website made");
     assert_eq!(flow.connector.urls().len(), 1, "the tracker joins once");
 }
 
@@ -3461,6 +3461,36 @@ async fn a_website_rom_made_for_another_player_is_refused_by_name() {
         }
     );
     assert_eq!(step_of(&stopped, StartStep::SetUp).fix, Some(StartFix::ChooseFile));
+}
+
+// finished-rom: the Starting screen's "Choose file…" takes any file; a zip or another file gets this row's words.
+#[tokio::test(start_paused = true)]
+async fn a_zip_or_other_file_for_a_website_game_says_what_to_choose() {
+    let dir = temp_dir("flows-ff-zip");
+    let flow = flow_app(&dir, Host::works(), nes_ready(&dir));
+    let app = &flow.app;
+    room_up(&flow, FF_ROOM, 38281);
+    let saved = app
+        .game_join(ROOM_PAGE.into(), "Bridge".into(), "Final Fantasy".into(), None)
+        .await
+        .unwrap();
+    wait_for_start(app, |v| !v.running).await;
+
+    for (file, message) in [
+        ("ff.zip", "Unzip it first, then choose the .nes file inside."),
+        ("ff.txt", "That isn't a Final Fantasy ROM from finalfantasyrandomizer.com."),
+    ] {
+        let path = dir.join(file);
+        fs::write(&path, "x").unwrap();
+        app.game_add_file(saved.id.clone(), path.to_string_lossy().into_owned())
+            .await
+            .unwrap();
+        let stopped = wait_for_start(app, |v| !v.running).await;
+        let set_up = step_of(&stopped, StartStep::SetUp);
+        assert_eq!(set_up.state, StepState::Failed { message: message.into() }, "{file}");
+        assert_eq!(set_up.fix, Some(StartFix::ChooseFile));
+    }
+    assert!(flow.launcher.play_calls("info").is_empty(), "neither file reaches the patch reader");
 }
 
 #[tokio::test(start_paused = true)]
@@ -3545,5 +3575,11 @@ async fn a_mystic_quest_game_waits_for_its_rom_from_the_website() {
     fs::write(&good, "rom").unwrap();
     app.play_choose_rom(good.to_string_lossy().into_owned()).await;
     assert!(app.inner.play_view().unwrap().checklist.iter().any(|item| item.row == crate::api::ChecklistRow::Rom && item.done));
+    // The ROM is checked by `play.py rom <patch> <rom>` against this game's own .apmq, which is what
+    // lets the helper refuse a ROM made from another game's file.
+    let checks = flow.launcher.play_calls("rom");
+    let check = checks.last().unwrap();
+    assert!(check[2].ends_with(".apmq"), "{check:?}");
+    assert_eq!(check[3], good.to_string_lossy());
     assert_eq!(saved.game, "Final Fantasy Mystic Quest");
 }
