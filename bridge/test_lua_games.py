@@ -404,6 +404,7 @@ class OcarinaScenarioTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.reference = run_oot(system=False)
+        cls.clean = run_oot(system=True)
 
     def test_reference_run_delivers_items_and_checks_chests(self):
         ref = self.reference
@@ -414,7 +415,7 @@ class OcarinaScenarioTests(unittest.TestCase):
         self.assertNotIn("frame thrown away", " ".join(ref["lines"]))
 
     def test_system_run_matches_reference(self):
-        ref, sysr = self.reference, run_oot(system=True)
+        ref, sysr = self.reference, self.clean
         ran_to_completion(self, sysr, "system")
         self.assertEqual(sysr["crashes"], [], "client sync task died during a clean run")
         self.assertEqual(sysr["delivered"], ref["delivered"])
@@ -429,8 +430,13 @@ class OcarinaScenarioTests(unittest.TestCase):
         ref = self.reference
         torn = run_oot(system=True, torn=True)
         ran_to_completion(self, torn, "torn")
-        self.assertEqual(sum("frame thrown away" in line for line in torn["lines"]), 1, torn["lines"][-8:])
-        self.assertEqual(sum("Initial Connection Made" in line for line in torn["lines"]), 2,
+        def count(run, text):
+            return sum(text in line for line in run["lines"])
+
+        # Warming up throws frames too (the first frames fetch unlearned pages one by one): the tear adds exactly one.
+        self.assertEqual(count(torn, "frame thrown away"), count(self.clean, "frame thrown away") + 1,
+                         torn["lines"][-8:])
+        self.assertEqual(count(torn, "Initial Connection Made"), count(self.clean, "Initial Connection Made") + 1,
                          "the script was not reloaded after the thrown frame")
         # The thrown frame's request is answered by the reloaded script on the same connection: the client never sees EOF.
         self.assertEqual(torn["crashes"], [], "client sync task died after a thrown frame")

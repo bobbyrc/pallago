@@ -140,14 +140,19 @@ class N64ConsoleTests(unittest.TestCase):
         self.fake.poke(0x1000, data)
         direct = DirectConsole({"RDRAM": bytearray(8 << 20)}, "RDRAM")
         direct.write("RDRAM", 0x1000, data)
-        for addr, n in [(0x1000, 4), (0x1001, 7), (0x13FE, 9), (0x2222, 1000)]:
-            self.assertEqual(self.console.read("RDRAM", addr, n), direct.read("RDRAM", addr, n))
-        self.assertTrue(self.console.end_tick())
+        for settled in (False, True):  # the first frame fetches its pages one by one, so it is retried
+            for addr, n in [(0x1000, 4), (0x1001, 7), (0x13FE, 9), (0x2222, 1000)]:
+                self.assertEqual(self.console.read("RDRAM", addr, n), direct.read("RDRAM", addr, n))
+            self.assertEqual(self.console.end_tick(), settled)
         for addr, new in [(0x1002, b"\xaa\xbb\xcc\xdd\xee"), (0x13FF, b"\x01\x02"), (0x2FF0, bytes(range(40)))]:
-            self.console.write("RDRAM", addr, new)
             direct.write("RDRAM", addr, new)
-            self.assertEqual(self.console.read("RDRAM", addr, len(new)), direct.read("RDRAM", addr, len(new)))
-            self.assertTrue(self.console.end_tick())
+            for _ in range(2):  # a write reaching an unlearned page fetches twice, so that frame is retried
+                self.console.write("RDRAM", addr, new)
+                self.assertEqual(self.console.read("RDRAM", addr, len(new)), direct.read("RDRAM", addr, len(new)))
+                if self.console.end_tick():
+                    break
+            else:
+                self.fail(f"the write at {addr:#x} never settled")
         self.assertEqual(self.fake.peek(0x1000, 0x3000), direct.read("RDRAM", 0x1000, 0x3000))
 
     def test_reads_only_frame_sends_no_pause_and_next_frame_batches_learned_pages(self):
@@ -158,6 +163,25 @@ class N64ConsoleTests(unittest.TestCase):
         self.console.read("RDRAM", 0x2000, 4)
         self.assertTrue(self.console.end_tick())
         self.assertEqual(self.fake.log, ["GET_STATUS", "READ_CORE_MEMORY 0 1024", "READ_CORE_MEMORY 2000 1024"])
+
+    def test_frame_that_fetched_twice_is_thrown_away_and_its_retry_fetches_once(self):
+        self.console.read("RDRAM", 0x100, 4)
+        self.console.read("RDRAM", 0x2000, 4)  # a second fetch, answered on a later game frame
+        self.assertFalse(self.console.end_tick())
+        self.fake.log.clear()
+        self.console.read("RDRAM", 0x100, 4)
+        self.console.read("RDRAM", 0x2000, 4)
+        self.assertTrue(self.console.end_tick())
+        self.assertEqual(self.fake.log, ["GET_STATUS", "READ_CORE_MEMORY 0 1024", "READ_CORE_MEMORY 2000 1024"])
+
+    def test_read_after_the_last_write_is_checked_too(self):
+        X, Y = 0x80, 0x90
+        self.fake.on_frame = lambda core: core.__setitem__(self.fake.at(X), (core[self.fake.at(X)] + 1) & 0xFF)
+        self.console.write("RDRAM", Y, b"\x77")
+        self.console.read("RDRAM", X, 1)  # feeds the reply, so it must match the paused game as well
+        self.assertFalse(self.console.end_tick())
+        self.assertEqual(self.fake.peek(Y, 1), b"\x00")
+        self.assertEqual(self.fake.state, "PLAYING")
 
     def test_frame_with_a_write_pauses_writes_and_resumes(self):
         self.console.write("RDRAM", 0x40, b"\x12\x34")

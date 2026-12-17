@@ -30,7 +30,11 @@ from ra_bizhawk_bridge import (RetroArch, RetroArchError, chunks, nes_prg, parse
                                swap_words, swapped_writes)
 
 PAGE = 1024  # bytes per cached page; a page is one READ_CORE_MEMORY
-LEARN_CAP = 256  # pages remembered across frames and refetched together by a frame's first miss
+# Pages remembered across frames and refetched together by a frame's first miss. One batch's replies
+# (about 3 KB each) must fit the UDP receive buffer, which Linux caps near 200 KB.
+# shortcut: a frame touching more pages than this never settles; raise it (and the buffer) if a game needs it.
+LEARN_CAP = 64
+RECV_BUFFER = 4 << 20
 POLLS = 10  # status checks while waiting for a pause or a resume, as in ra_bizhawk_bridge
 PRG = "PRG ROM"
 SYSTEMS = {"connector_oot.lua": "nintendo_64", "connector_tloz.lua": "nes"}
@@ -161,6 +165,10 @@ class RetroArchConsole(Console):
         else:
             raise ValueError(f"no memory map for {system!r}")
         self.ra, self.system = ra, system
+        try:  # RetroArch answers a whole batch before we read any of it
+            ra.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, RECV_BUFFER)
+        except OSError:
+            pass  # the system keeps its own maximum
         self.swap = system == "nintendo_64"  # the N64 core keeps RDRAM words little-endian
         self.loop = asyncio.new_event_loop()
         self.learned: dict[int, None] = {}  # core page -> None, least recently touched first
@@ -172,7 +180,7 @@ class RetroArchConsole(Console):
         self.base: dict[int, bytes] = {}  # core page -> game bytes as fetched
         self.log: list[tuple[str, int, bytes, int]] = []  # (domain, addr, game bytes, seq) per read
         self.writes: list[tuple[str, int, bytes, int]] = []  # (domain, addr, bytes, seq)
-        self.batched = False
+        self.fetches = 0  # sends this frame read memory with; more than one spans game frames
         self.frame_state: str | None = None
 
     def domains(self) -> list[str]:
@@ -223,6 +231,8 @@ class RetroArchConsole(Console):
 
     def end_tick(self) -> bool:
         try:
+            if self.fetches > 1:
+                return False  # read across game frames; the retry finds every page learned and fetches once
             return self._commit() if self.writes else True
         finally:
             self._reset()
@@ -232,10 +242,10 @@ class RetroArchConsole(Console):
 
     def _page(self, key: int) -> None:
         if key not in self.pages:
-            if self.batched:
+            self.fetches += 1
+            if self.fetches > 1:
                 self._fetch([key], status=False)
             else:
-                self.batched = True
                 keys = list(self.learned)
                 if key not in self.learned:
                     keys.append(key)
@@ -280,8 +290,7 @@ class RetroArchConsole(Console):
         if all(self.base[c & ~(PAGE - 1)][c & (PAGE - 1)] == v for c, v in written.items()):
             return True  # the frame wrote only what was already there: no pause, nothing sent
 
-        last = self.writes[-1][3]
-        reads = [r for r in self.log if r[3] < last]
+        reads = self.log  # reads after the last write feed the reply, so they must match the paused game too
         toggled = self.frame_state == "PLAYING"
         if toggled:
             self._send(["PAUSE_TOGGLE"])
