@@ -5,8 +5,8 @@
   import Pill from "./Pill.svelte";
   import type { Status } from "./platforms";
 
-  let { name, platform, status, load, tabindex, onopen, onkey, el = $bindable() }: {
-    name: string; platform: Platform; status: Status;
+  let { name, title, platform, status, load, tabindex, onopen, onkey, el = $bindable() }: {
+    name: string; title: string; platform: Platform; status: Status;
     load: (game: string) => Promise<string | null>;
     tabindex: number; onopen: () => void; onkey: (e: KeyboardEvent) => void;
     el?: HTMLButtonElement;
@@ -14,8 +14,8 @@
 </script>
 
 <button class="game-card" bind:this={el} {tabindex} onclick={onopen} onkeydown={onkey}>
-  <CoverArt {name} {platform} {load} dim={status.kind === "off"} />
-  <span class="name">{name}</span>
+  <CoverArt {name} {title} {platform} {load} dim={status.kind === "off"} />
+  <span class="name">{title}</span>
   <Pill text={status.text} style={status.kind === "ready" ? "accent" : "muted"} />
 </button>
 

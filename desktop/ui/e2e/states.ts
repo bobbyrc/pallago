@@ -22,7 +22,7 @@ const emerald = async (page: Page) => {
 // flows: on the first screen, a game's drawer has Play by myself, which opens its settings with the game picked;
 // then its name (typed here: a new game has no name to start from).
 export const soloStart = async (page: Page, game = "Stardew Valley") => {
-  await page.locator(".game-card", { hasText: game }).first().click();
+  await page.locator(".game-card", { has: page.getByText(game, { exact: true }) }).first().click();
   await page.getByRole("button", { name: "Play by myself" }).click();
   await page.getByLabel("Your name in the game").fill("Ash");
   await page.getByRole("button", { name: "Start playing" }).click();
@@ -251,13 +251,32 @@ export const states: State[] = [
       await expect(p.getByRole("button", { name: "Play a patch file…" })).toBeVisible();
     } },
   { name: "library-detail-zip", query: "screen=home&scenario=libraryMixed",
-    reach: async (p) => { await p.getByRole("button", { name: /^Super Metroid/ }).click(); await expect(p.getByText(/in SNES\.zip · header removed/)).toBeVisible(); } },
+    reach: async (p) => { await p.getByRole("button", { name: /^Super Metroid(?! &)/ }).click(); await expect(p.getByText(/in SNES\.zip · header removed/)).toBeVisible(); } },
+  // game-info: SMZ3 shown by its full name with a description, a game pallago can't set up, and the "Other games" group.
+  { name: "library-detail-smz3", query: "screen=home&scenario=libraryMixed",
+    reach: async (p) => {
+      await p.getByRole("button", { name: /^Super Metroid & A Link to the Past Crossover/ }).click();
+      await expect(p.getByRole("dialog", { name: "Super Metroid & A Link to the Past Crossover" }).getByText(/doors leading between them/)).toBeVisible();
+    } },
+  { name: "library-detail-unsupported", query: "screen=home&scenario=libraryMixed",
+    reach: async (p) => {
+      await p.getByRole("button", { name: /^Hollow Knight/ }).click();
+      const dialog = p.getByRole("dialog", { name: "Hollow Knight" });
+      await expect(dialog.getByText(/pallago can't set this game up yet/)).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "Play by myself" })).toHaveCount(0);
+    } },
+  { name: "library-other-games", query: "screen=home&scenario=libraryMixed",
+    reach: async (p) => {
+      await p.getByRole("navigation", { name: "Platforms" }).getByRole("button", { name: /^Other games/ }).click();
+      await expect(p.getByRole("button", { name: /^Hollow Knight/ })).toBeVisible();
+      await expect(p.getByRole("button", { name: /^Pokemon Emerald/ })).toHaveCount(0);
+    } },
   { name: "library-art-loading", query: "screen=home&scenario=libraryMixed&hold=art",
     reach: (p) => expect(p.getByRole("button", { name: /^Pokemon Emerald/ })).toBeVisible() },
   { name: "library-art-failed", query: "screen=home&scenario=libraryArtFail",
     reach: (p) => expect(p.getByRole("button", { name: /^Pokemon Emerald/ })).toBeVisible() },
   { name: "library-long", query: "screen=home&scenario=libraryLong",
-    reach: async (p) => { await expect(p.locator(".game-card")).toHaveCount(401); await p.locator(".shelves").evaluate((el) => el.scrollTo(0, 3000)); } },
+    reach: async (p) => { await expect(p.locator(".game-card")).toHaveCount(404); await p.locator(".shelves").evaluate((el) => el.scrollTo(0, 3000)); } },
   { name: "library-folders", query: "screen=home&scenario=libraryUnrecognised",
     reach: async (p) => { await p.getByRole("button", { name: /^ROM folders/ }).click(); await p.getByText("and 20 more").scrollIntoViewIfNeeded(); await expect(p.getByText("and 20 more")).toBeVisible(); } },
 

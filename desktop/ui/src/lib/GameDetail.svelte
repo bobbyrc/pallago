@@ -6,7 +6,7 @@
   import { type Entry, fileName, nameOf, platformInfo, suffixOf, where } from "./platforms";
   import type { Pick } from "./routing";
 
-  let { entry, load, onplay, onchoosepatch, onaddfolder, onrecipe, onsolo, onfriends, onchoosefolder, folderError }: {
+  let { entry, load, onplay, onchoosepatch, onaddfolder, onrecipe, onsolo, onfriends, oninvited, onchoosefolder, folderError }: {
     entry: Entry;
     load: (game: string) => Promise<string | null>;
     onplay: (g: LibraryGame) => void;
@@ -16,6 +16,7 @@
     // library-home:
     onsolo: (pick: Pick) => void;
     onfriends: (pick: Pick) => void;
+    oninvited: () => void;
     onchoosefolder: (r: RecipeGame) => void;
     folderError: string;
   } = $props();
@@ -25,9 +26,10 @@
 </script>
 
 <div class="detail">
-  <div class="big"><CoverArt name={entry.name} platform={entry.platform} {load} bind:shown /></div>
+  <div class="big"><CoverArt name={entry.name} title={entry.title} platform={entry.platform} {load} bind:shown /></div>
   {#if shown}<p class="credit">{g ? "Box art: libretro-thumbnails" : "Art: Steam"}</p>{/if}
-  <h2 class="rounded">{entry.name}</h2>
+  <h2 class="rounded">{entry.title}</h2>
+  {#if entry.description}<p class="description">{entry.description}</p>{/if}
   <p class="platform muted">{platformInfo(entry.platform).label}</p>
   <Pill text={entry.status.text} style={entry.status.kind === "ready" ? "accent" : "muted"} />
 
@@ -51,7 +53,8 @@
           </div>
         </details>
       {:else if !g.playSupported}
-        <p>pallago can't start this game yet.</p>
+        <p>pallago can't set this game up yet. You can still join a room for it and track it here.</p>
+        <button class="plain link" onclick={oninvited}>I was invited</button>
       {:else if !g.checkable}
         <p>Archipelago knows no checksum for this game's ROM, so pallago can't tell which file it is.</p>
       {:else}
@@ -98,6 +101,7 @@
   .big { width: 150px; }
   .credit { font-size: 11px; color: var(--muted); }
   .platform { font-size: 12px; }
+  .description { margin: 0; line-height: 1.45; user-select: text; }
   h2 { font-size: 17px; line-height: 1.25; overflow-wrap: anywhere; }
   .next { display: flex; flex-direction: column; align-items: flex-start; align-self: stretch; gap: 8px; line-height: 1.4; }
   .next p { margin: 0; }

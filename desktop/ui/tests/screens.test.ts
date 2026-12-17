@@ -397,7 +397,7 @@ describe("First screen drawer", () => {
     expect(await button("Add a ROM folder…")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Play by myself" })).toBeNull();
     await fireEvent.click(card("A Link to the Past"));
-    expect(await screen.findByText("pallago can't start this game yet.")).toBeTruthy();
+    expect(await screen.findByText("pallago can't set this game up yet. You can still join a room for it and track it here.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Play by myself" })).toBeNull();
   });
 
@@ -497,11 +497,75 @@ describe("Library scan progress", () => {
 describe("Library sources", () => {
   it("names a ROM found in a zip and what was fixed", async () => {
     start("libraryMixed", "home");
-    await fireEvent.click(await button(/^Super Metroid/));
+    await fireEvent.click(await button(/^Super Metroid(?! &)/));
     expect((await screen.findByText("Super Metroid (Japan, USA) (En,Ja).smc")).textContent).toBe("Super Metroid (Japan, USA) (En,Ja).smc");
     expect(screen.getByText("in SNES.zip · header removed")).toBeTruthy();
     await fireEvent.click(await button(/^ROM folders/));
     expect(screen.getByText("Chrono Trigger (Japan).sfc").parentElement!.textContent).toBe("Chrono Trigger (Japan).sfc\u00a0in SNES.zip");
+  });
+});
+
+// game-info: every game's title and description, and the games pallago can't set up.
+describe("Library game info", () => {
+  const card = (name: string) => screen.getByRole("button", { name: new RegExp("^" + name) });
+  const search = async (text: string) => fireEvent.input(await screen.findByRole("searchbox", { name: "Search games" }), { target: { value: text } });
+
+  it("shows SMZ3 by its full name on the card and the placeholder cover, and finds it by either name", async () => {
+    start("libraryMixed", "home");
+    await screen.findByRole("button", { name: /^Pokemon Emerald/ });
+    const smz3 = card("Super Metroid & A Link to the Past Crossover");
+    expect(smz3.querySelector(".name")?.textContent).toBe("Super Metroid & A Link to the Past Crossover");
+    await waitFor(() => expect(smz3.querySelector(".fallback .title")?.textContent).toBe("Super Metroid & A Link to the Past Crossover"));
+    await search("smz3");
+    expect(card("Super Metroid & A Link to the Past Crossover")).toBeTruthy();
+    await search("crossover");
+    expect(card("Super Metroid & A Link to the Past Crossover")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Pokemon Emerald/ })).toBeNull();
+  });
+
+  it("shows the description under the title in the opened view, and none on the cards", async () => {
+    start("libraryMixed", "home");
+    await fireEvent.click(await button(/^Super Metroid & A Link to the Past Crossover/));
+    const dialog = await screen.findByRole("dialog", { name: "Super Metroid & A Link to the Past Crossover" });
+    expect(within(dialog).getByRole("heading", { name: "Super Metroid & A Link to the Past Crossover" })).toBeTruthy();
+    expect(within(dialog).getByText(/doors leading between them.*It needs both ROMs\./).textContent).toContain("both games' items shuffled together");
+    expect(document.querySelectorAll(".game-card .description")).toHaveLength(0);
+  });
+
+  it("shows no description box for a game without one", async () => {
+    start("libraryMixed", "home");
+    await fireEvent.click(await button(/^Mario & Luigi Superstar Saga/));
+    const dialog = await screen.findByRole("dialog", { name: "Mario & Luigi Superstar Saga" });
+    expect(dialog.querySelector(".description")).toBeNull();
+  });
+
+  it("marks a game pallago can't set up, in Other games, and opens it with no play buttons", async () => {
+    start("libraryMixed", "home");
+    await screen.findByRole("button", { name: /^Pokemon Emerald/ });
+    expect(card("Hollow Knight").textContent).toContain("Not supported");
+    const sections = [...document.querySelectorAll("section")].map((s) => s.querySelector("h2")?.textContent);
+    expect(sections.at(-1)).toBe("Other games · 3");
+    const rail = within(screen.getByRole("navigation", { name: "Platforms" })).getAllByRole("button").map((b) => b.textContent);
+    expect(rail.at(-1)).toContain("Other games");
+    await fireEvent.click(card("Hollow Knight"));
+    const dialog = await screen.findByRole("dialog", { name: "Hollow Knight" });
+    expect(within(dialog).getByText(/Beneath the fading town of Dirtmouth/)).toBeTruthy();
+    expect(within(dialog).getByText("pallago can't set this game up yet. You can still join a room for it and track it here.")).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "I was invited" })).toBeTruthy();
+    for (const label of [/Play by myself/, /Play with friends/, /Add a ROM folder/, /Setup details/]) expect(within(dialog).queryByRole("button", { name: label })).toBeNull();
+    expect(within(dialog).queryByText("ROM")).toBeNull();
+  });
+
+  it("counts unsupported games under All but leaves them out of Ready to play and Needs something", async () => {
+    start("libraryPlay", "home");
+    await screen.findByRole("button", { name: /^Pokemon Emerald/ });
+    expect(screen.getByRole("button", { name: /^All games/ }).textContent).toContain("25");
+    await fireEvent.click(screen.getByText("Ready to play", { exact: true }));
+    expect(screen.queryByRole("button", { name: /^Hollow Knight/ })).toBeNull();
+    await fireEvent.click(screen.getByText("Needs something", { exact: true }));
+    expect(screen.queryByRole("button", { name: /^Hollow Knight/ })).toBeNull();
+    await fireEvent.click(screen.getByText("All", { exact: true }));
+    expect(card("Hollow Knight")).toBeTruthy();
   });
 });
 
@@ -519,11 +583,11 @@ describe("Library order", () => {
     expect(names("Game Boy")).toEqual(["Pokemon Red and Blue", "Super Mario Land 2"]);
   });
 
-  it("says Not in pallago yet only for games Play can't start", async () => {
+  it("says Not supported only for games Play can't start", async () => {
     start("", "home");
     await screen.findByRole("button", { name: /^Pokemon Emerald/ });
-    expect(card("A Link to the Past").textContent).toContain("Not in pallago yet");
-    expect(card("Pokemon Emerald").textContent).not.toContain("Not in pallago yet");
+    expect(card("A Link to the Past").textContent).toContain("Not supported");
+    expect(card("Pokemon Emerald").textContent).not.toContain("Not supported");
     expect(card("Pokemon Emerald").textContent).toContain("Needs ROM");
     expect(card("A Link to the Past").querySelectorAll(".pill")).toHaveLength(1);
   });

@@ -1422,14 +1422,22 @@ mod tests {
         let names: Vec<_> = view.games.iter().map(|g| g.name.as_str()).collect();
         assert_eq!(
             names,
-            ["Pokemon Emerald", "SMZ3", "Kirby's Dream Land 3", "Hollow Knight"],
+            [
+                "Pokemon Emerald",
+                "SMZ3",
+                "Kirby's Dream Land 3",
+                "Hollow Knight"
+            ],
             "a game with a recipe is shown by the PC list, not twice"
         );
         let by = |n: &str| view.games.iter().find(|g| g.name == n).unwrap();
         assert_eq!(by("Pokemon Emerald").description, "Catch them all.");
         assert_eq!(by("Pokemon Emerald").title, "Pokemon Emerald");
         // The override wins over the helper's note, and the name stays the identifier.
-        assert_eq!(by("SMZ3").title, "Super Metroid & A Link to the Past Crossover");
+        assert_eq!(
+            by("SMZ3").title,
+            "Super Metroid & A Link to the Past Crossover"
+        );
         assert!(by("SMZ3").description.contains("both ROMs"));
         assert_eq!(by("Hollow Knight").description, "A kingdom.");
         assert!(by("Pokemon Emerald").play_supported);
@@ -1466,9 +1474,11 @@ mod tests {
         fs::write(&old, r#"{"version":"0.6.3","games":[{"game":"Old","hashes":[],"patch_file_endings":[],"rom_file_ending":""}]}"#).unwrap();
         let run: CatalogRun = std::sync::Arc::new(|_args, _input| {
             Box::pin(async {
-                Ok(serde_json::json!({"version": "0.6.3", "games": [emerald()]})
-                    .to_string()
-                    .into_bytes())
+                Ok(
+                    serde_json::json!({"version": "0.6.3", "games": [emerald()]})
+                        .to_string()
+                        .into_bytes(),
+                )
             })
         });
         let fresh = dir.join("cache/roms-2.json");

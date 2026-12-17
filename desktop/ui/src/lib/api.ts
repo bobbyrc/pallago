@@ -315,7 +315,12 @@ export type Platform = "pc" | "nes" | "snes" | "n64" | "gb" | "gbc" | "gba" | "o
 
 /** One game Archipelago patches a ROM for. */
 export interface LibraryGame {
+  /** Archipelago's name for the game: the identifier everywhere. */
   name: string;
+  /** What to show instead of `name`. */
+  title: string;
+  /** A short description of the game; empty when there is none. */
+  description: string;
   /** False when Archipelago knows no checksum for its ROM, so no file can be matched. */
   checkable: boolean;
   /** Where the matched ROM came from; null for no ROM. */
@@ -655,7 +660,14 @@ export type RecipeStatus =
   | { kind: "notFound" } | { kind: "found" } | { kind: "setUpAgain" } | { kind: "ready" }
   | { kind: "mismatch"; message: string } | { kind: "unsupported" };
 
-export interface RecipeGame { id: string; game: string; status: RecipeStatus }
+export interface RecipeGame {
+  id: string; game: string;
+  /** What to show instead of `game`. */
+  title: string;
+  /** A short description of the game; empty when there is none. */
+  description: string;
+  status: RecipeStatus;
+}
 
 export interface RecipeRow { kind: "folder" | "loader" | "mod"; done: boolean; title: string; detail: string }
 

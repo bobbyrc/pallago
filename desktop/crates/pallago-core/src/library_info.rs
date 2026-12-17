@@ -53,15 +53,27 @@ mod tests {
             resolve(&over, "Only Title", "text"),
             ("T".into(), "text".into())
         );
-        assert_eq!(resolve(&over, "Other", "text"), ("Other".into(), "text".into()));
-        assert_eq!(resolve(&over, "Unknown", ""), ("Unknown".into(), String::new()));
+        assert_eq!(
+            resolve(&over, "Other", "text"),
+            ("Other".into(), "text".into())
+        );
+        assert_eq!(
+            resolve(&over, "Unknown", ""),
+            ("Unknown".into(), String::new())
+        );
     }
 
     #[test]
     fn the_bundled_file_parses_and_has_no_empty_parts() {
         for (game, o) in overrides() {
-            assert!(o.title.is_some() || o.description.is_some(), "{game} overrides nothing");
-            assert!(o.description.as_deref().is_none_or(|d| !d.is_empty()), "{game}");
+            assert!(
+                o.title.is_some() || o.description.is_some(),
+                "{game} overrides nothing"
+            );
+            assert!(
+                o.description.as_deref().is_none_or(|d| !d.is_empty()),
+                "{game}"
+            );
         }
     }
 }
