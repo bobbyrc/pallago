@@ -59,6 +59,8 @@ export class Fake {
   private libraryView: LibraryView;
   // community:
   private communityView: CommunityView;
+  // community-library: the whole community list, before 18+ games are filtered out.
+  private listing: ListedWorld[];
   // overlay:
   private overlayView: OverlayView;
   // recipes:
@@ -99,6 +101,13 @@ export class Fake {
     // snes-sni: the SNI scenarios pick Super Metroid, playable with its ROM found, the same way.
     if (SNI_SCENARIOS.includes(this.scenario)) Object.assign(this.libraryView.games.find((g) => g.name === "Super Metroid")!, { playSupported: true, playReady: true, rom: { path: "/home/player/ROMs/SNES/Super Metroid (Japan, USA) (En,Ja).smc", entry: null, note: null } });
     this.communityView = initialCommunity(this.scenario);
+    this.listing = listingFor(this.scenario);
+    // community-library: Archipelago loads installed community games with the rest, so the helper lists them too.
+    for (const w of this.communityView.installed) {
+      if (this.scenario.startsWith("library") && !this.libraryView.games.some((g) => g.name === w.game)) {
+        this.libraryView.games.push({ name: w.game, title: w.game, description: "", checkable: false, rom: null, playReady: false, patch: null, patchFileEndings: [], playSupported: false, platform: "other" });
+      }
+    }
     this.overlayView = initialOverlay(this.scenario);
     this.recipeView = initialRecipe(this.scenario);
     // polish-library: `longNames`, the longest names the library screens show, for their geometry check.
@@ -545,7 +554,7 @@ export class Fake {
         fake.record("community", []);
         if (fake.communityView.list.kind === "loading" && fake.scenario !== "communityOffline") {
           void fake.wait(1, "list").then(() => {
-            fake.communityView = { ...fake.communityView, list: readyList(fake.communityView, fake.now()) };
+            fake.communityView = { ...fake.communityView, list: readyList(fake.communityView, fake.now(), fake.listing) };
             fake.emit({ kind: "community", value: fake.communityView });
           });
         }
@@ -569,20 +578,29 @@ export class Fake {
         fake.record("communityInstall", [id]);
         const listed = fake.communityView.list.kind === "ready" ? fake.communityView.list.worlds.find((w) => w.id === id) : undefined;
         if (!listed) throw new Error("That game isn't on the community list any more. Reload the list.");
+        // community-library: libraryCommunity's Time Rifters download fails.
+        if (fake.scenario.startsWith("libraryCommunity") && id === "timerifters") {
+          fake.communityView = { ...fake.communityView, busy: listed.game };
+          fake.emit({ kind: "community", value: fake.communityView });
+          await fake.wait(1, "install");
+          fake.communityView = { ...fake.communityView, busy: null };
+          fake.emit({ kind: "community", value: fake.communityView });
+          throw new Error(`The download of ${listed.game} failed. Try again later.`);
+        }
         return fake.installWorld({ ...world(listed.game, listed.version), repo: listed.repo, listId: id });
       },
       async communityRemove(path) {
         fake.record("communityRemove", [path]);
         const installed = fake.communityView.installed.filter((w) => w.path !== path);
         fake.communityView = { ...fake.communityView, installed };
-        fake.communityView.list = relist(fake.communityView);
+        fake.communityView.list = relist(fake.communityView, fake.listing);
         fake.emit({ kind: "community", value: fake.communityView });
         return structuredClone(fake.communityView);
       },
       async communityShowAfterDark(on) {
         fake.record("communityShowAfterDark", [on]);
         fake.communityView = { ...fake.communityView, showAfterDark: on };
-        fake.communityView.list = relist(fake.communityView);
+        fake.communityView.list = relist(fake.communityView, fake.listing);
         fake.emit({ kind: "community", value: fake.communityView });
         return structuredClone(fake.communityView);
       },
@@ -1022,7 +1040,7 @@ export class Fake {
     const installed = [...this.communityView.installed.filter((w) => w.game !== added.game), added]
       .sort((a, b) => a.game.localeCompare(b.game));
     this.communityView = { ...this.communityView, busy: null, installed };
-    this.communityView.list = relist(this.communityView);
+    this.communityView.list = relist(this.communityView, this.listing);
     this.emit({ kind: "community", value: this.communityView });
     return structuredClone(this.communityView);
   }
@@ -1597,35 +1615,59 @@ const LISTED: ListedWorld[] = [
   { id: "sburbelago", game: "SBURBelago", description: "Play your AP as a SBURB session, each player only has items for themselves and a single other person in a big circular chain.", authors: ["SephDB"], version: "2.1.0", repo: "SephDB/SBURBelago", size: 4015, installedVersion: null },
   { id: "timerifters", game: "Time Rifters", description: "", authors: ["Time Rifters Archipelago"], version: "1.0.13", repo: "johnny1754/TimeRifters-Archipelago", size: 34_020, installedVersion: null },
 ];
-const AFTER_DARK = new Set(["mgs"]);
+const AFTER_DARK = new Set(["mgs", "velvet"]);
+
+// community-library: libraryCommunity's extra 18+ game, and libraryHuge's 1,200 generated ones.
+const VELVET: ListedWorld = { id: "velvet", game: "Velvet Nights", description: "A late-night dating sim.", authors: ["Rosa"], version: "0.4.0", repo: "rosa/velvet-ap", size: 52_000, installedVersion: null };
+function hugeListing(): ListedWorld[] {
+  const first = ["Crystal", "Shadow", "Iron", "Moon", "Ember", "Frost", "Golden", "Hollow", "Neon", "Silent"];
+  const second = ["Caverns", "Odyssey", "Kingdom", "Drifters", "Garden", "Circuit", "Harbor", "Spire", "Tides", "Outpost"];
+  return Array.from({ length: 1200 }, (_, i) => {
+    const game = `${first[i % 10]} ${second[Math.floor(i / 10) % 10]} ${Math.floor(i / 100) + 1}`;
+    return { id: `gen${i}`, game, description: `A community game, number ${i + 1}.`, authors: ["Generated"], version: "1.0.0", repo: `gen/world-${i}`, size: 40_000 + i, installedVersion: null };
+  });
+}
+/** The community list a scenario starts with. */
+export function listingFor(scenario: string): ListedWorld[] {
+  if (scenario === "libraryHuge") return [...LISTED, ...hugeListing()].sort((a, b) => a.game.localeCompare(b.game));
+  if (scenario.startsWith("libraryCommunity")) return [...LISTED, VELVET];
+  return LISTED;
+}
 
 const world = (game: string, version: string | null): InstalledWorld => ({
   path: `/home/player/.local/share/Pallago/Archipelago/worlds/${game.toLowerCase().replace(/\W+/g, "_")}.apworld`,
-  game, version, repo: null, fromFile: null, update: null, listId: null, error: null,
+  game, name: game, version, repo: null, fromFile: null, update: null, listId: null, error: null,
 });
 
-function readyList(view: CommunityView, nowMs: number): CommunityView["list"] {
-  return { kind: "ready", worlds: listed(view), fetchedAt: Math.floor(nowMs / 1000), stale: false };
+function readyList(view: CommunityView, nowMs: number, all: ListedWorld[]): CommunityView["list"] {
+  return { kind: "ready", worlds: listed(view, all), fetchedAt: Math.floor(nowMs / 1000), stale: false };
 }
 
 /** As the Rust side lists them: 18+ games only when the player asked for them. */
-function listed(view: CommunityView): ListedWorld[] {
-  return LISTED.filter((w) => view.showAfterDark || !AFTER_DARK.has(w.id))
+function listed(view: CommunityView, all: ListedWorld[]): ListedWorld[] {
+  return all.filter((w) => view.showAfterDark || !AFTER_DARK.has(w.id))
     .map((w) => ({ ...w, installedVersion: view.installed.find((i) => i.listId === w.id)?.version ?? null }));
 }
 
-function relist(view: CommunityView): CommunityView["list"] {
+function relist(view: CommunityView, all: ListedWorld[]): CommunityView["list"] {
   for (const w of view.installed) {
-    const newest = LISTED.find((l) => l.id === w.listId);
+    const newest = all.find((l) => l.id === w.listId);
     w.update = newest && newest.version !== w.version ? newest.version : null;
   }
-  return view.list.kind === "ready" ? { ...view.list, worlds: listed(view) } : view.list;
+  return view.list.kind === "ready" ? { ...view.list, worlds: listed(view, all) } : view.list;
 }
 
 /** Scenarios: `community` (nothing installed), `communityUpdate` (one with an update, one from a file),
- *  `communityError` (one Archipelago couldn't load, one set aside), `communityOffline` (the list fails). */
+ *  `communityError` (one Archipelago couldn't load, one set aside), `communityOffline` (the list fails).
+ *  community-library: `libraryCommunity` (libraryMixed, an 18+ game more, one installed with an update, one from a file,
+ *  and Time Rifters' install fails), `libraryCommunityOffline` (the same, the list fails), `libraryHuge` (1,200 more listed). */
 export function initialCommunity(scenario: string): CommunityView {
   const installed: InstalledWorld[] = [];
+  // community-library: one with an update and one from a file, which the helper lists among the official games too.
+  if (scenario.startsWith("libraryCommunity")) {
+    installed.push({ ...world("Celeste 64", "1.2.0"), repo: "PoryGone/Celeste64_AP", listId: "celeste64", update: "1.3.1" });
+    installed.push({ ...world("Hylics 2", "1.0.4"), fromFile: "Hylics2.apworld" });
+  }
   if (scenario === "communityUpdate") {
     installed.push({ ...world("Celeste 64", "1.2.0"), repo: "PoryGone/Celeste64_AP", listId: "celeste64", update: "1.3.1" });
     installed.push({ ...world("Hylics 2", "1.0.4"), fromFile: "Hylics2.apworld" });
@@ -1636,7 +1678,7 @@ export function initialCommunity(scenario: string): CommunityView {
     installed.push({ ...world("broken", null), path: "/home/player/.local/share/Pallago/worlds-disabled/broken.apworld",
       error: "This isn't a valid game file. pallago moved it to /home/player/.local/share/Pallago/worlds-disabled/broken.apworld so your other games still load." });
   }
-  const list: CommunityView["list"] = scenario === "communityOffline"
+  const list: CommunityView["list"] = scenario === "communityOffline" || scenario === "libraryCommunityOffline"
     ? { kind: "failed", message: "Couldn't download the community list. Check your connection and try again." }
     : { kind: "loading" };
   return { installed, list: list, showAfterDark: false, busy: null, checking: false };

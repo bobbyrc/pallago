@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import type { Backend, CommunityView, InstalledWorld, ListedWorld, Shell } from "../lib/api";
   import Icon from "../lib/Icon.svelte";
+  import InstallConfirm, { type Confirm } from "../lib/InstallConfirm.svelte";
   import Pill from "../lib/Pill.svelte";
   import Spinner from "../lib/Spinner.svelte";
   import Tile from "../lib/Tile.svelte";
@@ -19,16 +20,12 @@
     onDone: () => void;     // back to the Library
   } = $props();
 
-  /** What the confirmation names, and what Install then does. */
-  interface Confirm { game: string; version: string | null; from: string; replaces: string | null; install: () => Promise<CommunityView> }
-
   const SHOWN = 100;
   let view = $state<CommunityView>({ installed: [], list: { kind: "loading" }, showAfterDark: false, busy: null, checking: false });
   let seen = false;   // a snapshot event arrived, so the first community() reply is older
   let search = $state("");
   let problem = $state("");
-  let confirm = $state<Confirm | null>(null);
-  let dialog = $state<HTMLDialogElement>();
+  let confirm = $state<Confirm<CommunityView> | null>(null);
 
   onMount(() => {
     const stop = backend.onEvent((e) => { if (e.kind === "community") { seen = true; view = e.value; } });
@@ -36,11 +33,6 @@
     if (file) void askFile(file);
     const stopDrop = shell.onFileDrop((d) => { if (d.kind === "drop" && d.paths[0]) void askFile(d.paths[0]); });
     return () => { stop(); stopDrop(); };
-  });
-
-  $effect(() => {
-    if (confirm && dialog && !dialog.open) dialog.showModal();
-    if (!confirm && dialog?.open) dialog.close();
   });
 
   async function askFile(path: string) {
@@ -201,20 +193,7 @@
   </section>
 </div>
 
-<dialog bind:this={dialog} aria-labelledby="confirm-title" onclose={() => (confirm = null)}>
-  {#if confirm}
-    <h2 id="confirm-title" class="rounded">Install {confirm.game}{confirm.version ? ` ${confirm.version}` : ""}?</h2>
-    <p>{confirm.from}</p>
-    <p>Community games are Python code that runs on this computer with your permissions. Install only games from people you trust.</p>
-    {#if confirm.replaces !== null}
-      <p>{confirm.replaces ? `Replaces version ${confirm.replaces}.` : "Replaces the copy that's installed."}</p>
-    {/if}
-    <div class="buttons">
-      <button class="plain" onclick={() => (confirm = null)}>Cancel</button>
-      <button class="accent-button" onclick={install}>Install</button>
-    </div>
-  {/if}
-</dialog>
+<InstallConfirm {confirm} oncancel={() => (confirm = null)} oninstall={install} />
 
 <style>
   .scroll { flex: 1; padding: 24px 0; display: flex; justify-content: center; align-items: flex-start; }
@@ -257,16 +236,6 @@
   }
   .link { font-size: 12px; color: var(--accent-text); }
   .link:disabled { opacity: 0.45; cursor: default; }
-  dialog {
-    width: 400px; padding: 20px; border: 1px solid var(--separator); border-radius: 12px;
-    background: var(--panel); color: var(--text); display: flex; flex-direction: column; gap: 10px; font-size: 13px;
-    /* polish-library: lift the confirmation dialog off the window */
-    box-shadow: var(--shadow-lift);
-  }
-  dialog:not([open]) { display: none; }
-  dialog::backdrop { background: rgb(0 0 0 / 0.35); }
-  dialog h2 { font-size: 15px; }
-  .buttons { display: flex; justify-content: flex-end; gap: 14px; margin-top: 6px; }
   /* polish-library: rows tint on hover, text buttons underline, Remove warns, the error and dialog arrive. */
   .list > li { transition: background-color var(--dur-base) var(--ease-out); }
   .list > li:hover { background: color-mix(in srgb, var(--c) 5%, transparent); }
@@ -278,8 +247,4 @@
   details summary { transition: color var(--dur-base) var(--ease-out); }
   details summary:hover { color: var(--text); }
   details[open] pre { animation: rise var(--dur-base) var(--ease-out); }
-  dialog[open] { animation: rise var(--dur-base) var(--ease-out); }
-  /* polish-library: app.css's reduce-motion rule doesn't reach ::backdrop, so the fade asks for motion itself. */
-  @media (prefers-reduced-motion: no-preference) { dialog[open]::backdrop { animation: backdrop-in var(--dur-base) var(--ease-out); } }
-  @keyframes backdrop-in { from { opacity: 0; } }
 </style>

@@ -2110,6 +2110,8 @@ impl Inner {
 // community:
 /// Where Pallago moves `.apworld` files that would stop Archipelago loading any game.
 const DISABLED_WORLDS: &str = "worlds-disabled";
+/// How long the community list saved on disk is used before it is downloaded again.
+const INDEX_FRESH: Duration = Duration::from_secs(24 * 60 * 60);
 const NO_ARCHIPELAGO: &str =
     "pallago's copy of Archipelago isn't installed, so it can't add games.";
 
@@ -2170,7 +2172,7 @@ fn community_start(inner: &Arc<Inner>, reload: bool) {
     if load_index {
         let inner = inner.clone();
         tokio::spawn(async move {
-            let index = inner.load_index().await;
+            let index = inner.load_index(reload).await;
             lock(&inner.community).index = Some(index);
             inner.emit_community();
         });
@@ -2327,7 +2329,9 @@ impl Inner {
         Ok(reply.games)
     }
 
-    async fn load_index(&self) -> IndexState {
+    /// The community list: the copy on disk while it is less than a day old (unless `reload`),
+    /// else a fresh download, falling back to that copy, marked stale, when the download fails.
+    async fn load_index(&self, reload: bool) -> IndexState {
         let Some(version) = self.ap_version.clone() else {
             return IndexState::Failed(NO_ARCHIPELAGO.to_string());
         };
@@ -2336,6 +2340,29 @@ impl Inner {
             .join("cache")
             .join("community")
             .join("index.json");
+        let saved = fs::read(&cache)
+            .ok()
+            .and_then(|body| crate::community::releases(&body, &version).ok())
+            .map(|releases| {
+                let modified = fs::metadata(&cache).and_then(|m| m.modified()).ok();
+                (releases, modified)
+            });
+        if let Some((releases, modified)) = saved.as_ref().filter(|_| !reload) {
+            let state = IndexState::Ready {
+                releases: releases.clone(),
+                fetched_at: modified.map_or(0, unix_seconds),
+                stale: false,
+            };
+            let fresh = modified
+                .and_then(|m| m.elapsed().ok())
+                .is_some_and(|age| age < INDEX_FRESH);
+            if fresh {
+                return state;
+            }
+            // Shown at once while a newer one downloads.
+            lock(&self.community).index = Some(state);
+            self.emit_community();
+        }
         let fetched = match self
             .community_fetch
             .get(crate::community::INDEX_URL.to_string())
@@ -2359,15 +2386,10 @@ impl Inner {
                 Err(message) => IndexState::Failed(message),
             };
         }
-        let saved = fs::read(&cache)
-            .ok()
-            .and_then(|body| crate::community::releases(&body, &version).ok());
         match saved {
-            Some(releases) => IndexState::Ready {
+            Some((releases, modified)) => IndexState::Ready {
                 releases,
-                fetched_at: fs::metadata(&cache)
-                    .and_then(|m| m.modified())
-                    .map_or(0, unix_seconds),
+                fetched_at: modified.map_or(0, unix_seconds),
                 stale: true,
             },
             None => IndexState::Failed(
@@ -2483,6 +2505,9 @@ impl Inner {
             }
             installed.push(api::InstalledWorld {
                 path: path.to_string_lossy().into_owned(),
+                name: load
+                    .filter(|l| l.error.is_none() && !l.game.is_empty())
+                    .map(|l| l.game.clone()),
                 game,
                 version,
                 repo,
@@ -2495,6 +2520,7 @@ impl Inner {
         for path in world_files(&self.data_dir.join(DISABLED_WORLDS)) {
             installed.push(api::InstalledWorld {
                 game: stem(&path),
+                name: None,
                 version: None,
                 repo: None,
                 from_file: None,
@@ -4250,6 +4276,15 @@ mod tests {
 
     /// An index with "tiny" at `version`, an 18+ game and an unfinished one.
     fn community_index(fetch: &FakeFetch, version: &str, bytes: &[u8]) {
+        fetch.answer(crate::community::INDEX_URL, 200, index_json(version, bytes));
+        fetch.answer(
+            &format!("https://github.com/o/tiny/releases/download/v{version}/tiny.apworld"),
+            200,
+            bytes.to_vec(),
+        );
+    }
+
+    fn index_json(version: &str, bytes: &[u8]) -> String {
         let entry = |id: &str, version: &str, bytes: &[u8], flags: &[&str]| {
             json!({"world": format!("https://github.com/o/{id}/releases/download/v{version}/{id}.apworld"),
                    "size": bytes.len(), "hash_sha256": crate::community::sha256_hex(bytes),
@@ -4262,12 +4297,96 @@ mod tests {
             entry("shy", "1.0.0", b"shy", &["unready"]),
         ], "meta": {"tiny": {"game": "Tiny", "description": "A tiny game.", "authors": ["Ann"]},
                     "late": {"game": "Late Night"}, "shy": {"game": "Shy"}}});
-        fetch.answer(crate::community::INDEX_URL, 200, index.to_string());
-        fetch.answer(
-            &format!("https://github.com/o/tiny/releases/download/v{version}/tiny.apworld"),
-            200,
-            bytes.to_vec(),
+        index.to_string()
+    }
+
+    /// A helper whose Archipelago is 0.6.9, with its user folder under `dir/data`.
+    fn community_helper(dir: &Path) -> HelperConfig {
+        let mut helper = make_helper(dir);
+        let ap = dir.join("ap");
+        fs::create_dir_all(&ap).unwrap();
+        fs::write(ap.join("Utils.py"), "\n__version__ = \"0.6.9\"\n").unwrap();
+        let user = dir.join("data").join("Archipelago");
+        helper
+            .environment
+            .insert("PYTHONPATH".into(), ap.to_string_lossy().into());
+        helper
+            .environment
+            .insert("PALLAGO_AP_USER_DIR".into(), user.to_string_lossy().into());
+        helper
+    }
+
+    /// The listed version of "tiny" once the list is ready and `wanted` holds for it.
+    async fn tiny_when(app: &App, wanted: impl Fn(&str, bool) -> bool) -> String {
+        for _ in 0..200 {
+            if let api::CommunityList::Ready { worlds, stale, .. } = app.community().await.list {
+                let tiny = worlds.iter().find(|w| w.id == "tiny").unwrap();
+                if wanted(&tiny.version, stale) {
+                    return tiny.version.clone();
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the community list never got there");
+    }
+
+    #[tokio::test]
+    async fn community_list_is_kept_on_disk_and_refreshed_after_a_day() {
+        let index = crate::community::INDEX_URL;
+        let run = |age_hours: u64, online: bool| {
+            let dir = temp_dir("app-community-cache");
+            let cache = dir.join("data").join("cache").join("community");
+            fs::create_dir_all(&cache).unwrap();
+            let file = fs::File::create(cache.join("index.json")).unwrap();
+            use std::io::Write as _;
+            (&file)
+                .write_all(index_json("1.0.0", b"v1").as_bytes())
+                .unwrap();
+            file.set_modified(std::time::SystemTime::now() - Duration::from_secs(age_hours * 3600))
+                .unwrap();
+            let parts = Parts::new(&dir);
+            if online {
+                parts.fetch.answer(index, 200, index_json("2.0.0", b"v2"));
+            } else {
+                parts.fetch.fail(index, FetchError::Offline);
+            }
+            let app = new_app(
+                &dir.join("data"),
+                Some(community_helper(&dir)),
+                &Recorder::new(),
+                &parts,
+            );
+            (dir, parts, app)
+        };
+        let asked = |parts: &Parts| parts.fetch.asked().iter().filter(|u| *u == index).count();
+
+        // A copy less than a day old is shown and not downloaded again.
+        let (dir, parts, app) = run(2, true);
+        assert_eq!(tiny_when(&app, |_, stale| !stale).await, "1.0.0");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(asked(&parts), 0);
+        // Retry downloads it anyway, and saves it.
+        app.community_retry().await;
+        tiny_when(&app, |v, _| v == "2.0.0").await;
+        assert_eq!(asked(&parts), 1);
+        let saved = fs::read_to_string(dir.join("data/cache/community/index.json")).unwrap();
+        assert!(saved.contains("2.0.0"));
+        fs::remove_dir_all(&dir).unwrap();
+
+        // An older copy is replaced by a fresh download.
+        let (dir, parts, app) = run(30, true);
+        assert_eq!(
+            tiny_when(&app, |v, stale| v == "2.0.0" && !stale).await,
+            "2.0.0"
         );
+        assert_eq!(asked(&parts), 1);
+        fs::remove_dir_all(&dir).unwrap();
+
+        // When the download fails, the old copy stays, marked as not refreshed.
+        let (dir, parts, app) = run(30, false);
+        assert_eq!(tiny_when(&app, |_, stale| stale).await, "1.0.0");
+        assert_eq!(asked(&parts), 1);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     async fn ready_list(app: &App) -> Vec<api::ListedWorld> {
@@ -4283,18 +4402,8 @@ mod tests {
     #[tokio::test]
     async fn community_installs_updates_and_removes_worlds() {
         let dir = temp_dir("app-community");
-        let mut helper = make_helper(&dir);
-        let ap = dir.join("ap");
-        fs::create_dir_all(&ap).unwrap();
-        fs::write(ap.join("Utils.py"), "\n__version__ = \"0.6.9\"\n").unwrap();
-        let user = dir.join("data").join("Archipelago");
-        helper
-            .environment
-            .insert("PYTHONPATH".into(), ap.to_string_lossy().into());
-        helper
-            .environment
-            .insert("PALLAGO_AP_USER_DIR".into(), user.to_string_lossy().into());
-        let worlds = user.join("worlds");
+        let helper = community_helper(&dir);
+        let worlds = dir.join("data").join("Archipelago").join("worlds");
         let mut parts = Parts::new(&dir);
         let runs = Arc::new(Mutex::new(0usize));
         let counted = runs.clone();
@@ -4344,6 +4453,12 @@ mod tests {
         assert_eq!(app.catalog_games().await, Ok(vec!["Tiny".to_string()]));
         assert_eq!(app.catalog_games().await, Ok(vec!["Tiny".to_string()]));
         assert!(*lock(&runs) <= before + 1);
+        // Once Archipelago loaded it, the view names the game it loaded as, which the Library
+        // shows as a community game rather than an official one.
+        assert_eq!(
+            app.community().await.installed[0].name.as_deref(),
+            Some("Tiny")
+        );
 
         // A newer version on the list shows as an update; installing it replaces the file.
         let v2 = community_world("tiny", "2.0.0");

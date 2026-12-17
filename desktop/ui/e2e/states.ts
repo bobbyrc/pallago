@@ -34,6 +34,13 @@ export const invitePaste = async (page: Page, link = "https://archipelago.gg/roo
   await page.getByRole("button", { name: "Continue" }).click();
 };
 
+// community-library: the sidebar's sections, and the console menu in the toolbar.
+const section = (page: Page, name: string) => page.getByRole("navigation", { name: "Games" }).getByRole("button", { name: new RegExp("^" + name) }).click();
+const pickConsole = async (page: Page, name: RegExp) => {
+  await page.getByRole("button", { name: /All consoles/ }).click();
+  await page.getByRole("menuitemradio", { name }).click();
+};
+
 const addFiles = async (page: Page) => {
   await page.getByRole("button", { name: "Choose files…" }).click();
   await expect(page.getByText("Mara", { exact: true })).toBeVisible();
@@ -236,7 +243,7 @@ export const states: State[] = [
     reach: async (p) => { await expect(p.getByRole("button", { name: /^Pokemon Emerald/ })).toBeVisible(); await expect(p.getByRole("button", { name: /^Stardew Valley/ })).toBeVisible(); } },
   { name: "library-filtered", query: "screen=home&scenario=libraryMixed",
     reach: async (p) => {
-      await p.getByRole("navigation", { name: "Platforms" }).getByRole("button", { name: /^Game Boy Advance/ }).click();
+      await pickConsole(p, /^Game Boy Advance/);
       await p.getByText("Ready to play", { exact: true }).click();
       await expect(p.getByRole("button", { name: /^Pokemon Emerald/ })).toBeVisible();
       await expect(p.getByRole("button", { name: /^Castlevania - Circle of the Moon/ })).toHaveCount(0);
@@ -267,7 +274,7 @@ export const states: State[] = [
     } },
   { name: "library-other-games", query: "screen=home&scenario=libraryMixed",
     reach: async (p) => {
-      await p.getByRole("navigation", { name: "Platforms" }).getByRole("button", { name: /^Other games/ }).click();
+      await pickConsole(p, /^Other games/);
       await expect(p.getByRole("button", { name: /^Hollow Knight/ })).toBeVisible();
       await expect(p.getByRole("button", { name: /^Pokemon Emerald/ })).toHaveCount(0);
     } },
@@ -276,7 +283,39 @@ export const states: State[] = [
   { name: "library-art-failed", query: "screen=home&scenario=libraryArtFail",
     reach: (p) => expect(p.getByRole("button", { name: /^Pokemon Emerald/ })).toBeVisible() },
   { name: "library-long", query: "screen=home&scenario=libraryLong",
-    reach: async (p) => { await expect(p.locator(".game-card")).toHaveCount(404); await p.locator(".shelves").evaluate((el) => el.scrollTo(0, 3000)); } },
+    reach: async (p) => { await expect(p.locator(".game-card")).toHaveCount(409); await p.locator(".shelves").evaluate((el) => el.scrollTo(0, 3000)); } },
+  // community-library: the sidebar's sections, the console menu, community games opened, and 1,200 of them.
+  { name: "library-installed", query: "screen=home&scenario=libraryCommunity",
+    reach: async (p) => { await section(p, "Installed"); await expect(p.getByRole("button", { name: /^Celeste 64/ })).toBeVisible(); } },
+  { name: "library-official", query: "screen=home&scenario=libraryCommunity",
+    reach: async (p) => { await section(p, "Official games"); await expect(p.getByRole("button", { name: /^Hollow Knight/ })).toBeVisible(); } },
+  { name: "library-community", query: "screen=home&scenario=libraryCommunity",
+    reach: async (p) => { await section(p, "Community games"); await expect(p.getByRole("button", { name: /^A Hat in Time/ })).toBeVisible(); } },
+  { name: "library-console-menu", query: "screen=home&scenario=libraryCommunity",
+    reach: async (p) => {
+      await expect(p.getByRole("button", { name: /^A Hat in Time/ })).toBeVisible();
+      await p.getByRole("button", { name: /All consoles/ }).click();
+      await expect(p.getByRole("menuitemradio", { name: /Other games/ })).toBeVisible();
+    } },
+  { name: "library-community-detail", query: "screen=home&scenario=libraryCommunity",
+    reach: async (p) => {
+      await p.getByRole("button", { name: /^SBURBelago/ }).click();
+      await expect(p.getByRole("dialog", { name: "SBURBelago" }).getByRole("button", { name: "Install" })).toBeVisible();
+    } },
+  { name: "library-community-installed", query: "screen=home&scenario=libraryCommunity",
+    reach: async (p) => {
+      await p.getByRole("button", { name: /^Celeste 64/ }).click();
+      await expect(p.getByRole("dialog", { name: "Celeste 64" }).getByRole("button", { name: "Update to 1.3.1" })).toBeVisible();
+    } },
+  { name: "library-community-failed", query: "screen=home&scenario=libraryCommunityOffline",
+    reach: async (p) => { await section(p, "Community games"); await expect(p.getByRole("button", { name: "Try again" })).toBeVisible(); } },
+  { name: "library-huge", query: "screen=home&scenario=libraryHuge",
+    reach: async (p) => {
+      await expect(p.locator(".game-card")).toHaveCount(1230, { timeout: 5000 });
+      await p.locator(".shelves").evaluate((el) => el.scrollTo(0, 60_000));
+      await p.getByRole("searchbox", { name: "Search games" }).fill("neon harbor");
+      await expect(p.locator(".game-card")).toHaveCount(12, { timeout: 2000 });
+    } },
   { name: "library-folders", query: "screen=home&scenario=libraryUnrecognised",
     reach: async (p) => { await p.getByRole("button", { name: /^ROM folders/ }).click(); await p.getByText("and 20 more").scrollIntoViewIfNeeded(); await expect(p.getByText("and 20 more")).toBeVisible(); } },
 
