@@ -295,7 +295,7 @@ export const states: State[] = [
   { name: "library-art-failed", query: "screen=home&scenario=libraryArtFail",
     reach: (p) => expect(p.getByRole("button", { name: /^Pokemon Emerald/ })).toBeVisible() },
   { name: "library-long", query: "screen=home&scenario=libraryLong",
-    reach: async (p) => { await expect(p.locator(".game-card")).toHaveCount(409); await p.locator(".shelves").evaluate((el) => el.scrollTo(0, 3000)); } },
+    reach: async (p) => { await expect(p.locator(".game-card")).toHaveCount(410); await p.locator(".shelves").evaluate((el) => el.scrollTo(0, 3000)); } },
   // community-library: the sidebar's sections, the console menu, community games opened, and 1,200 of them.
   { name: "library-installed", query: "screen=home&scenario=libraryCommunity",
     reach: async (p) => { await section(p, "Installed"); await expect(p.getByRole("button", { name: /^Celeste 64/ })).toBeVisible(); } },
@@ -326,7 +326,7 @@ export const states: State[] = [
     reach: async (p) => { await section(p, "Community games"); await expect(p.getByRole("button", { name: "Try again" })).toBeVisible(); } },
   { name: "library-huge", query: "screen=home&scenario=libraryHuge",
     reach: async (p) => {
-      await expect(p.locator(".game-card")).toHaveCount(1230, { timeout: 5000 });
+      await expect(p.locator(".game-card")).toHaveCount(1231, { timeout: 5000 });
       await p.locator(".shelves").evaluate((el) => el.scrollTo(0, 60_000));
       await p.getByRole("searchbox", { name: "Search games" }).fill("neon harbor");
       await expect(p.locator(".game-card")).toHaveCount(12, { timeout: 2000 });

@@ -64,6 +64,40 @@ class PlayTest(unittest.TestCase):
         _, info = self.run_main("info", self.patch_file())
         self.assertEqual(info["base_checksums"], ["605b89b67018abcea91e693a4dd25be3"])
 
+    def test_info_fills_what_the_manifest_lacks_from_the_registered_handler(self):
+        # An auto patch (Zillion's .apzl) writes only the game, the player, the server and versions.
+        bare = {"compatible_version": 5, "version": 7, "server": "", "player": 1, "player_name": "Bridge", "game": "Zillion",
+                "patch_file_ending": ".apzl"}
+
+        class Handler:
+            hash = "D4BF9E7BCF9A48DA53785D2AE7BC4270"
+            result_file_ending = ".sms"
+
+        with mock.patch("play.registered_handler", return_value=Handler) as registered:
+            code, info = self.run_main("info", self.patch_file(bare, "AP_1_P1_Bridge.apzl"))
+        self.assertEqual(code, 0)
+        registered.assert_called_once()
+        self.assertEqual(info, {"game": "Zillion", "player_name": "Bridge", "server": "",
+                                "base_checksum": "d4bf9e7bcf9a48da53785d2ae7bc4270",
+                                "base_checksums": ["d4bf9e7bcf9a48da53785d2ae7bc4270"], "result_file_ending": ".sms"})
+
+    def test_info_keeps_the_manifests_own_checksum_and_ending(self):
+        class Handler:
+            hash = ["ffffffffffffffffffffffffffffffff"]
+            result_file_ending = ".bin"
+
+        with mock.patch("play.registered_handler", return_value=Handler) as registered:
+            _, info = self.run_main("info", self.patch_file())
+        registered.assert_not_called()
+        self.assertEqual(info["base_checksums"], ["605b89b67018abcea91e693a4dd25be3"])
+        self.assertEqual(info["result_file_ending"], ".gba")
+
+    def test_info_leaves_them_empty_when_the_handler_has_neither(self):
+        bare = {k: v for k, v in MANIFEST.items() if k not in ("base_checksum", "result_file_ending")}
+        with mock.patch("play.registered_handler", return_value=None):
+            _, info = self.run_main("info", self.patch_file(bare))
+        self.assertEqual((info["base_checksum"], info["base_checksums"], info["result_file_ending"]), ("", [], ""))
+
     def test_info_keeps_the_room_address(self):
         _, info = self.run_main("info", self.patch_file({**MANIFEST, "server": "archipelago.gg:38281"}))
         self.assertEqual(info["server"], "archipelago.gg:38281")
@@ -438,6 +472,15 @@ print(hasattr(Fake, "source_data"))
                 )
                 self.assertEqual(run.stdout.strip().splitlines()[-1], path)
 
+    def test_the_temp_base_takes_the_name_of_the_worlds_default_rom_file(self):
+        # Zillion's patcher reads only a file with exactly its default name, in the folder of the rom_file setting.
+        for game, ending, name in [("Zillion", ".sms", "Zillion (UE) [!].sms"), ("Mega Man 2", ".nes", "Mega Man 2 (USA).nes"),
+                                   ("Mega Man 3", ".nes", "Mega Man 3 (USA).nes")]:
+            with self.subTest(game=game):
+                run = self.run_python("import sys, play\nplay.use_user_dir()\nimport worlds\n"
+                                      "print(play.base_file_name(sys.argv[1], sys.argv[2]))\n", game, ending)
+                self.assertEqual(run.stdout.strip().splitlines()[-1], name)
+
     def test_patch_builds_the_base_from_the_world_and_removes_the_temp_copy(self):
         out = os.path.join(self.tmp.name, "out", "game.nes")
         run = self.run_python(self.PATCH_SCRIPT, out)
@@ -596,13 +639,19 @@ class GameFilesTest(unittest.TestCase):
         (gauntlet,) = [g for g in play.rom_games().values() if g.get("client") == "gauntlet"]
         self.assertEqual(gauntlet["ready_line"], play.GAUNTLET_LINE)
 
+    def test_only_a_plain_file_name_names_the_temp_base(self):
+        self.assertEqual(play.plain_file_name("Zillion (UE) [!].sms", ".sms"), "Zillion (UE) [!].sms")
+        for name in ["", ".", "..", "roms/Zillion.sms", "roms\\Zillion.sms", "/abs/Zillion.sms", None]:
+            with self.subTest(name=name):
+                self.assertEqual(play.plain_file_name(name, ".sms"), "base.sms")
+
     def test_parts_and_bases_come_from_the_files(self):
         self.assertEqual(play.parts(), {"SMZ3": ("worlds.smz3.Rom", [
             ("Super Metroid (Japan, USA)", "sm_options", "SMJUHASH"),
             ("A Link to the Past (Japan 1.0)", "lttp_options", "LTTPJPN10HASH"),
         ])})
         self.assertEqual(sorted(n for n, g in play.rom_games().items() if g.get("base") == "rom_file"),
-                         ["Mega Man 2", "Mega Man 3"])
+                         ["Mega Man 2", "Mega Man 3", "Zillion"])
 
 
 class OwnClientTest(unittest.TestCase):
@@ -636,6 +685,87 @@ class OwnClientTest(unittest.TestCase):
     def test_mmbn3_args_have_no_magpie_flag(self):
         self.assertEqual(play.own_args("MegaMan Battle Network 3", "host:1", "Bridge", {}),
                          ["--nogui", "--connect", "host:1"])
+
+    def test_zillion_args_are_the_plain_ones(self):
+        self.assertEqual(play.own_args("Zillion", "host:1", "Bridge", {"PALLAGO_ROOM_PASSWORD": "pw"}),
+                         ["--nogui", "--connect", "host:1", "--password", "pw"])
+
+    def test_sms_waits_until_retroarch_answers(self):
+        import socket
+        import threading
+        retroarch = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        retroarch.bind(("127.0.0.1", 0))
+        self.addCleanup(retroarch.close)
+        asked = []
+
+        def answer_the_second_question():
+            for _ in range(2):
+                data, sender = retroarch.recvfrom(64)
+                asked.append(data)
+            retroarch.sendto(b"1.22.2\n", sender)
+
+        threading.Thread(target=answer_the_second_question, daemon=True).start()
+        commands = []
+
+        class Context:
+            def command_processor(self, ctx):
+                return lambda raw: commands.append((raw, list(asked)))
+
+        class Loop:
+            def call_soon_threadsafe(self, callback, *args):
+                callback(*args)
+
+        play.send_sms(Context(), Loop(), retroarch.getsockname())
+        self.assertEqual(commands, [("/sms", [b"VERSION", b"VERSION"])])
+
+    def test_zillion_start_waits_for_sms_on_every_os(self):
+        events = []
+
+        class Context:
+            def __init__(self, address, password):
+                events.append(("context", address, password))
+                self.look_for_retroarch = asyncio.Event()
+                self.look_for_retroarch.set()  # what the client does outside Windows
+                self.exit_event = asyncio.Event()
+                self.server_task = None
+
+            def command_processor(self, ctx):
+                def run(raw):
+                    events.append((raw, ctx.look_for_retroarch.is_set()))
+                    ctx.look_for_retroarch.set()  # the client's /sms command
+                return run
+
+            def run_cli(self):
+                events.append("cli")
+
+            async def shutdown(self):
+                events.append("shutdown")
+
+        async def sync_task(ctx):
+            await ctx.look_for_retroarch.wait()
+            events.append("looking")
+            ctx.exit_event.set()
+
+        async def server_loop(ctx):
+            pass
+
+        client = mock.Mock(ZillionContext=Context, zillion_sync_task=sync_task)
+        common = mock.Mock(server_loop=server_loop, get_base_parser=self.base_parser)
+        modules = {"worlds": mock.Mock(), "worlds.zillion": mock.Mock(client=client), "worlds.zillion.client": client,
+                   "CommonClient": common, "Utils": mock.Mock()}
+        with mock.patch.dict(sys.modules, modules), mock.patch("play.wait_for_retroarch") as wait:
+            play.start_zillion(["--nogui", "--connect", "host:1", "--password", "pw"], "game.sms")
+        wait.assert_called_once_with(play.RETROARCH_COMMANDS)
+        self.assertEqual(events, [("context", "host:1", "pw"), "cli", ("/sms", False), "looking", "shutdown"])
+
+    @staticmethod
+    def base_parser():
+        import argparse
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--connect")
+        parser.add_argument("--password")
+        parser.add_argument("--nogui", action="store_true")
+        return parser
 
     def test_marker_relay_prints_the_line_once(self):
         out = io.StringIO()
@@ -715,7 +845,6 @@ class OwnClientsTest(unittest.TestCase):
         "The Legend of Zelda",  # its Lua connector holds game logic nothing here could prove
         # Listed since their worlds' packages are installed; starting their own clients is not built yet.
         "Secret of Evermore",
-        "Zillion",
     }
 
     def rom_games(self) -> set[str]:
@@ -743,6 +872,24 @@ class OwnClientsTest(unittest.TestCase):
             for text in texts:
                 games.update(re.findall(r'^\s*game(?:: str)? = "([^"]+)"', text, re.M))
         return games
+
+    def test_every_game_file_has_a_base_checksum(self):
+        """A patch whose manifest lacks the base checksum gets it from its registered handler (play.read_manifest), so
+        every game in games/ must have one there, or pallago could never match the player's ROM (Zillion's did not)."""
+        self.assertTrue(os.path.isdir(ARCHIPELAGO), f"No Archipelago checkout at {ARCHIPELAGO}; run `mise run setup`.")
+        script = ("import json, sys; sys.path.insert(0, sys.argv[1]); import play, worlds\n"
+                  "from worlds.Files import AutoPatchRegister\n"
+                  "handlers = AutoPatchRegister.patch_types\n"
+                  "print(json.dumps({g: play.checksums_of(getattr(handlers.get(g), 'hash', None)) for g in play.rom_games()}))")
+        with tempfile.TemporaryDirectory() as d:
+            env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+            env.update(SKIP_REQUIREMENTS_UPDATE="1", PYTHONPATH=ARCHIPELAGO, PALLAGO_AP_USER_DIR=d)
+            run = subprocess.run([sys.executable, "-c", script, HELPER], capture_output=True, text=True, env=env,
+                                 cwd=ARCHIPELAGO, timeout=300)
+        self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+        checksums = json.loads(run.stdout.strip().splitlines()[-1])
+        self.assertEqual(set(checksums), set(play.rom_games()))
+        self.assertFalse([g for g, c in checksums.items() if not c], checksums)
 
     def test_every_rom_game_is_startable_or_left_out(self):
         self.assertTrue(os.path.isdir(ARCHIPELAGO), f"No Archipelago checkout at {ARCHIPELAGO}; run `mise run setup`.")

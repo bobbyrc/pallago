@@ -51,6 +51,7 @@ fn system(platform: Platform) -> Option<&'static str> {
         Platform::Gb => Some("Nintendo_-_Game_Boy"),
         Platform::Gbc => Some("Nintendo_-_Game_Boy_Color"),
         Platform::Gba => Some("Nintendo_-_Game_Boy_Advance"),
+        Platform::Sms => Some("Sega_-_Master_System_-_Mark_III"),
         Platform::Pc | Platform::Other => None,
     }
 }
@@ -271,6 +272,12 @@ mod tests {
             Some(SNES_ZELDA)
         );
         assert_eq!(rom_art_url("SMZ3", Platform::Snes), None);
+        assert_eq!(
+            rom_art_url("Zillion", Platform::Sms).as_deref(),
+            Some(
+                "https://raw.githubusercontent.com/libretro-thumbnails/Sega_-_Master_System_-_Mark_III/master/Named_Boxarts/Zillion%20%28USA%2C%20Europe%29%20%28Rev%201%29.png"
+            )
+        );
         assert_eq!(rom_art_url("Not A Game", Platform::Snes), None);
         assert_eq!(rom_art_url("A Link to the Past", Platform::Other), None);
     }

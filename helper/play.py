@@ -29,9 +29,11 @@ import hashlib
 import json
 import logging
 import os
+import socket
 import sys
 import tempfile
 import threading
+import time
 import urllib.parse
 import zipfile
 
@@ -104,18 +106,36 @@ def read_manifest(patch: str) -> dict:
         raise PlayError("This isn't an Archipelago patch file, or it is damaged.")
     if not manifest.get("game") or not manifest.get("player_name"):
         raise PlayError("This patch file doesn't say which game or player it is for.")
-    # base_checksum is a string, or a list when the patch accepts several base ROMs (e.g. cartridge and Advance Collection).
-    raw = manifest.get("base_checksum") or ""
-    checksums = [raw] if isinstance(raw, str) else [c for c in raw if isinstance(c, str)]
-    checksums = [c.lower() for c in checksums if c]
+    checksums = checksums_of(manifest.get("base_checksum"))
+    ending = manifest.get("result_file_ending") or ""
+    # An auto patch (Zillion's) writes neither into its manifest; the handler Archipelago registered for the file has both.
+    if not checksums or not ending:
+        handler = registered_handler(patch)
+        checksums = checksums or checksums_of(getattr(handler, "hash", None))
+        ending = ending or getattr(handler, "result_file_ending", None) or ""
     return {
         "game": manifest["game"],
         "player_name": manifest["player_name"],
         "server": manifest.get("server") or "",
         "base_checksum": checksums[0] if checksums else "",
         "base_checksums": checksums,
-        "result_file_ending": manifest.get("result_file_ending") or "",
+        "result_file_ending": ending,
     }
+
+
+def checksums_of(raw) -> list[str]:
+    """A base checksum is a string, or a list when the patch accepts several base ROMs (e.g. cartridge and Advance
+    Collection); lowercase, empties dropped."""
+    checksums = [raw] if isinstance(raw, str) else [c for c in raw or [] if isinstance(c, str)]
+    return [c.lower() for c in checksums if c]
+
+
+def registered_handler(patch: str):
+    """The patch handler class Archipelago registered for this file's ending, or None."""
+    use_user_dir()
+    import worlds  # noqa: F401  registers every world's patch handler
+    from worlds.Files import AutoPatchRegister
+    return AutoPatchRegister.get_handler(patch)
 
 
 def use_user_dir() -> None:
@@ -160,6 +180,23 @@ def use_rom_file(game: str, path: str):
     return set_rom_file(getattr(settings.get_settings(), AutoWorldRegister.world_types[game].settings_key), path)
 
 
+def base_file_name(game: str, ending: str) -> str:
+    """The name for the temp base ROM: the world's default rom_file name (Zillion's patcher reads only a file with
+    exactly that name), else base<ending>."""
+    import settings
+    from worlds.AutoWorld import AutoWorldRegister
+    group = getattr(settings.get_settings(), AutoWorldRegister.world_types[game].settings_key)
+    default = getattr(type(group), "rom_file", None)
+    return plain_file_name(str(default) if default else None, ending)
+
+
+def plain_file_name(name: str | None, ending: str) -> str:
+    """name when it is a plain file name (no folder, not "." or ".."), else base<ending>."""
+    if not name or name in (".", "..") or "/" in name or "\\" in name:
+        return "base" + ending
+    return name
+
+
 def set_rom_file(group, path: str):
     """Points one settings group's rom_file at path; returns (group, previous value or _UNSET) for restore_rom_file."""
     previous = vars(group).get("rom_file", _UNSET)
@@ -189,7 +226,7 @@ def patch(patch_file: str, rom: str, output: str) -> None:
     # header) build their base themselves, from the world's own rom_file setting.
     if rom_games().get(manifest["game"], {}).get("base") == "rom_file":
         with tempfile.TemporaryDirectory(prefix="pallago-base-") as tmp:
-            base = os.path.join(tmp, "base" + manifest["result_file_ending"])
+            base = os.path.join(tmp, base_file_name(manifest["game"], manifest["result_file_ending"]))
             with open(base, "wb") as f:
                 f.write(rom_bytes)
             group, previous = use_rom_file(manifest["game"], base)
@@ -375,11 +412,63 @@ def start_mmbn3(argv: list[str], rom: str) -> None:
     asyncio.run(main())
 
 
+RETROARCH_COMMANDS = ("127.0.0.1", 55355)  # pallago's RetroArch command port, NETWORK_CONFIG in play_supervisor.rs
+
+
+def wait_for_retroarch(address: tuple[str, int]) -> None:
+    """Returns once RetroArch answers on its command port. A plain socket on purpose: the Windows bug the Zillion
+    client waits out (python/cpython#91227) breaks asyncio's UDP transport, not this."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(1)
+        while True:
+            try:
+                s.sendto(b"VERSION", address)
+                s.recvfrom(64)
+                return
+            except OSError:  # nothing listening yet (Windows reports that as a reset) or no answer in time
+                time.sleep(0.5)
+
+
+def send_sms(ctx, loop, address: tuple[str, int]) -> None:
+    """Types the Zillion client's /sms command for the player, once RetroArch answers."""
+    wait_for_retroarch(address)
+    loop.call_soon_threadsafe(ctx.command_processor(ctx), "/sms")
+
+
+def start_zillion(argv: list[str], rom: str) -> None:
+    # Mirrors worlds/zillion/client.py's main(), minus its patching (pallago already patched) and its print of the
+    # arguments, which hold the room's password.
+    import colorama
+    import Utils
+    Utils.init_logging("ZillionClient")
+    from CommonClient import get_base_parser, server_loop
+    from worlds.zillion.client import ZillionContext, zillion_sync_task
+
+    async def main() -> None:
+        args = get_base_parser().parse_args(argv)
+        ctx = ZillionContext(args.connect, args.password)
+        # The client waits for /sms only on Windows; every OS waits here, and pallago sends it once RetroArch answers.
+        ctx.look_for_retroarch.clear()
+        threading.Thread(target=send_sms, args=(ctx, asyncio.get_running_loop(), RETROARCH_COMMANDS),
+                         daemon=True).start()
+        ctx.server_task = asyncio.create_task(server_loop(ctx), name="ServerLoop")
+        ctx.run_cli()
+        sync_task = asyncio.create_task(zillion_sync_task(ctx))
+        await ctx.exit_event.wait()
+        ctx.server_address = None
+        await sync_task
+        await ctx.shutdown()
+
+    colorama.just_fix_windows_console()
+    asyncio.run(main())
+
+
 # own-clients: how to start each game's own client, by the "client" id in its games/ file.
 OWN_CLIENTS = {
     "ladx": start_ladx,
     "gauntlet": start_gauntlet,
     "mmbn3": start_mmbn3,
+    "zillion": start_zillion,
 }
 
 

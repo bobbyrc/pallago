@@ -1487,6 +1487,7 @@ const LIBRARY_GAMES: [string, string][] = [
   ["Pokemon Emerald", ".apemerald"], ["Pokemon Red and Blue", ".apblue"], ["SMZ3", ".apsmz3"],
   ["Super Mario Land 2", ".apsml2"], ["Super Mario World", ".apsmw"], ["Super Metroid", ".apsm"],
   ["The Legend of Zelda", ".aptloz"], ["Yoshi's Island", ".apyi"], ["Yu-Gi-Oh! 2006", ".apygo06"],
+  ["Zillion", ".apzl"],
   // game-info: games Archipelago has no ROM for, which pallago can't set up: no endings, so they are "Other games".
   ["Factorio", ""], ["Hollow Knight", ""], ["Terraria", ""],
 ];
@@ -1497,6 +1498,7 @@ const GAME_INFO: Record<string, { title?: string; description: string }> = {
   "Pokemon Emerald": { description: "Pokémon Emerald is the definitive Gen III Pokémon game and one of the most beloved in the franchise. Catch, train, and battle Pokémon, explore the Hoenn region and become the Pokémon champion!" },
   "Super Metroid": { description: "Super Metroid is the 2D action-adventure game in which Samus Aran explores the planet Zebes. This version randomizes item locations, the skills you need, and even the connections between the main areas." },
   "SMZ3": { title: "Super Metroid & A Link to the Past Crossover", description: "Joins Super Metroid and A Link to the Past into one game, with doors leading between them and both games' items shuffled together. It needs both ROMs." },
+  "Zillion": { description: "Zillion is a metroidvania style game released in 1987 for the 8-bit Sega Master System. It's based on the anime Zillion (赤い光弾ジリオン, Akai Koudan Zillion)." },
   "Factorio": { description: "Factorio is a game about automation. You play as an engineer who has crash landed on the planet Nauvis. Build a factory, research new technologies, and become more efficient in your quest to build a rocket and return home." },
   "Hollow Knight": { description: "Beneath the fading town of Dirtmouth sleeps a vast, ancient kingdom. As the enigmatic Knight, you'll traverse the depths, unravel its mysteries and conquer its evils." },
 };
@@ -1510,6 +1512,7 @@ const PLATFORM_OF: Record<string, Platform> = {
   "Pokemon Emerald": "gba", "Pokemon Red and Blue": "gb", "SMZ3": "snes",
   "Super Mario Land 2": "gb", "Super Mario World": "snes", "Super Metroid": "snes",
   "The Legend of Zelda": "nes", "Yoshi's Island": "snes", "Yu-Gi-Oh! 2006": "gba",
+  "Zillion": "sms",
 };
 
 // library-frontend: the generated covers' colours and the label printed at their top.
@@ -1521,6 +1524,7 @@ const ART: Partial<Record<Platform, { from: string; to: string; label: string }>
   gb: { from: "#3d4a1f", to: "#9bbc0f", label: "GAME BOY" },
   gbc: { from: "#4a1f5e", to: "#b45fd6", label: "GAME BOY COLOR" },
   gba: { from: "#1f3a5e", to: "#4f8fd6", label: "GAME BOY ADVANCE" },
+  sms: { from: "#3a1f1f", to: "#d64f4f", label: "MASTER SYSTEM" },
 };
 
 // igdb-covers: community and "Other games" titles the prebuilt IGDB list covers; the rest keep the placeholder.

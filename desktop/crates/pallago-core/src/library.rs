@@ -126,6 +126,7 @@ pub fn platform_of(rom_file_ending: &str) -> Platform {
         ".gb" => Platform::Gb,
         ".gbc" => Platform::Gbc,
         ".gba" => Platform::Gba,
+        ".sms" => Platform::Sms,
         _ => Platform::Other,
     }
 }
@@ -991,6 +992,7 @@ mod tests {
         assert_eq!(platform_of(".gb"), Platform::Gb);
         assert_eq!(platform_of(".gbc"), Platform::Gbc);
         assert_eq!(platform_of(".gba"), Platform::Gba);
+        assert_eq!(platform_of(".sms"), Platform::Sms);
         assert_eq!(platform_of(".iso"), Platform::Other);
         assert_eq!(platform_of(""), Platform::Other);
     }
