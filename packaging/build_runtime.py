@@ -11,6 +11,7 @@
 Run it through packaging/build-runtime.sh or packaging/build-runtime.ps1. Standard library only.
 """
 
+import hashlib
 import io
 import os
 import platform
@@ -20,6 +21,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -114,12 +117,79 @@ def strip(root: Path, patterns: list[str]) -> None:
             remove(path)
 
 
+# GitHub serves release assets from github.com, which redirects to one of these.
+DOWNLOAD_HOSTS = {"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
+MAX_ARCHIVE = 200_000_000  # each archive is 20 to 35 MB
+
+
+def sha_key(t: dict) -> str:
+    return "PYTHON_SHA256_" + t["platform"].upper().replace("-", "_")
+
+
+def check_download_url(url: str) -> None:
+    u = urllib.parse.urlsplit(url)
+    if u.scheme != "https" or u.hostname not in DOWNLOAD_HOSTS:
+        sys.exit(f"build_runtime: refusing to download from {url}: not a GitHub release host")
+
+
+class GitHubOnly(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        check_download_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def download(url: str, dest: Path) -> None:
+    check_download_url(url)
+    print(f"Downloading {url}")
+    with urllib.request.build_opener(GitHubOnly).open(url, timeout=60) as r, open(dest, "wb") as out:
+        size = 0
+        while chunk := r.read(1 << 20):
+            size += len(chunk)
+            if size > MAX_ARCHIVE:
+                sys.exit(f"build_runtime: {url} is larger than {MAX_ARCHIVE} bytes")
+            out.write(chunk)
+
+
+def sha256(path: Path) -> str:
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def safe_member(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo:
+    """The data filter refuses names and links that leave dest, but strips a leading slash; refuse that too."""
+    if member.name.startswith(("/", "\\")) or os.path.isabs(member.name):
+        raise tarfile.AbsolutePathError(member)
+    return tarfile.data_filter(member, dest)
+
+
+def install_python(pins: dict, t: dict, stage: Path, downloads: Path, fetch=download) -> None:
+    """Unpacks the pinned python-build-standalone archive into stage/python, after checking its SHA-256. A verified
+    archive stays in downloads, so a rebuild does not fetch it again."""
+    version, release = pins["PYTHON_VERSION"], pins["PYTHON_BUILD"]
+    name = f"cpython-{version}+{release}-{t['platform']}-install_only_stripped.tar.gz"
+    want = pins[sha_key(t)]
+    archive = downloads / name
+    if not (archive.exists() and sha256(archive) == want):
+        downloads.mkdir(parents=True, exist_ok=True)
+        part = archive.with_name(name + ".part")
+        fetch(f"https://github.com/astral-sh/python-build-standalone/releases/download/{release}/"
+              f"{urllib.parse.quote(name)}", part)
+        got = sha256(part)
+        if got != want:
+            part.unlink()
+            sys.exit(f"build_runtime: the Python archive for {t['platform']} has SHA-256 {got}, but helper/pins.env "
+                     f"expects {want} ({sha_key(t)}). Not unpacking it.")
+        part.replace(archive)
+    stage.mkdir(parents=True)
+    with tarfile.open(archive) as tar:
+        tar.extractall(stage, filter=safe_member)
+
+
 def build_python(pins: dict, t: dict, requirements: Path, constraints: list) -> Path:
-    name = f"cpython-{pins['PYTHON_VERSION']}-{t['key']}"
-    run("uv", "python", "install", name, env={**os.environ, "UV_PYTHON_INSTALL_DIR": str(B / "py")})
     stage = B / t["stage"] / "python"
-    stage.parent.mkdir(parents=True)
-    shutil.copytree(B / "py" / name, stage, symlinks=True)
+    install_python(pins, t, stage.parent, B / "downloads")
+    if not stage.is_dir():
+        sys.exit(f"build_runtime: the Python archive for {t['platform']} has no python/ folder")
     strip(stage, t["strip"])
     sp = stage / t["site"]
     run("uv", "pip", "install", "--quiet", "--python-version", "3.13", "--python-platform", t["platform"],
@@ -156,6 +226,7 @@ def build_speedups(dest: Path) -> None:
 
 def main() -> int:
     pins = dev.read_pins(ROOT / "helper" / "pins.env")
+    dev.check_uv(pins)
     run(sys.executable, ROOT / "helper" / "dev.py", "setup")
     plan = targets()
 

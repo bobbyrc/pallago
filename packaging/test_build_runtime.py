@@ -1,7 +1,15 @@
+import hashlib
+import io
+import re
+import tarfile
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import build_runtime
+
+PINS = build_runtime.dev.read_pins(build_runtime.ROOT / "helper" / "pins.env")
 
 COMMIT = "96d9a20f8278cee64bb4db859fbd874e0f332d36"
 
@@ -48,6 +56,128 @@ class RealRequirements(unittest.TestCase):
         built = []
         build_runtime.wheel_git_requirements(self.data, lambda url, commit: built.append(url) or Path("/w.whl").absolute())
         self.assertEqual(built, ["https://github.com/beauxq/zilliandomizer"])
+
+
+def tar_bytes(*members) -> bytes:
+    """members: (name, bytes) for a file, (name, None, target) for a symlink."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, data, *link in members:
+            info = tarfile.TarInfo(name)
+            if link:
+                info.type, info.linkname = tarfile.SYMTYPE, link[0]
+                tar.addfile(info)
+            else:
+                info.size, info.mode = len(data), 0o755
+                tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+MAC_ARM = {"platform": "aarch64-apple-darwin"}
+
+
+class PythonArchive(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, self.tmp)
+        self.good = tar_bytes(("python/bin/python3.13", b"#!fake"), ("python/bin/python3", None, "python3.13"))
+        self.pins = {**PINS, build_runtime.sha_key(MAC_ARM): hashlib.sha256(self.good).hexdigest()}
+        self.fetched = []
+
+    def fetch(self, data):
+        def fetch(url, dest):
+            self.fetched.append(url)
+            dest.write_bytes(data)
+        return fetch
+
+    def install(self, data, dest=None):
+        dest = dest or self.tmp / "stage"
+        build_runtime.install_python(self.pins, MAC_ARM, dest, self.tmp / "downloads", self.fetch(data))
+        return dest
+
+    def test_the_url_is_the_pinned_release_on_github(self):
+        self.install(self.good)
+        self.assertEqual(self.fetched, [
+            f"https://github.com/astral-sh/python-build-standalone/releases/download/{PINS['PYTHON_BUILD']}/"
+            f"cpython-{PINS['PYTHON_VERSION']}%2B{PINS['PYTHON_BUILD']}-aarch64-apple-darwin-install_only_stripped.tar.gz"])
+
+    def test_a_matching_archive_unpacks_keeping_inside_symlinks(self):
+        stage = self.install(self.good)
+        self.assertEqual((stage / "python" / "bin" / "python3.13").read_bytes(), b"#!fake")
+        self.assertEqual((stage / "python" / "bin" / "python3").readlink(), Path("python3.13"))
+
+    def test_a_verified_archive_is_kept_and_not_downloaded_again(self):
+        self.install(self.good)
+        self.install(self.good, self.tmp / "again")
+        self.assertEqual(len(self.fetched), 1)
+
+    def test_a_checksum_mismatch_refuses_before_unpacking(self):
+        bad = tar_bytes(("python/evil", b"x"))
+        with self.assertRaises(SystemExit) as e:
+            self.install(bad)
+        msg = str(e.exception.code)
+        for part in ("aarch64-apple-darwin", self.pins[build_runtime.sha_key(MAC_ARM)], hashlib.sha256(bad).hexdigest()):
+            self.assertIn(part, msg)
+        self.assertFalse((self.tmp / "stage").exists())
+        self.assertEqual(list((self.tmp / "downloads").iterdir()), [])
+
+    def test_entries_outside_the_destination_are_refused(self):
+        for member in (("../escape", b"x"), ("/abs", b"x"), ("python/up", None, "../../out"),
+                       ("python/abs", None, "/etc/passwd")):
+            data = tar_bytes(member)
+            self.pins[build_runtime.sha_key(MAC_ARM)] = hashlib.sha256(data).hexdigest()
+            for old in (self.tmp / "downloads").glob("*"):
+                old.unlink()
+            with self.assertRaises(tarfile.FilterError, msg=member[0]):
+                self.install(data, self.tmp / "s" / member[0].replace("/", "_"))
+        self.assertFalse((self.tmp / "escape").exists())
+        self.assertFalse(Path("/abs").exists())
+
+    def test_only_github_release_hosts_are_followed(self):
+        build_runtime.check_download_url("https://release-assets.githubusercontent.com/x")
+        for url in ("http://github.com/x", "https://example.com/x", "https://github.com.evil.io/x"):
+            with self.assertRaises(SystemExit, msg=url):
+                build_runtime.check_download_url(url)
+
+
+class Pins(unittest.TestCase):
+    def test_every_shipped_target_has_a_checksum(self):
+        for os_name in ("darwin", "win32", "linux"):
+            with mock.patch.object(build_runtime.sys, "platform", os_name), \
+                    mock.patch.object(build_runtime.platform, "machine", return_value="x86_64"):
+                for t in build_runtime.targets():
+                    self.assertRegex(PINS.get(build_runtime.sha_key(t), ""), r"^[0-9a-f]{64}$", t["platform"])
+
+    def test_every_setup_uv_step_the_linux_container_and_mise_use_the_pinned_uv(self):
+        found = 0
+        for wf in sorted((build_runtime.ROOT / ".github" / "workflows").glob("*.yml")):
+            lines = wf.read_text(encoding="utf-8").splitlines()
+            for i, line in enumerate(lines):
+                if "astral-sh/setup-uv@" not in line:
+                    continue
+                found += 1
+                indent, version = len(line) - len(line.lstrip(" -")), None
+                for nxt in lines[i + 1:]:
+                    if nxt.strip() and (len(nxt) - len(nxt.lstrip()) < indent or nxt.lstrip().startswith("- ")):
+                        break
+                    if m := re.match(r'\s*version:\s*"?([^"\s]+)"?\s*$', nxt):
+                        version = m[1]
+                self.assertEqual(version, PINS["UV_VERSION"], f"{wf.name}:{i + 1}")
+        self.assertGreater(found, 0)
+        containerfile = (build_runtime.ROOT / "packaging" / "linux" / "Containerfile").read_text(encoding="utf-8")
+        self.assertIn(f"ghcr.io/astral-sh/uv:{PINS['UV_VERSION']} ", containerfile)
+        mise = (build_runtime.ROOT / "mise.toml").read_text(encoding="utf-8")
+        self.assertIn(f'\nuv = "{PINS['UV_VERSION']}"\n', mise)
+
+    def test_a_different_uv_is_refused_with_how_to_install_the_pinned_one(self):
+        with mock.patch.object(build_runtime.dev.subprocess, "run",
+                               return_value=mock.Mock(stdout="uv 0.0.1 (abc 2020-01-01)\n")):
+            with self.assertRaises(SystemExit) as e:
+                build_runtime.dev.check_uv(PINS)
+        self.assertIn(f"https://astral.sh/uv/{PINS['UV_VERSION']}/install", str(e.exception.code))
+        with mock.patch.object(build_runtime.dev.subprocess, "run",
+                               return_value=mock.Mock(stdout=f"uv {PINS['UV_VERSION']}\n")):
+            build_runtime.dev.check_uv(PINS)
 
 
 if __name__ == "__main__":
