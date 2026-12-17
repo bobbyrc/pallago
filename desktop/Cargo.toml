@@ -7,3 +7,20 @@ edition = "2024"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+# The Library's scan unzips and MD5s gigabytes of ROMs; unoptimized, that took ~10x longer in a
+# debug build. Only the crates on that path, so clean builds stay fast.
+[profile.dev.package.md-5]
+opt-level = 3
+[profile.dev.package.digest]
+opt-level = 3
+[profile.dev.package.block-buffer]
+opt-level = 3
+[profile.dev.package.zip]
+opt-level = 3
+[profile.dev.package.flate2]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.crc32fast]
+opt-level = 3

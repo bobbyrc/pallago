@@ -337,6 +337,9 @@ export interface LibraryView {
   /** The ROM folders the player added, in the order added. */
   folders: string[];
   scanning: boolean;
+  /** Files read so far and files to read in the scan; both 0 when not scanning or before the folders are listed. */
+  scanDone: number;
+  scanTotal: number;
   /** Alphabetical. Empty until the first scan has the game list. */
   games: LibraryGame[];
   /** Why the game list couldn't be had, shown in its place. */

@@ -454,6 +454,17 @@ describe("Library", () => {
   });
 });
 
+describe("Library scan progress", () => {
+  it("says how far the scan is, and keeps the count out of the live announcement", async () => {
+    const fake = new Fake({ scenario: "libraryMixed", hold: "scan", delayMs: 0, now: () => 0 });
+    fakes.push(fake);
+    render(App, { connection: { backend: fake.backend, shell: fake.shell, fake }, screen: "home" });
+    const count = (await screen.findAllByText("412 of 1,904 files"))[0];
+    expect(count.getAttribute("aria-hidden")).toBe("true");
+    expect(count.closest("[aria-live=polite]")?.textContent).toContain("Looking for ROMs…");
+  });
+});
+
 describe("Library sources", () => {
   it("names a ROM found in a zip and what was fixed", async () => {
     start("libraryMixed", "home");

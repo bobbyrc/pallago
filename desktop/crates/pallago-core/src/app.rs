@@ -2013,13 +2013,34 @@ impl Inner {
                         .map(PathBuf::from)
                         .collect();
                     let copies_dir = self.data_dir.join("roms");
-                    let (found, unrecognised) = tokio::task::spawn_blocking(move || {
-                        let scan = library::scan(&folders, &targets);
+                    let cache_file = self.data_dir.join("rom-scan.json");
+                    let (tx, mut progress) = tokio::sync::mpsc::unbounded_channel();
+                    let mut task = tokio::task::spawn_blocking(move || {
+                        let cache = library::ScanCache::load(&cache_file);
+                        let (scan, cache) =
+                            library::scan(&folders, &targets, cache, |done, total| {
+                                if done % library::PROGRESS_EVERY == 0 || done == total {
+                                    let _ = tx.send((done, total));
+                                }
+                            });
+                        if let Err(e) = cache.save(&cache_file) {
+                            eprintln!("pallago: couldn't save the ROM scan cache: {e}");
+                        }
                         let found = library::resolve(scan.found, &targets, &copies_dir);
                         (found, scan.unrecognised)
-                    })
-                    .await
-                    .unwrap_or_default();
+                    });
+                    let (found, unrecognised) = loop {
+                        tokio::select! {
+                            Some((done, total)) = progress.recv() => {
+                                let mut state = lock(&self.library);
+                                state.scan_done = done;
+                                state.scan_total = total;
+                                drop(state);
+                                self.emit_library();
+                            }
+                            result = &mut task => break result.unwrap_or_default(),
+                        }
+                    };
                     self.update_settings(|settings| {
                         library::remember(
                             &mut settings.roms,

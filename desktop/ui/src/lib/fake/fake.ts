@@ -523,10 +523,12 @@ export class Fake {
       async libraryRescan() {
         fake.record("libraryRescan", []);
         if (fake.libraryView.scanning) return;
-        fake.libraryView = { ...fake.libraryView, scanning: true };
+        // hold=scan stops on the scan at 412 of 1,904 files.
+        const scanTotal = fake.hold === "scan" ? 1904 : 0;
+        fake.libraryView = { ...fake.libraryView, scanning: true, scanDone: scanTotal && 412, scanTotal };
         fake.emit({ kind: "library", value: fake.libraryView });
         await fake.wait(1, "scan");
-        fake.libraryView = { ...fake.libraryView, scanning: false };
+        fake.libraryView = { ...fake.libraryView, scanning: false, scanDone: 0, scanTotal: 0 };
         fake.emit({ kind: "library", value: fake.libraryView });
       },
       // library-frontend: hold=art keeps a cover loading; libraryArtFail has none; other platforms and SMZ3 have none.
@@ -1526,7 +1528,7 @@ function initialLibrary(scenario: string): LibraryView {
   }));
   // rom-onboarding: the games in play_checklist.rs's GAMES table can start, so none says "Not in pallago yet".
   for (const g of games) if (ROM_GAMES.has(g.name)) g.playSupported = true;
-  const view: LibraryView = { folders: [], scanning: false, games, error: null, unrecognised: [], unrecognisedCount: 0 };
+  const view: LibraryView = { folders: [], scanning: false, scanDone: 0, scanTotal: 0, games, error: null, unrecognised: [], unrecognisedCount: 0 };
   if (!scenario.startsWith("library")) return view;
   const file = (path: string, entry: string | null = null, note: string | null = null): LibraryFile => ({ path, entry, note });
   const roms: Record<string, LibraryFile> = {
