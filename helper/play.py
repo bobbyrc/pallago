@@ -180,6 +180,23 @@ def use_rom_file(game: str, path: str):
     return set_rom_file(getattr(settings.get_settings(), AutoWorldRegister.world_types[game].settings_key), path)
 
 
+def base_file_name(game: str, ending: str) -> str:
+    """The name for the temp base ROM: the world's default rom_file name (Zillion's patcher reads only a file with
+    exactly that name), else base<ending>."""
+    import settings
+    from worlds.AutoWorld import AutoWorldRegister
+    group = getattr(settings.get_settings(), AutoWorldRegister.world_types[game].settings_key)
+    default = getattr(type(group), "rom_file", None)
+    return plain_file_name(str(default) if default else None, ending)
+
+
+def plain_file_name(name: str | None, ending: str) -> str:
+    """name when it is a plain file name (no folder, not "." or ".."), else base<ending>."""
+    if not name or name in (".", "..") or "/" in name or "\\" in name:
+        return "base" + ending
+    return name
+
+
 def set_rom_file(group, path: str):
     """Points one settings group's rom_file at path; returns (group, previous value or _UNSET) for restore_rom_file."""
     previous = vars(group).get("rom_file", _UNSET)
@@ -209,7 +226,7 @@ def patch(patch_file: str, rom: str, output: str) -> None:
     # header) build their base themselves, from the world's own rom_file setting.
     if rom_games().get(manifest["game"], {}).get("base") == "rom_file":
         with tempfile.TemporaryDirectory(prefix="pallago-base-") as tmp:
-            base = os.path.join(tmp, "base" + manifest["result_file_ending"])
+            base = os.path.join(tmp, base_file_name(manifest["game"], manifest["result_file_ending"]))
             with open(base, "wb") as f:
                 f.write(rom_bytes)
             group, previous = use_rom_file(manifest["game"], base)

@@ -472,6 +472,15 @@ print(hasattr(Fake, "source_data"))
                 )
                 self.assertEqual(run.stdout.strip().splitlines()[-1], path)
 
+    def test_the_temp_base_takes_the_name_of_the_worlds_default_rom_file(self):
+        # Zillion's patcher reads only a file with exactly its default name, in the folder of the rom_file setting.
+        for game, ending, name in [("Zillion", ".sms", "Zillion (UE) [!].sms"), ("Mega Man 2", ".nes", "Mega Man 2 (USA).nes"),
+                                   ("Mega Man 3", ".nes", "Mega Man 3 (USA).nes")]:
+            with self.subTest(game=game):
+                run = self.run_python("import sys, play\nplay.use_user_dir()\nimport worlds\n"
+                                      "print(play.base_file_name(sys.argv[1], sys.argv[2]))\n", game, ending)
+                self.assertEqual(run.stdout.strip().splitlines()[-1], name)
+
     def test_patch_builds_the_base_from_the_world_and_removes_the_temp_copy(self):
         out = os.path.join(self.tmp.name, "out", "game.nes")
         run = self.run_python(self.PATCH_SCRIPT, out)
@@ -629,6 +638,12 @@ class GameFilesTest(unittest.TestCase):
     def test_gauntlets_ready_line_is_the_one_play_py_logs(self):
         (gauntlet,) = [g for g in play.rom_games().values() if g.get("client") == "gauntlet"]
         self.assertEqual(gauntlet["ready_line"], play.GAUNTLET_LINE)
+
+    def test_only_a_plain_file_name_names_the_temp_base(self):
+        self.assertEqual(play.plain_file_name("Zillion (UE) [!].sms", ".sms"), "Zillion (UE) [!].sms")
+        for name in ["", ".", "..", "roms/Zillion.sms", "roms\\Zillion.sms", "/abs/Zillion.sms", None]:
+            with self.subTest(name=name):
+                self.assertEqual(play.plain_file_name(name, ".sms"), "base.sms")
 
     def test_parts_and_bases_come_from_the_files(self):
         self.assertEqual(play.parts(), {"SMZ3": ("worlds.smz3.Rom", [
