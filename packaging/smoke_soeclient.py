@@ -3,8 +3,9 @@
 Usage: <runtime python> packaging/smoke_soeclient.py <path to soeclient>
 Run by packaging/smoke.py with the runtime's own Python, which has `cryptography`. A throwaway CA made here signs two
 certificates for a TLS server on 127.0.0.1: one naming the host the client dials, one naming another host. The client
-must accept the first and refuse the second. The client skips TLS checks for "localhost" and "127.0.0.1", so it dials
-"127.1", the same address written differently. Nothing outside a temp folder is read or trusted.
+must accept the first and refuse the second. The client skips TLS checks for "localhost" and "127.0.0.1" (it compares
+case-sensitively), so it dials "LOCALHOST": the same host for every resolver, but checked. "127.1" would do on macOS and
+Linux, but Windows does not resolve it. Nothing outside a temp folder is read or trusted.
 """
 import datetime
 import shutil
@@ -22,7 +23,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-HOST = "127.1"
+HOST = "LOCALHOST"
 READY = "use /connect"  # the client prints it once its main loop runs
 
 
