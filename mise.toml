@@ -3,6 +3,8 @@
 node = "24"
 # Must match desktop/rust-toolchain.toml.
 rust = "1.100.1"
+# Must match UV_VERSION in helper/pins.env (packaging/test_build_runtime.py checks).
+uv = "0.13.17"
 
 [tasks.setup]
 description = "One-time: clone Archipelago + Universal Tracker and build the helper venv (helper/.dev)"

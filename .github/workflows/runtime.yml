@@ -76,6 +76,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.17"
       - name: Build runtime
         run: packaging/build-runtime.sh
       - name: Smoke test the moved runtime

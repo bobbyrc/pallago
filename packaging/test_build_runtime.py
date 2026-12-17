@@ -148,7 +148,7 @@ class Pins(unittest.TestCase):
                 for t in build_runtime.targets():
                     self.assertRegex(PINS.get(build_runtime.sha_key(t), ""), r"^[0-9a-f]{64}$", t["platform"])
 
-    def test_every_setup_uv_step_and_the_linux_container_use_the_pinned_uv(self):
+    def test_every_setup_uv_step_the_linux_container_and_mise_use_the_pinned_uv(self):
         found = 0
         for wf in sorted((build_runtime.ROOT / ".github" / "workflows").glob("*.yml")):
             lines = wf.read_text(encoding="utf-8").splitlines()
@@ -166,6 +166,8 @@ class Pins(unittest.TestCase):
         self.assertGreater(found, 0)
         containerfile = (build_runtime.ROOT / "packaging" / "linux" / "Containerfile").read_text(encoding="utf-8")
         self.assertIn(f"ghcr.io/astral-sh/uv:{PINS['UV_VERSION']} ", containerfile)
+        mise = (build_runtime.ROOT / "mise.toml").read_text(encoding="utf-8")
+        self.assertIn(f'\nuv = "{PINS['UV_VERSION']}"\n', mise)
 
     def test_a_different_uv_is_refused_with_how_to_install_the_pinned_one(self):
         with mock.patch.object(build_runtime.dev.subprocess, "run",
