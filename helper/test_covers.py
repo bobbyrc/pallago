@@ -172,6 +172,20 @@ class Requests(unittest.TestCase):
         self.assertEqual(igdb.headers[0]["Authorization"], "Bearer tok")
 
 
+class Debug(unittest.TestCase):
+    def test_debug_prints_results_and_the_verdict_but_no_credentials(self):
+        clock = Clock()
+        igdb = FakeIgdb(clock, {"Doom": [game(2, "Doom", "main"), game(3, "Doom", "dlc", kind=1)]})
+        client = covers.Igdb("id", SECRET, igdb, clock=clock, sleep=clock.sleep)
+        out = io.StringIO()
+        covers.debug_search(client, "Doom", out)
+        text = out.getvalue()
+        self.assertIn("'Doom' id=2 game_type=0 cover='main'", text)
+        self.assertIn("2 results; verdict: ('match', 'main')", text)
+        self.assertNotIn(SECRET, text)
+        self.assertNotIn("tok", text)
+
+
 class Running(unittest.TestCase):
     def run_it(self, env, catalog=None, titles=("A", "B")):
         clock = Clock()

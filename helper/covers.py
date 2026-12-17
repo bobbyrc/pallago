@@ -221,6 +221,16 @@ def run(env, titles, overrides, out, igdb, clock=time.monotonic, sleep=time.slee
     return 0
 
 
+def debug_search(igdb, title, out=sys.stdout):
+    """Prints what IGDB's search returns for one title: each result's name, id, game_type and cover image id,
+    and what `choose` makes of them. Never prints a header or the token."""
+    (results,) = igdb.multiquery([f"search {json.dumps(strip_qualifier(title), ensure_ascii=False)}; {FIELDS} limit 25;"])
+    for r in results:
+        print(f"{r.get('name')!r} id={r.get('id')} game_type={r.get('game_type')!r} "
+              f"cover={(r.get('cover') or {}).get('image_id')!r}", file=out)
+    print(f"{len(results)} results; verdict: {choose(title, results)}", file=out)
+
+
 def official_titles_json():
     """`catalog.py roms` from the dev helper: every game the bundled Archipelago has loaded."""
     dev = HELPER / ".dev"
@@ -237,6 +247,15 @@ def official_titles_json():
 
 def main():
     env = os.environ
+    if sys.argv[1:2] == ["--debug"] and len(sys.argv) == 3:
+        if any(not env.get(k) for k in ("IGDB_CLIENT_ID", "IGDB_CLIENT_SECRET")):
+            return run(env, [], {}, OUT, None)
+        try:
+            debug_search(Igdb(env["IGDB_CLIENT_ID"], env["IGDB_CLIENT_SECRET"]), sys.argv[2])
+        except ApiError as e:
+            print(f"IGDB lookup failed: {e}", file=sys.stderr)
+            return 1
+        return 0
     if any(not env.get(k) for k in ("IGDB_CLIENT_ID", "IGDB_CLIENT_SECRET")):   # fail before the slow steps
         return run(env, [], {}, OUT, None)
     with urllib.request.urlopen(INDEX_URL, timeout=60) as reply:
