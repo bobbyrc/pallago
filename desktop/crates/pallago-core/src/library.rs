@@ -1519,6 +1519,7 @@ mod tests {
                 emerald(),
                 smz3,
                 game("The Legend of Zelda", ".sfc", &["bb"]),
+                game("Super Mario Land 2", ".gb", &[]),
                 no_rom("Stardew Valley", "Farm."),
                 no_rom("Hollow Knight", "A kingdom."),
             ]),
@@ -1541,6 +1542,7 @@ mod tests {
                 "Pokemon Emerald",
                 "SMZ3",
                 "The Legend of Zelda",
+                "Super Mario Land 2",
                 "Hollow Knight"
             ],
             "a game with a recipe is shown by the PC list, not twice"
@@ -1561,8 +1563,12 @@ mod tests {
             "smz3: built from two ROMs, then started like any SNES game"
         );
         assert!(
-            !by("The Legend of Zelda").play_supported,
-            "a ROM game pallago can't start"
+            by("The Legend of Zelda").play_supported,
+            "a ROM game with a games/ file is startable"
+        );
+        assert!(
+            !by("Super Mario Land 2").play_supported,
+            "a ROM game with no games/ file pallago can't start"
         );
         assert!(!by("Hollow Knight").play_supported);
         assert_eq!(by("Hollow Knight").platform, Platform::Other);

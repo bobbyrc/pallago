@@ -44,6 +44,12 @@ Optional keys, only where a game needs them:
   `{ "option": "value" }`. They go into a file next to pallago's network config and never into the
   player's RetroArch folders. Gauntlet Legends sets `mupen64plus-CountPerOp`, which its own client
   would otherwise set itself.
+- `patch`, for a game whose patch file Archipelago can't patch itself: `{ "handler", "patch_file_ending",
+  "base_checksums", "result_file_ending" }`. `handler` names pallago's patcher in `PATCHERS` in
+  `play.py` (`oot` for Ocarina of Time). The checksums are the base ROMs' MD5s, and the ending is the
+  patched game's.
+- `connector`, the file name of the Archipelago Lua script (in Archipelago's `data/lua`) that pallago
+  runs in its Lua host beside the game's own client. Only with `"link": "own"`.
 
 Both readers refuse an unknown key, an unknown `format`, `link`, `core` or `base`, and a broken
 `parts`.
@@ -74,5 +80,7 @@ Both readers refuse an unknown key, an unknown `format`, `link`, `core` or `base
   `packaging/soeclient.patch` (see `AGENTS.md`). Archipelago has no Python client for it. The client
   reads the room's seed from the ROM through SNI before it logs in, and prints the ready line then.
 - **Final Fantasy Mystic Quest is left out:** the pinned Archipelago has no patch handler for it.
-- **The Legend of Zelda is left out:** its Lua connector holds game logic nothing here could prove
-  (`docs/superpowers/specs/2026-12-16-own-clients.md`).
+- **Ocarina of Time and The Legend of Zelda run their Archipelago Lua script unchanged** in pallago's Lua
+  host (`bridge/ra_lua_host.py`), not in BizHawk. Ocarina is patched by pallago, because Archipelago
+  registers no patch handler for its `.apz5`. Its patched ROM stays decompressed (64 MiB), so RetroArch
+  loads it as is.

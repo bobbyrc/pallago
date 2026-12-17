@@ -65,19 +65,21 @@ pub const BUNDLED: &[(&str, &str)] = bundled![
     "mega-man-2",
     "mega-man-3",
     "megaman-battle-network-3",
+    "ocarina-of-time",
     "pokemon-emerald",
     "pokemon-red-and-blue",
     "secret-of-evermore",
     "smz3",
     "super-mario-world",
     "super-metroid",
+    "the-legend-of-zelda",
     "yoshis-island",
     "yu-gi-oh-2006",
     "zillion",
 ];
 
-/// One game file. `client`, `ready_line`, `parts` and `base` are read by `helper/play.py`; they are
-/// parsed here only so a mistake in them fails the Rust tests too.
+/// One game file. `client`, `ready_line`, `parts`, `base`, `patch` and `connector` are read by
+/// `helper/play.py`; they are parsed here only so a mistake in them fails the Rust tests too.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GameFile {
@@ -95,6 +97,12 @@ pub struct GameFile {
     pub parts: Option<Parts>,
     #[serde(default)]
     pub base: Option<Base>,
+    /// Patching this game with pallago's own code, for a game Archipelago has no patch handler for.
+    #[serde(default)]
+    pub patch: Option<Patch>,
+    /// The Archipelago Lua script pallago runs for this game; only with `"link": "own"`.
+    #[serde(default)]
+    pub connector: Option<String>,
     /// RetroArch core options pallago sets for this game's session only.
     #[serde(default)]
     pub core_options: BTreeMap<String, String>,
@@ -102,6 +110,24 @@ pub struct GameFile {
     /// the game through SNI, which runs beside it.
     #[serde(default)]
     pub needs_sni: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Patch {
+    pub handler: PatchHandler,
+    /// Starts with a dot.
+    pub patch_file_ending: String,
+    /// Lowercase hex MD5s of the base ROMs this patch accepts.
+    pub base_checksums: Vec<String>,
+    /// Starts with a dot.
+    pub result_file_ending: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PatchHandler {
+    Oot,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -140,6 +166,30 @@ pub fn parse(text: &str) -> Result<GameFile, String> {
     }
     if file.needs_sni && !own {
         return Err("needs_sni goes with link \"own\", and only with it".into());
+    }
+    if let Some(connector) = &file.connector {
+        if file.link != Link::Own {
+            return Err("connector goes with link \"own\", and only with it".into());
+        }
+        if !connector.ends_with(".lua") {
+            return Err(format!("connector {connector:?} does not end in .lua"));
+        }
+    }
+    if let Some(patch) = &file.patch {
+        let hex = |s: &String| {
+            s.len() == 32
+                && s.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        };
+        if patch.base_checksums.is_empty() || !patch.base_checksums.iter().all(hex) {
+            return Err(
+                "base_checksums is empty or holds a value that is not 32 lowercase hex characters"
+                    .into(),
+            );
+        }
+        if !patch.patch_file_ending.starts_with('.') || !patch.result_file_ending.starts_with('.') {
+            return Err("a patch file ending starts with a dot".into());
+        }
     }
     let bad = |s: &String| s.is_empty() || s.contains(['"', '\n', '\r']);
     if file.core_options.iter().any(|(k, v)| bad(k) || bad(v)) {
@@ -271,6 +321,76 @@ mod tests {
         for game in ["Super Metroid", "Links Awakening DX", "Not A Game"] {
             assert!(!needs_sni(game), "{game}");
         }
+    }
+
+    #[test]
+    fn oot_patch_and_connector_are_read() {
+        let oot = find("Ocarina of Time").unwrap();
+        assert_eq!(oot.patch.as_ref().unwrap().handler, PatchHandler::Oot);
+        assert_eq!(oot.connector.as_deref(), Some("connector_oot.lua"));
+        let zelda = find("The Legend of Zelda").unwrap();
+        assert!(zelda.patch.is_none());
+        assert_eq!(zelda.connector.as_deref(), Some("connector_tloz.lua"));
+    }
+
+    fn patch_sample(edit: impl FnOnce(&mut serde_json::Value)) -> Result<GameFile, String> {
+        sample(|v| {
+            let mut patch = serde_json::json!({
+                "handler": "oot",
+                "patch_file_ending": ".apz5",
+                "base_checksums": ["5bd1fe107bf8106b2ab6650abecd54d6"],
+                "result_file_ending": ".z64"
+            });
+            edit(&mut patch);
+            v["patch"] = patch;
+        })
+    }
+
+    #[test]
+    fn connector_goes_with_own_and_names_a_lua_file() {
+        let own = |v: &mut serde_json::Value| {
+            v["link"] = "own".into();
+            v["client"] = "oot".into();
+            v["ready_line"] = "Connected".into();
+        };
+        assert!(
+            sample(|v| {
+                own(v);
+                v["connector"] = "connector_oot.lua".into();
+            })
+            .is_ok()
+        );
+        let err = sample(|v| v["connector"] = "connector_oot.lua".into()).unwrap_err();
+        assert!(err.contains("connector"), "{err}");
+        assert!(
+            sample(|v| {
+                own(v);
+                v["connector"] = "connector_oot.py".into();
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn patch_keys_and_checksums_are_checked() {
+        assert!(patch_sample(|_| {}).is_ok());
+        let err = patch_sample(|p| p["colour"] = "red".into()).unwrap_err();
+        assert!(err.contains("unknown field `colour`"), "{err}");
+        assert!(patch_sample(|p| p["handler"] = "other".into()).is_err());
+        assert!(patch_sample(|p| p["base_checksums"] = serde_json::json!([])).is_err());
+        assert!(
+            patch_sample(
+                |p| p["base_checksums"] = serde_json::json!(["5BD1FE107BF8106B2AB6650ABECD54D6"])
+            )
+            .is_err()
+        );
+        assert!(
+            patch_sample(
+                |p| p["base_checksums"] = serde_json::json!(["5bd1fe107bf8106b2ab6650abecd54d"])
+            )
+            .is_err()
+        );
+        assert!(patch_sample(|p| p["result_file_ending"] = "z64".into()).is_err());
     }
 
     #[test]

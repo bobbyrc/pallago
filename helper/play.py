@@ -5,8 +5,8 @@ CLI, one subcommand per call:
   play.py info <patch>                  prints one JSON line, the patch file's manifest:
                                         {"game", "player_name", "server", "base_checksum", "base_checksums", "result_file_ending"}
   play.py rom <patch> <rom>             checks the ROM is the one the patch needs; prints {"ok": true}
-  play.py patch <patch> <rom> <output>  writes the patched game to <output> with Archipelago's own patch code;
-                                        prints {"ok": true}
+  play.py patch <patch> <rom> <output>  writes the patched game to <output> with Archipelago's own patch code (Ocarina of
+                                        Time: pallago's own, since Archipelago has no handler for it); prints {"ok": true}
 
 A <rom> is the game file itself or a .zip holding exactly one game file.
   play.py client <address>              runs Archipelago's BizHawk Client headless against the room at <address>,
@@ -30,6 +30,7 @@ import json
 import logging
 import os
 import socket
+import re
 import sys
 import tempfile
 import threading
@@ -42,7 +43,7 @@ SNI_ADDRESS = "ws://127.0.0.1:23074"  # pallago's own SNI, started bound to loop
 # rom-games: one JSON file per ROM game, beside helper/ in the repository and in the packaged runtime (games/README.md).
 GAMES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "games")
 GAME_KEYS = {"format", "game", "console", "core", "link"}
-OPTIONAL_KEYS = {"client", "ready_line", "parts", "base", "core_options", "needs_sni"}
+OPTIONAL_KEYS = {"client", "ready_line", "parts", "base", "core_options", "needs_sni", "patch", "connector"}
 
 
 class PlayError(Exception):
@@ -72,6 +73,24 @@ def game_file_problem(game) -> str | None:
         if not isinstance(parts, dict) or set(parts) != {"module", "roms"} or not parts["roms"] or any(
                 not isinstance(rom, dict) or set(rom) != {"label", "options", "md5_constant"} for rom in parts["roms"]):
             return 'parts must be {"module", "roms": [{"label", "options", "md5_constant"}, ...]}'
+    if "patch" in game:
+        patch = game["patch"]
+        if not isinstance(patch, dict) or set(patch) != {"handler", "patch_file_ending", "base_checksums", "result_file_ending"}:
+            return 'patch must be {"handler", "patch_file_ending", "base_checksums", "result_file_ending"}'
+        if patch["handler"] not in PATCHERS:
+            return f"unknown patch handler {patch['handler']!r}"
+        if not all(isinstance(patch[key], str) and patch[key].startswith(".")
+                   for key in ("patch_file_ending", "result_file_ending")):
+            return "patch file endings must start with a dot"
+        sums = patch["base_checksums"]
+        if not isinstance(sums, list) or not sums or not all(
+                isinstance(c, str) and re.fullmatch(r"[0-9a-f]{32}", c) for c in sums):
+            return "patch base_checksums must be a non-empty list of 32 lowercase hex characters"
+    if "connector" in game:
+        if not isinstance(game["connector"], str) or not game["connector"].endswith(".lua"):
+            return 'connector must be a file name ending in ".lua"'
+        if game["link"] != "own":
+            return 'connector goes with link "own", and only with it'
     return None
 
 
@@ -110,6 +129,10 @@ def read_manifest(patch: str) -> dict:
         raise PlayError("This patch file doesn't say which game or player it is for.")
     checksums = checksums_of(manifest.get("base_checksum"))
     ending = manifest.get("result_file_ending") or ""
+    # A game Archipelago registers no patch handler for (Ocarina of Time) gets both from its games/ file.
+    if own := rom_games().get(manifest["game"], {}).get("patch"):
+        checksums = checksums or own["base_checksums"]
+        ending = ending or own["result_file_ending"]
     # An auto patch (Zillion's) writes neither into its manifest; the handler Archipelago registered for the file has both.
     if not checksums or not ending:
         handler = registered_handler(patch)
@@ -214,10 +237,42 @@ def restore_rom_file(group, previous) -> None:
         vars(group)["rom_file"] = previous
 
 
+def patch_oot(game: str, patch_file: str, rom_bytes: bytes, output: str) -> None:
+    """Patches Ocarina of Time with Archipelago's own patch code. Archipelago registers no patch handler for its .apz5."""
+    import n64_decompress
+    from worlds.oot.N64Patch import apply_patch_file
+    from worlds.oot.Rom import Rom
+    try:
+        data = n64_decompress.decompress(rom_bytes)
+    except ValueError as e:
+        raise PlayError(f"That ROM isn't the version {game} needs.") from e
+    with zipfile.ZipFile(patch_file) as z:
+        members = [n for n in z.namelist() if n.endswith(".zpf")]
+    if not members:
+        raise PlayError(f"This patch file doesn't hold a {game} patch.")
+    # shortcut: the patched ROM stays decompressed (64 MiB); Archipelago recompresses with a native x86_64-only program. Upgrade if a core refuses it.
+    with tempfile.TemporaryDirectory(prefix="pallago-oot-") as tmp:
+        base = os.path.join(tmp, "base.z64")
+        with open(base, "wb") as f:
+            f.write(data)
+        # force_use: read exactly this file, not Archipelago's cached ZOOTDEC.z64 (the size is already 64 MiB, so no decompression).
+        rom = Rom(base, force_use=True)
+        apply_patch_file(rom, patch_file, sub_file=members[0])
+        os.makedirs(os.path.dirname(output) or ".", exist_ok=True)
+        rom.write_to_file(output + ".tmp")
+        os.replace(output + ".tmp", output)
+
+
+PATCHERS = {"oot": patch_oot}
+
+
 def patch(patch_file: str, rom: str, output: str) -> None:
     manifest = read_manifest(patch_file)
     rom_bytes = read_rom(manifest, rom)
     use_user_dir()
+    if patcher := rom_games().get(manifest["game"], {}).get("patch"):
+        PATCHERS[patcher["handler"]](manifest["game"], patch_file, rom_bytes, output)
+        return
     import worlds  # registers every world's patch handler
     from worlds.Files import AutoPatchRegister
     handler = AutoPatchRegister.get_handler(patch_file)
@@ -465,12 +520,69 @@ def start_zillion(argv: list[str], rom: str) -> None:
     asyncio.run(main())
 
 
+def serve_lua_host(host, game: str, connector: str, lua_dir: str, rom: str) -> None:
+    try:
+        host.serve(connector, lua_dir, rom)
+    except host.HostError as e:
+        print(json.dumps({"error": str(e)}), flush=True)
+        os._exit(1)  # the app sees the client stop, and the host dies with it
+    except Exception as e:
+        print(json.dumps({"error": f"pallago couldn't start the link to {game}: {e}"}), flush=True)
+        os._exit(1)
+
+
+def start_lua_host(game: str, connector: str, rom: str) -> None:
+    """Runs the game's Archipelago Lua script in pallago's Lua host, against RetroArch, beside the game's own client."""
+    sys.path.insert(0, SHIM_DIR)
+    import ra_lua_host
+    import Utils  # after use_user_dir(), so its paths are the app's
+    lua_dir = os.path.join(os.path.dirname(os.path.abspath(Utils.__file__)), "data", "lua")
+    threading.Thread(target=serve_lua_host, args=(ra_lua_host, game, connector, lua_dir, rom), daemon=True).start()
+
+
+def run_client(argv: list[str], log_name: str, module: str, context: str, sync: str) -> None:
+    # Mirrors the __main__ block of Archipelago's client module, minus its GUI and its patch and launch steps.
+    import importlib
+    import Utils
+    Utils.init_logging(log_name)
+    from CommonClient import get_base_parser, server_loop
+    client = importlib.import_module(module)
+
+    async def main() -> None:
+        args = get_base_parser().parse_args(argv)
+        ctx = getattr(client, context)(args.connect, args.password)
+        ctx.server_task = asyncio.create_task(server_loop(ctx), name="Server Loop")
+        ctx.run_cli()
+        sync_task = f"{sync}_sync_task"  # the client's own attribute name, as its __main__ block sets it
+        setattr(ctx, sync_task, asyncio.create_task(getattr(client, sync_task)(ctx), name="Sync"))
+        await ctx.exit_event.wait()
+        ctx.server_address = None
+        await ctx.shutdown()
+        if task := getattr(ctx, sync_task):
+            await task
+
+    asyncio.run(main())
+
+
+def start_oot(argv: list[str], rom: str) -> None:
+    run_client(argv, "OoTClient", "OoTClient", "OoTContext", "n64")
+
+
+def start_tloz(argv: list[str], rom: str) -> None:
+    import Zelda1Client
+    from settings import get_settings
+    Zelda1Client.DISPLAY_MSGS = get_settings()["tloz_options"]["display_msgs"]  # set in Zelda1Client's __main__ block
+    run_client(argv, "ZeldaClient", "Zelda1Client", "ZeldaContext", "nes")
+
+
 # own-clients: how to start each game's own client, by the "client" id in its games/ file.
 OWN_CLIENTS = {
     "ladx": start_ladx,
     "gauntlet": start_gauntlet,
     "mmbn3": start_mmbn3,
     "zillion": start_zillion,
+    "oot": start_oot,
+    "tloz": start_tloz,
 }
 
 
@@ -487,6 +599,8 @@ def own(game: str, address: str, player: str, rom: str) -> None:
     client_log = logging.getLogger("Client")
     client_log.setLevel(logging.INFO)  # some clients never call init_logging, which would leave the root at WARNING
     client_log.addHandler(LinkMarker(game, marker, sys.stdout))
+    if connector := spec.get("connector"):
+        start_lua_host(game, connector, rom)
     start(own_args(game, address, player, dict(os.environ)), rom)
 
 

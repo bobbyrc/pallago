@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 import zipfile
 from unittest import mock
@@ -655,6 +656,99 @@ class GameFilesTest(unittest.TestCase):
         self.assertEqual(sorted(n for n, g in play.rom_games().items() if g.get("base") == "rom_file"),
                          ["Mega Man 2", "Mega Man 3", "Zillion"])
 
+    def test_the_patch_and_connector_files_pass_the_checks(self):
+        self.assertIsNone(play.game_file_problem(play.rom_games()["Ocarina of Time"]))
+        self.assertIsNone(play.game_file_problem(play.rom_games()["The Legend of Zelda"]))
+
+    def test_a_bad_patch_or_connector_is_refused(self):
+        ocarina = play.rom_games()["Ocarina of Time"]
+        bridge = play.rom_games()["Pokemon Emerald"]
+
+        def patched(**changes):
+            return {**ocarina, "patch": {**ocarina["patch"], **changes}}
+
+        cases = [
+            ({**ocarina, "patch": {**ocarina["patch"], "extra": 1}}, "patch must be"),
+            (patched(handler="nope"), "unknown patch handler 'nope'"),
+            (patched(patch_file_ending="apz5"), "start with a dot"),
+            (patched(result_file_ending="z64"), "start with a dot"),
+            (patched(base_checksums=[]), "base_checksums"),
+            (patched(base_checksums=["5BD1FE107BF8106B2AB6650ABECD54D6"]), "base_checksums"),
+            (patched(base_checksums="5bd1fe107bf8106b2ab6650abecd54d6"), "base_checksums"),
+            ({**bridge, "connector": "connector_emerald.lua"}, 'connector goes with link "own"'),
+            ({**ocarina, "connector": "connector_oot.txt"}, '".lua"'),
+        ]
+        for game, problem in cases:
+            with self.subTest(problem=problem):
+                self.assertIn(problem, play.game_file_problem(game))
+
+
+class OcarinaPatchTest(unittest.TestCase):
+    OOT_MD5 = "5bd1fe107bf8106b2ab6650abecd54d6"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def apz5(self) -> str:
+        path = os.path.join(self.tmp.name, "AP_1_P1_Bridge.apz5")
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("archipelago.json", json.dumps({"game": "Ocarina of Time", "player_name": "Bridge"}))
+            z.writestr("Bridge.zpf", b"zpf")
+        return path
+
+    def test_manifest_takes_the_checksum_and_ending_from_the_games_file(self):
+        info = play.read_manifest(self.apz5())
+        self.assertEqual(info["base_checksums"], [self.OOT_MD5])
+        self.assertEqual(info["base_checksum"], self.OOT_MD5)
+        self.assertEqual(info["result_file_ending"], ".z64")
+
+    def test_games_file_patch_ending_is_the_one_archipelago_uses(self):
+        from worlds.oot.Patches import OoTContainer
+        self.assertEqual(play.rom_games()["Ocarina of Time"]["patch"]["patch_file_ending"], OoTContainer.patch_file_ending)
+
+    def test_patch_decompresses_applies_the_zpf_and_replaces_the_output(self):
+        fake = types.ModuleType("n64_decompress")
+        fake.decompress = mock.Mock(return_value=bytes(0x4000000))
+        rom = mock.Mock()
+
+        def write(path):
+            with open(path, "wb") as f:
+                f.write(b"patched")
+
+        rom.write_to_file.side_effect = write
+        sizes = []
+
+        def make_rom(path, force_use=False):
+            sizes.append(os.path.getsize(path))
+            return rom
+
+        patch_file = self.apz5()
+        output = os.path.join(self.tmp.name, "out", "Ocarina.z64")
+        with mock.patch.dict(sys.modules, {"n64_decompress": fake}), \
+                mock.patch("play.read_rom", return_value=b"rom"), \
+                mock.patch("worlds.oot.Rom.Rom", side_effect=make_rom) as Rom, \
+                mock.patch("worlds.oot.N64Patch.apply_patch_file") as apply:
+            self.assertEqual(play.main(["patch", patch_file, "Ocarina.z64", output]), 0)
+        fake.decompress.assert_called_once_with(b"rom")
+        self.assertIs(Rom.call_args.kwargs.get("force_use"), True)
+        self.assertEqual(sizes, [0x4000000])
+        apply.assert_called_once_with(rom, patch_file, sub_file="Bridge.zpf")
+        rom.write_to_file.assert_called_once_with(output + ".tmp")
+        with open(output, "rb") as f:
+            self.assertEqual(f.read(), b"patched")
+        self.assertFalse(os.path.exists(output + ".tmp"))
+
+    def test_a_rom_that_will_not_decompress_is_refused(self):
+        fake = types.ModuleType("n64_decompress")
+        fake.decompress = mock.Mock(side_effect=ValueError("not a N64 ROM"))
+        out = io.StringIO()
+        with mock.patch.dict(sys.modules, {"n64_decompress": fake}), mock.patch("play.read_rom", return_value=b"x"), \
+                contextlib.redirect_stdout(out):
+            code = play.main(["patch", self.apz5(), "Ocarina.z64", os.path.join(self.tmp.name, "out.z64")])
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(out.getvalue())["error"], "That ROM isn't the version Ocarina of Time needs.")
+
 
 class OwnClientTest(unittest.TestCase):
     def test_unknown_game_is_refused(self):
@@ -821,6 +915,39 @@ class OwnClientTest(unittest.TestCase):
         self.assertEqual(events, ["GET_STATUS CONTENTLESS", "GET_STATUS PLAYING nintendo_64,x,crc32=1", play.GAUNTLET_LINE,
                                   "GET_STATUS PLAYING nintendo_64,x,crc32=1"])
 
+    def test_a_connector_starts_the_lua_host_beside_the_client(self):
+        import Utils
+        host = types.ModuleType("ra_lua_host")
+        host.HostError = type("HostError", (Exception,), {})
+        host.serve = mock.Mock()
+        start = mock.Mock()
+        lua_dir = os.path.join(os.path.dirname(os.path.abspath(Utils.__file__)), "data", "lua")
+        with mock.patch.dict(sys.modules, {"ra_lua_host": host}), mock.patch("sys.path", list(sys.path)), \
+                mock.patch("sys.argv", list(sys.argv)), mock.patch.dict(play.OWN_CLIENTS, {"oot": start}), \
+                mock.patch("play.threading.Thread") as thread, mock.patch.object(logging.getLogger("Client"), "handlers", []):
+            play.own("Ocarina of Time", "host:38281", "Bridge", "rom.z64")
+        kwargs = thread.call_args.kwargs
+        self.assertIs(kwargs["target"], play.serve_lua_host)
+        self.assertEqual(kwargs["args"], (host, "Ocarina of Time", "connector_oot.lua", lua_dir, "rom.z64"))
+        thread.return_value.start.assert_called_once()
+        start.assert_called_once_with(["--nogui", "--connect", "host:38281"], "rom.z64")
+
+    def test_a_lua_host_error_prints_its_message_and_exits(self):
+        class HostError(Exception):
+            pass
+
+        host = types.SimpleNamespace(HostError=HostError,
+                                     serve=mock.Mock(side_effect=HostError("the game never became ready")))
+        out = io.StringIO()
+        with mock.patch("play.os._exit") as exit_, contextlib.redirect_stdout(out):
+            play.serve_lua_host(host, "Ocarina of Time", "connector_oot.lua", "lua", "rom.z64")
+        self.assertEqual(out.getvalue(), json.dumps({"error": "the game never became ready"}) + "\n")
+        exit_.assert_called_once_with(1)
+
+    def test_oot_and_tloz_have_their_own_clients(self):
+        self.assertIs(play.OWN_CLIENTS["oot"], play.start_oot)
+        self.assertIs(play.OWN_CLIENTS["tloz"], play.start_tloz)
+
     def test_shim_failure_prints_one_line_and_exits(self):
         class Shim:
             @staticmethod
@@ -843,9 +970,7 @@ def own_games() -> set[str]:
 class OwnClientsTest(unittest.TestCase):
     """Every ROM game Archipelago patches must be startable: a games/ file with "link": "own", or left out on purpose."""
 
-    LEFT_OUT = {
-        "The Legend of Zelda",  # its Lua connector holds game logic nothing here could prove
-    }
+    LEFT_OUT: set[str] = set()
 
     def rom_games(self) -> set[str]:
         """The games catalog.py's `roms` lists: the ones Archipelago patches a ROM for."""

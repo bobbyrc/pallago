@@ -257,7 +257,7 @@ mod tests {
     #[test]
     fn the_data_file_parses_and_names_are_plain() {
         let names = names();
-        assert_eq!(names.len(), 23);
+        assert_eq!(names.len(), 24);
         for name in names.values().flatten() {
             assert!(!name.is_empty());
             assert!(!name.contains('/') && !name.contains('\\'), "{name}");
