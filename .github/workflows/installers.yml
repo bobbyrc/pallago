@@ -39,6 +39,8 @@ jobs:
           node-version: 24
 
       - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.17"
 
       - name: Toolchain
         working-directory: desktop
@@ -134,6 +136,8 @@ jobs:
       - uses: actions/checkout@v4
 
       - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.17"
 
       # The same container definition as a local build, under Podman (preinstalled on the runner).
       - name: Build the installers

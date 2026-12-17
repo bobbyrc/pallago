@@ -47,6 +47,8 @@ jobs:
           node-version: 24
 
       - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.17"
 
       - name: Toolchain
         working-directory: desktop

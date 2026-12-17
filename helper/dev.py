@@ -45,6 +45,17 @@ def read_pins(path: Path) -> dict[str, str]:
     return pins
 
 
+def check_uv(pins: dict[str, str]) -> None:
+    """uv resolves what gets installed, so only the pinned uv may run it."""
+    have = subprocess.run(["uv", "--version"], check=True, capture_output=True, text=True).stdout.split()[1]
+    want = pins["UV_VERSION"]
+    if have != want:
+        sys.exit(f"uv {have} is not the pinned uv {want} (helper/pins.env). Install it with "
+                 f"`curl -LsSf https://astral.sh/uv/{want}/install.sh | sh` (Windows: "
+                 f"`powershell -c \"irm https://astral.sh/uv/{want}/install.ps1 | iex\"`), "
+                 f"or `uv self update {want}` if uv came from that installer.")
+
+
 def venv_python(dev: Path) -> Path:
     if os.name == "nt":
         return dev / "venv" / "Scripts" / "python.exe"
@@ -107,6 +118,7 @@ def setup() -> int:
     installed = DEV / ".requirements-installed"
     current = installed.read_text(encoding="utf-8").strip() if installed.exists() else ""
     if current != stamp:
+        check_uv(pins)
         subprocess.run(["uv", "pip", "install", "--python", str(py), "-r", str(DEV / "requirements.txt"),
                         "setuptools<81"], check=True)
         installed.write_text(stamp + "\n", encoding="utf-8")

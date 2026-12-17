@@ -81,7 +81,12 @@ re-litigate one.
   duplicate keys resolve to the player's folders.
 - **RetroArch ignores a single `QUIT`** while `quit_press_twice` is on, so pallago sends it twice.
 - **Pins:** change versions in `helper/pins.env`. Editing pins, the helper or the runtime scripts
-  makes the next installer build rebuild the runtime, which takes minutes.
+  makes the next installer build rebuild the runtime, which takes minutes. The runtime's Python archive
+  (`PYTHON_BUILD`, one `PYTHON_SHA256_<target>` each) and uv (`UV_VERSION`) are pinned there too. To bump: pick
+  the python-build-standalone release the new uv resolves (`uv python list --only-downloads --output-format json`),
+  copy each target's `install_only_stripped` checksum from that release's `SHA256SUMS` and check one download
+  against it, write the uv version into every `astral-sh/setup-uv` step and `packaging/linux/Containerfile`, and
+  diff the macOS runtime's `python` folder before and after.
 - **On macOS, RetroArch starts through LaunchServices (`open`), so macOS charges its file access to
   RetroArch, not pallago (issue #7).**
 - **Tests write only to temp dirs and bind 127.0.0.1.**
