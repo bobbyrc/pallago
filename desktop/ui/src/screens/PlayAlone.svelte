@@ -36,6 +36,7 @@
   let layoutError = $state("");
   let changes = $state<Record<string, JsonValue>>({});
   let name = $state("");
+  let runTitle = $state("");   // run-names: optional; empty lets pallago pick one
   let nameProblem = $state<string | null>("Choose a player name.");
   let prefilled = false;
   let busy = $state(false);
@@ -159,8 +160,8 @@
       const values = chosenValues();
       // friends: a game with friends is remembered, not started, and goes on to Invite.
       const saved = withFriends
-        ? await backend.friendsNew(picked.game, picked.recipe, name.trim(), values)
-        : await backend.gameNew(picked.game, picked.recipe, name.trim(), values);
+        ? await backend.friendsNew(picked.game, picked.recipe, name.trim(), values, runTitle)
+        : await backend.gameNew(picked.game, picked.recipe, name.trim(), values, runTitle);
       onStarted(saved.id);
     } catch (e) {
       startError = (e as Error).message;
@@ -275,6 +276,13 @@
       <input id="solo-name" class="field" autocomplete="off" spellcheck="false" bind:value={name} style="max-width: 220px" />
     </div>
     {#if name && nameProblem}<p class="small hint">{nameProblem}</p>{/if}
+    {#if !forFriend}
+      <div class="card name-row" style="margin-top: 8px">
+        <label for="solo-title" class="small muted">Name this run (optional)</label>
+        <input id="solo-title" class="field" autocomplete="off" spellcheck="false" maxlength="40" bind:value={runTitle} style="max-width: 220px" />
+      </div>
+      <p class="small muted" style="margin: 6px 4px 0">pallago picks a name if you leave this empty.</p>
+    {/if}
 
     {#if startError}<p class="small hint" role="alert">{startError}</p>{/if}
     <div class="foot">

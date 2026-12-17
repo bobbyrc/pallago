@@ -702,10 +702,10 @@ pub trait Backend {
     // flows: State also arrives as `Event::Start`.
     /// The games pallago remembers, most recently played (else made) first.
     async fn games(&self) -> Vec<SavedGame>;
-    /// Remembers a new game and starts it, as `game_start` does. `recipe` is the PC game's recipe
+    /// Remembers a new game and starts it, as `game_start` does. `title` names the run; `None` or empty generates one. `recipe` is the PC game's recipe
     /// id, `None` for a ROM game. `values` holds every option's value; empty means Archipelago's
     /// own defaults ("Recommended").
-    async fn game_new(&self, game: String, recipe: Option<String>, name: String, values: Map<String, Value>) -> Result<SavedGame, String>;
+    async fn game_new(&self, game: String, recipe: Option<String>, name: String, values: Map<String, Value>, title: Option<String>) -> Result<SavedGame, String>;
     /// Starts or continues a remembered game and returns at once; progress arrives as
     /// `Event::Start`. Refused while another game is starting.
     async fn game_start(&self, id: String) -> Result<(), String>;
@@ -725,17 +725,19 @@ pub trait Backend {
     /// Remembers a game someone else runs and starts it, as `game_start` does. `target` is
     /// `RoomLookup::target`; `game` the player's title, "" when a bare address listed no players
     /// (the start learns it when the tracker joins).
-    async fn game_join(&self, target: String, name: String, game: String) -> Result<SavedGame, String>;
+    async fn game_join(&self, target: String, name: String, game: String, title: Option<String>) -> Result<SavedGame, String>;
     /// Remembers and starts the game a friend's file (a patch) is for; its title, name and address
     /// come from the file, which is copied into the game's folder.
-    async fn game_join_file(&self, path: String) -> Result<SavedGame, String>;
+    async fn game_join_file(&self, path: String, title: Option<String>) -> Result<SavedGame, String>;
+    /// Renames a remembered game. The title is trimmed, at most 40 characters; empty picks a new generated one.
+    async fn game_rename(&self, id: String, title: String) -> Result<SavedGame, String>;
     /// Keeps the password for a joined game, then starts it again (`StartFix::Password`).
     async fn game_set_password(&self, id: String, password: String) -> Result<(), String>;
     /// Keeps a copy of the friend's file for a joined ROM game, then starts it again (`StartFix::ChooseFile`).
     async fn game_add_file(&self, id: String, path: String) -> Result<(), String>;
     // friends: a game set up here for friends. State also arrives as `Event::Start` once it starts.
     /// Remembers a new game to play with friends, without starting it. Arguments as `game_new`.
-    async fn friends_new(&self, game: String, recipe: Option<String>, name: String, values: Map<String, Value>) -> Result<SavedGame, String>;
+    async fn friends_new(&self, game: String, recipe: Option<String>, name: String, values: Map<String, Value>, title: Option<String>) -> Result<SavedGame, String>;
     /// Checks a friend's file with the existing inspect and adds them to "Who's in"; refusals in plain words.
     async fn friends_add(&self, id: String, path: String) -> Result<SavedGame, String>;
     /// Takes the friend called `name` out of the game and deletes their copied file.
@@ -946,6 +948,8 @@ pub struct SavedGame {
     pub start: GameStart,
     /// The player's name in the game.
     pub name: String,
+    /// What the run is called, like "Sleepy Lantern"; the player can change it.
+    pub title: String,
     /// Unix time in milliseconds.
     pub created_ms: i64,
     /// When a start last reached the end; `None` until the first does.

@@ -11,6 +11,7 @@ use crate::api::{
 use crate::catalog;
 use crate::games::{self, FriendRecord, GameRecord};
 use crate::play_checklist::supported_game;
+use crate::run_titles;
 // snes-sni:
 use crate::api::RetroArchOffer;
 use crate::play_checklist::Link;
@@ -299,12 +300,19 @@ fn new_view(record: &GameRecord) -> StartView {
 }
 
 // invited:
-fn joined_record(game: String, start: GameStart, name: String, target: String) -> GameRecord {
+fn joined_record(
+    game: String,
+    start: GameStart,
+    name: String,
+    target: String,
+    title: String,
+) -> GameRecord {
     GameRecord {
         id: new_id(),
         game,
         start,
         name,
+        title,
         created_ms: now_ms(),
         played_ms: None,
         done: 0,
@@ -346,6 +354,36 @@ impl Inner {
         let mut list = games::load_for_edit(&path)?;
         change(&mut list);
         games::save(&path, &list)
+    }
+
+    /// The title to keep for what the player typed (see `run_titles::resolve`).
+    fn run_title(&self, given: Option<&str>) -> Result<String, String> {
+        run_titles::resolve(given, &self.taken_titles(), run_titles::random)
+    }
+
+    fn taken_titles(&self) -> Vec<String> {
+        self.load_games().into_iter().map(|g| g.title).collect()
+    }
+
+    /// Gives every remembered game that has no title a generated one, saving once. Old files
+    /// have none, and the names must stay the same from then on.
+    fn fill_titles(&self) {
+        let _writing = lock(&self.flows);
+        let path = self.data_dir.join("games.json");
+        let Ok(mut list) = games::load_for_edit(&path) else {
+            return;
+        };
+        if list.iter().all(|g| !g.title.is_empty()) {
+            return;
+        }
+        let mut taken: Vec<String> = list.iter().map(|g| g.title.clone()).collect();
+        for game in list.iter_mut().filter(|g| g.title.is_empty()) {
+            game.title = run_titles::fresh(&taken);
+            taken.push(game.title.clone());
+        }
+        if let Err(e) = games::save(&path, &list) {
+            eprintln!("pallago: couldn't save the games' names: {e}");
+        }
     }
 
     fn edit_game(&self, id: &str, change: impl FnOnce(&mut GameRecord)) -> io::Result<()> {
@@ -431,6 +469,7 @@ impl Inner {
 
 impl App {
     pub(super) async fn flows_games(&self) -> Vec<SavedGame> {
+        self.inner.fill_titles();
         let running = lock(&self.inner.flows)
             .view
             .as_ref()
@@ -465,6 +504,7 @@ impl App {
         recipe: Option<String>,
         name: String,
         values: Map<String, Value>,
+        title: Option<String>,
     ) -> Result<SavedGame, String> {
         if lock(&self.inner.flows)
             .view
@@ -473,7 +513,9 @@ impl App {
         {
             return Err("pallago is already starting a game.".into());
         }
-        let record = self.flows_create(game, recipe, name, values, None).await?;
+        let record = self
+            .flows_create(game, recipe, name, values, title, None)
+            .await?;
         let id = record.id.clone();
         self.flows_game_start(id).await?;
         Ok(record.view(true))
@@ -487,11 +529,13 @@ impl App {
         recipe: Option<String>,
         name: String,
         values: Map<String, Value>,
+        title: Option<String>,
         friends: Option<Vec<FriendRecord>>,
     ) -> Result<GameRecord, String> {
         if let Some(problem) = catalog::player_name_problem(&name) {
             return Err(problem);
         }
+        let title = self.inner.run_title(title.as_deref())?;
         let id = new_id();
         let (yaml, _) = self.inner.render_player_file(&game, &name, &values).await?;
         let folder = games::folder(&self.inner.data_dir, &id)?;
@@ -503,6 +547,7 @@ impl App {
             game,
             start: recipe.map_or(GameStart::Rom, |recipe| GameStart::Recipe { id: recipe }),
             name,
+            title,
             created_ms: now_ms(),
             played_ms: None,
             done: 0,
@@ -523,6 +568,22 @@ impl App {
             return Err(format!("Couldn't save the game: {e}"));
         }
         Ok(record)
+    }
+
+    pub(super) async fn flows_game_rename(
+        &self,
+        id: String,
+        title: String,
+    ) -> Result<SavedGame, String> {
+        self.inner.fill_titles();
+        let title = self.inner.run_title(Some(&title))?;
+        if !self.inner.load_games().iter().any(|g| g.id == id) {
+            return Err("pallago doesn't remember that game.".into());
+        }
+        self.inner
+            .edit_game(&id, |g| g.title = title)
+            .map_err(|e| format!("Couldn't save the game: {e}"))?;
+        self.saved_game(&id)
     }
 
     pub(super) async fn flows_game_start(&self, id: String) -> Result<(), String> {
@@ -689,12 +750,14 @@ impl App {
         target: String,
         name: String,
         game: String,
+        title: Option<String>,
     ) -> Result<SavedGame, String> {
         self.flows_not_starting()?;
         let name = name.trim().to_string();
         if let Some(problem) = catalog::player_name_problem(&name) {
             return Err(problem);
         }
+        let title = self.inner.run_title(title.as_deref())?;
         let target = match parse_join_target(&target) {
             Some(JoinTarget::Link(link)) => link.canonical(),
             Some(JoinTarget::Address(address)) => address.trim().to_string(),
@@ -705,12 +768,17 @@ impl App {
         } else {
             self.flows_start_for(&game).await
         };
-        self.flows_remember_joined(joined_record(game, start, name, target), None)
+        self.flows_remember_joined(joined_record(game, start, name, target, title), None)
             .await
     }
 
-    pub(super) async fn flows_game_join_file(&self, path: String) -> Result<SavedGame, String> {
+    pub(super) async fn flows_game_join_file(
+        &self,
+        path: String,
+        title: Option<String>,
+    ) -> Result<SavedGame, String> {
         self.flows_not_starting()?;
+        let title = self.inner.run_title(title.as_deref())?;
         if !crate::room_link::is_patch_file(Path::new(&path)) {
             return Err(
                 "pallago can't use that file here. Drop the file your friend sent, or paste their link."
@@ -735,7 +803,7 @@ impl App {
         if let Some(problem) = crate::catalog::player_name_problem(&info.player_name) {
             return Err(format!("pallago can't use that file. {problem}"));
         }
-        let record = joined_record(info.game, GameStart::Rom, info.player_name, server);
+        let record = joined_record(info.game, GameStart::Rom, info.player_name, server, title);
         self.flows_remember_joined(record, Some(Path::new(&path)))
             .await
     }
@@ -851,9 +919,10 @@ impl App {
         recipe: Option<String>,
         name: String,
         values: Map<String, Value>,
+        title: Option<String>,
     ) -> Result<SavedGame, String> {
         let record = self
-            .flows_create(game, recipe, name, values, Some(Vec::new()))
+            .flows_create(game, recipe, name, values, title, Some(Vec::new()))
             .await?;
         Ok(record.view(false))
     }

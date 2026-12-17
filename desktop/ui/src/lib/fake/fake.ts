@@ -797,14 +797,15 @@ export class Fake {
         fake.record("games", []);
         return fake.savedGames.map((g) => fake.savedCopy(g)).sort((a, b) => (b.playedMs ?? b.createdMs) - (a.playedMs ?? a.createdMs));
       },
-      async gameNew(game, recipe, name, values) {
-        fake.record("gameNew", [game, recipe, name, values]);
+      async gameNew(game, recipe, name, values, title) {
+        fake.record("gameNew", [game, recipe, name, values, title]);
         const problem = playerNameProblem(name);
         if (problem) throw new Error(problem);
+        const runTitle = fake.runTitle(title);
         if (fake.startView?.running) throw new Error("pallago is already starting a game.");
         fake.gameCount += 1;
         const saved: SavedGame = {
-          id: `g${fake.gameCount}`, game, start: recipe ? { kind: "recipe", id: recipe } : { kind: "rom" }, name,
+          id: `g${fake.gameCount}`, game, start: recipe ? { kind: "recipe", id: recipe } : { kind: "rom" }, name, title: runTitle,
           createdMs: fake.now(), playedMs: null, done: 0, total: 0, starting: false, joined: false,
           friends: null, collecting: false, website: false,
         };
@@ -852,17 +853,24 @@ export class Fake {
         if (/^[^\s/:]+:\d+$/.test(text)) return { target: text, address: text, players: null };
         throw new Error(INVITE_NOT_A_LINK);
       },
-      async gameJoin(target, name, game) {
-        fake.record("gameJoin", [target, name, game]);
+      async gameJoin(target, name, game, title) {
+        fake.record("gameJoin", [target, name, game, title]);
         const problem = playerNameProblem(name);
         if (problem) throw new Error(problem);
-        return fake.joinGame(game, name);
+        return fake.joinGame(game, name, fake.runTitle(title));
       },
-      async gameJoinFile(path) {
-        fake.record("gameJoinFile", [path]);
+      async gameJoinFile(path, title) {
+        fake.record("gameJoinFile", [path, title]);
         if (!isPatchFile(path)) throw new Error("pallago can't use that file here. Drop the file your friend sent, or paste their link.");
-        const saved = fake.joinGame("Pokemon Emerald", "Bridge", true);
+        const saved = fake.joinGame("Pokemon Emerald", "Bridge", fake.runTitle(title), true);
         return saved;
+      },
+      async gameRename(id, title) {
+        fake.record("gameRename", [id, title]);
+        const game = fake.savedGames.find((g) => g.id === id);
+        if (!game) throw new Error("pallago doesn't remember that game.");
+        fake.putGame({ ...game, title: fake.runTitle(title) });
+        return fake.savedCopy(fake.savedGames.find((g) => g.id === id)!);
       },
       async gameSetPassword(id, password) {
         fake.record("gameSetPassword", [id, "(hidden)"]);
@@ -875,13 +883,14 @@ export class Fake {
         await this.gameStart(id);
       },
       // friends:
-      async friendsNew(game, recipe, name, values) {
-        fake.record("friendsNew", [game, recipe, name, values]);
+      async friendsNew(game, recipe, name, values, title) {
+        fake.record("friendsNew", [game, recipe, name, values, title]);
         const problem = playerNameProblem(name);
         if (problem) throw new Error(problem);
+        const runTitle = fake.runTitle(title);
         fake.gameCount += 1;
         const saved: SavedGame = {
-          id: `g${fake.gameCount}`, game, start: recipe ? { kind: "recipe", id: recipe } : { kind: "rom" }, name,
+          id: `g${fake.gameCount}`, game, start: recipe ? { kind: "recipe", id: recipe } : { kind: "rom" }, name, title: runTitle,
           createdMs: fake.now(), playedMs: null, done: 0, total: 0, starting: false, joined: false,
           friends: [], collecting: true, website: false,
         };
@@ -1111,16 +1120,23 @@ export class Fake {
     return saved;
   }
 
+  /** The title to keep for what the player typed, as the core does: trimmed, empty picks the next generated one. */
+  private runTitle(given?: string | null): string {
+    const title = (given ?? "").trim();
+    if (title.length > 40) throw new Error("That name is too long. Use 40 characters or fewer.");
+    return title || GENERATED_TITLES[this.gameCount % GENERATED_TITLES.length];
+  }
+
   private putGame(saved: SavedGame) {
     this.savedGames = this.savedGames.map((g) => (g.id === saved.id ? saved : g));
   }
 
   // invited:
-  private joinGame(game: string, name: string, withFile = false): SavedGame {
+  private joinGame(game: string, name: string, title: string, withFile = false): SavedGame {
     if (this.startView?.running) throw new Error("pallago is already starting a game.");
     this.gameCount += 1;
     const saved: SavedGame = {
-      id: `g${this.gameCount}`, game, start: game === "Stardew Valley" ? { kind: "recipe", id: RECIPE_ID } : { kind: "rom" }, name,
+      id: `g${this.gameCount}`, game, start: game === "Stardew Valley" ? { kind: "recipe", id: RECIPE_ID } : { kind: "rom" }, name, title,
       createdMs: this.now(), playedMs: null, done: 0, total: 0, starting: false, joined: true,
       friends: null, collecting: false, website: false,
     };
@@ -1860,13 +1876,13 @@ const FRIEND_GAMES: Record<string, string> = { Mara: "A Link to the Past", Sam: 
 function initialGames(scenario: string, nowMs: number): SavedGame[] {
   const day = 24 * 60 * 60 * 1000;
   const bridge: SavedGame = {
-    id: "g1", game: "Stardew Valley", start: { kind: "recipe", id: RECIPE_ID }, name: "Bridge",
+    id: "g1", game: "Stardew Valley", start: { kind: "recipe", id: RECIPE_ID }, name: "Bridge", title: "Sleepy Lantern",
     createdMs: nowMs - 3 * day, playedMs: nowMs - day, done: 62, total: 480, starting: false, joined: false,
     friends: null, collecting: false, website: false,
   };
   // invited: a game a friend runs, as Continue lists it.
   const friends: SavedGame = {
-    id: "g5", game: "Stardew Valley", start: { kind: "recipe", id: RECIPE_ID }, name: "Bridge",
+    id: "g5", game: "Stardew Valley", start: { kind: "recipe", id: RECIPE_ID }, name: "Bridge", title: "Merry Orchard",
     createdMs: nowMs - 2 * day, playedMs: nowMs - 2 * 60 * 60 * 1000, done: 30, total: 480, starting: false, joined: true,
     friends: null, collecting: false, website: false,
   };
@@ -1874,7 +1890,7 @@ function initialGames(scenario: string, nowMs: number): SavedGame[] {
   if (scenario === "friendsCollecting" || scenario === "friendsPlayed" || scenario === "friendsMissing") {
     const played = scenario === "friendsPlayed";
     return [{
-      id: "g1", game: "Stardew Valley", start: { kind: "recipe", id: RECIPE_ID }, name: "Ash",
+      id: "g1", game: "Stardew Valley", start: { kind: "recipe", id: RECIPE_ID }, name: "Ash", title: "Friday Crew",
       createdMs: nowMs - 3_600_000, playedMs: played ? nowMs - 86_400_000 : null, done: played ? 12 : 0, total: played ? 80 : 0,
       starting: false, joined: false,
       friends: [
@@ -1885,18 +1901,24 @@ function initialGames(scenario: string, nowMs: number): SavedGame[] {
       collecting: !played, website: played,
     }];
   }
+  if (scenario === "gamesTwoRuns") {
+    return [bridge, { ...bridge, id: "g6", title: "Rainy Day Run", createdMs: nowMs - 5 * day, playedMs: nowMs - 3 * day, done: 210, total: 480 }];
+  }
   if (scenario === "gamesJoined" || scenario === "inviteGone") return [friends, bridge];
   if (scenario === "games" || scenario === "startFilesMissing") return [bridge];
   if (scenario === "gamesMany") {
     return [
       bridge,
-      { id: "g2", game: "Pokemon Emerald", start: { kind: "rom" }, name: "Bridge", createdMs: nowMs - 7 * day, playedMs: nowMs - 2 * day, done: 140, total: 391, starting: false, joined: false, friends: null, collecting: false, website: false },
-      { id: "g3", game: "A Link to the Past", start: { kind: "rom" }, name: "Bridge", createdMs: nowMs - 5 * day, playedMs: null, done: 0, total: 0, starting: false, joined: false, friends: null, collecting: false, website: false },
-      { id: "g4", game: "Super Metroid", start: { kind: "rom" }, name: "Bridge", createdMs: nowMs - 10 * day, playedMs: nowMs - 9 * day, done: 12, total: 100, starting: false, joined: false, friends: null, collecting: false, website: false },
+      { id: "g2", game: "Pokemon Emerald", start: { kind: "rom" }, name: "Bridge", title: "Quiet Harbor", createdMs: nowMs - 7 * day, playedMs: nowMs - 2 * day, done: 140, total: 391, starting: false, joined: false, friends: null, collecting: false, website: false },
+      { id: "g3", game: "A Link to the Past", start: { kind: "rom" }, name: "Bridge", title: "Lucky Kettle", createdMs: nowMs - 5 * day, playedMs: null, done: 0, total: 0, starting: false, joined: false, friends: null, collecting: false, website: false },
+      { id: "g4", game: "Super Metroid", start: { kind: "rom" }, name: "Bridge", title: "Calm River", createdMs: nowMs - 10 * day, playedMs: nowMs - 9 * day, done: 12, total: 100, starting: false, joined: false, friends: null, collecting: false, website: false },
     ];
   }
   return [];
 }
+
+/** What the fake names a run when the player gives no name. */
+const GENERATED_TITLES = ["Breezy Meadow", "Golden Acorn", "Misty Pebble", "Jolly Compass", "Cozy Teapot"];
 
 const INVITE_NOT_A_LINK = "That doesn't look like a link. It looks like https://archipelago.gg/… or archipelago.gg:38281.";
 

@@ -71,7 +71,7 @@ describe("App routing", () => {
     await screen.findByRole("heading", { name: "Your games" });
     fake.dropFiles({ kind: "drop", paths: ["/tmp/AP_1_P1_Bridge.apemerald"] });
     expect(await button("Open the tracker")).toBeTruthy();
-    expect(fake.calls.find((c) => c.method === "gameJoinFile")?.args).toEqual(["/tmp/AP_1_P1_Bridge.apemerald"]);
+    expect(fake.calls.find((c) => c.method === "gameJoinFile")?.args).toEqual(["/tmp/AP_1_P1_Bridge.apemerald", undefined]);
   });
 
   it("opens Play for a patch file opened from the file manager", async () => {
@@ -92,17 +92,46 @@ describe("The first screen", () => {
   });
   it("shows a remembered game under Continue, and Continue opens the Play step", async () => {
     start("games");
-    await button("Continue Stardew Valley");
+    await button("Continue Sleepy Lantern");
     expect(screen.getByRole("heading", { name: "Continue" })).toBeTruthy();
-    await fireEvent.click(await button("Continue Stardew Valley"));
+    await fireEvent.click(await button("Continue Sleepy Lantern"));
     expect(await button("Open the tracker")).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Your games" })).toBeNull();
+  });
+  it("tells two runs of one game apart: the run's name is the headline, the game starts the small line", async () => {
+    start("gamesTwoRuns");
+    expect(await button("Continue Sleepy Lantern")).toBeTruthy();
+    expect(await button("Continue Rainy Day Run")).toBeTruthy();
+    expect(screen.getAllByText(/^Stardew Valley · By myself/)).toHaveLength(2);
+  });
+  it("renames a run in place: Enter saves, Escape cancels, leaving the field saves, empty picks a new name", async () => {
+    const fake = start("gamesTwoRuns");
+    const rename = async (title: string, value: string, key: string) => {
+      await fireEvent.click(await button(`Rename ${title}`));
+      const field = await screen.findByRole("textbox", { name: `Name for ${title}` });
+      await fireEvent.input(field, { target: { value } });
+      await fireEvent.keyDown(field, { key });
+    };
+    await rename("Sleepy Lantern", "Nope", "Escape");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(fake.calls.some((c) => c.method === "gameRename")).toBe(false);
+    await rename("Sleepy Lantern", "  Friday run ", "Enter");
+    expect(await button("Continue Friday run")).toBeTruthy();
+    expect(fake.calls.find((c) => c.method === "gameRename")?.args).toEqual(["g1", "Friday run"]);
+    await fireEvent.click(await button("Rename Rainy Day Run"));
+    const blurred = await screen.findByRole("textbox", { name: "Name for Rainy Day Run" });
+    await fireEvent.input(blurred, { target: { value: "Saturday" } });
+    await fireEvent.blur(blurred);
+    expect(await button("Continue Saturday")).toBeTruthy();
+    await rename("Saturday", "   ", "Enter");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Continue Saturday" })).toBeNull());
+    expect(fake.calls.filter((c) => c.method === "gameRename").at(-1)?.args).toEqual(["g6", ""]);
   });
   it("lists all four remembered games when there are more than three", async () => {
     start("gamesMany");
     await fireEvent.click(await button("All 4 games you started"));
-    for (const game of ["Stardew Valley", "Pokemon Emerald", "A Link to the Past", "Super Metroid"]) {
-      expect(await button(`Continue ${game}`)).toBeTruthy();
+    for (const title of ["Sleepy Lantern", "Quiet Harbor", "Lucky Kettle", "Calm River"]) {
+      expect(await button(`Continue ${title}`)).toBeTruthy();
     }
   });
   it("says Pick a game to play. until a game has been played", async () => {
@@ -110,7 +139,7 @@ describe("The first screen", () => {
     expect(await screen.findByText("Pick a game to play.")).toBeTruthy();
     cleanup();
     start("games");
-    await button("Continue Stardew Valley");
+    await button("Continue Sleepy Lantern");
     expect(screen.queryByText("Pick a game to play.")).toBeNull();
   });
   it("offers to host a dropped .yaml settings file", async () => {
@@ -385,7 +414,7 @@ describe("First screen drawer", () => {
     start("gamesMany");
     await fireEvent.click(await button("All 4 games you started"));
     expect(screen.getAllByRole("button", { name: /^Continue / })).toHaveLength(4);
-    await fireEvent.click(await button("Continue Stardew Valley"));
+    await fireEvent.click(await button("Continue Sleepy Lantern"));
     expect(await button("Open the tracker")).toBeTruthy();
   });
 
@@ -634,7 +663,7 @@ describe("I was invited", () => {
     await fireEvent.click(await screen.findByRole("radio", { name: /Bridge/ }));
     await fireEvent.click(await button("Join"));
     expect(await button("Open the tracker")).toBeTruthy();
-    expect(fake.calls.find((c) => c.method === "gameJoin")?.args).toEqual(["https://archipelago.gg/room/aBcD123", "Bridge", "Stardew Valley"]);
+    expect(fake.calls.find((c) => c.method === "gameJoin")?.args).toEqual(["https://archipelago.gg/room/aBcD123", "Bridge", "Stardew Valley", ""]);
   });
 
   it("asks for the name when an address lists no players", async () => {
@@ -643,7 +672,17 @@ describe("I was invited", () => {
     await fireEvent.input(await screen.findByLabelText("Your name in the game"), { target: { value: "Bridge" } });
     await fireEvent.click(await button("Join"));
     await button("Open the tracker");
-    expect(fake.calls.find((c) => c.method === "gameJoin")?.args).toEqual(["localhost:38281", "Bridge", ""]);
+    expect(fake.calls.find((c) => c.method === "gameJoin")?.args).toEqual(["localhost:38281", "Bridge", "", ""]);
+  });
+
+  it("a join form sends the run's optional name too", async () => {
+    const fake = start("", "invited");
+    await paste("localhost:38281");
+    await fireEvent.input(await screen.findByLabelText("Your name in the game"), { target: { value: "Bridge" } });
+    await fireEvent.input(screen.getByLabelText("Name this run (optional)"), { target: { value: "Trip" } });
+    await fireEvent.click(await button("Join"));
+    await button("Open the tracker");
+    expect(fake.calls.find((c) => c.method === "gameJoin")?.args[3]).toBe("Trip");
   });
 
   it("says why a link is wrong, in plain words, and stays on the box", async () => {
@@ -694,8 +733,8 @@ describe("I was invited", () => {
 
   it("shows a joined game as With friends, and Continue says when it is gone", async () => {
     start("inviteGone");
-    expect(await screen.findByText(/^With friends/)).toBeTruthy();
-    await fireEvent.click((await screen.findAllByRole("button", { name: "Continue Stardew Valley" }))[0]);
+    expect(await screen.findByText(/· With friends/)).toBeTruthy();
+    await fireEvent.click((await screen.findAllByRole("button", { name: "Continue Merry Orchard" }))[0]);
     expect(await screen.findByText("This game is gone from archipelago.gg.")).toBeTruthy();
     expect((await screen.findAllByRole("button", { name: "Forget this game" })).length).toBeGreaterThan(0);
   });
@@ -710,6 +749,17 @@ describe("Play with friends", () => {
     await fireEvent.click(await button("Next"));
     await screen.findByRole("heading", { name: "Invite your friends" });
   };
+  it("the run's optional name goes with the new game", async () => {
+    const fake = start();
+    await fireEvent.click(await button(/^Stardew Valley/));
+    await fireEvent.click(await button("Play with friends"));
+    await fireEvent.input(await screen.findByLabelText("Your name in the game"), { target: { value: "Ash" } });
+    await fireEvent.input(screen.getByLabelText("Name this run (optional)"), { target: { value: "Our run" } });
+    expect(screen.getByText("pallago picks a name if you leave this empty.")).toBeTruthy();
+    await fireEvent.click(await button("Next"));
+    await screen.findByRole("heading", { name: "Invite your friends" });
+    expect(fake.calls.find((c) => c.method === "friendsNew")?.args[4]).toBe("Our run");
+  });
   const addFriends = async () => fireEvent.click(await button("Add a friend's file…"));
 
   it("the header's I was invited opens the link step", async () => {
@@ -721,7 +771,7 @@ describe("Play with friends", () => {
   it("setting up makes the game with friendsNew, then Invite lists the player", async () => {
     const fake = start();
     await setUpFriends();
-    expect(fake.calls.find((c) => c.method === "friendsNew")?.args).toEqual(["Stardew Valley", "stardew-valley", "Ash", {}]);
+    expect(fake.calls.find((c) => c.method === "friendsNew")?.args).toEqual(["Stardew Valley", "stardew-valley", "Ash", {}, ""]);
     const who = screen.getByRole("region", { name: "Who's in" });
     expect(within(who).getByText("Ash")).toBeTruthy();
     expect(within(who).getByText("You")).toBeTruthy();
@@ -766,7 +816,7 @@ describe("Play with friends", () => {
 
   it("Continue on a game still collecting opens Invite", async () => {
     start("friendsCollecting");
-    await fireEvent.click(await button("Continue Stardew Valley"));
+    await fireEvent.click(await button("Continue Friday Crew"));
     expect(await screen.findByRole("heading", { name: "Invite your friends" })).toBeTruthy();
   });
 });

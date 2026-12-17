@@ -550,7 +550,7 @@ export interface Backend {
   games(): Promise<SavedGame[]>;
   /** Remembers a new game and starts it. `recipe` is the PC game's recipe id, null for a ROM game.
    *  `values` holds every option's value; {} means Archipelago's own defaults ("Recommended"). */
-  gameNew(game: string, recipe: string | null, name: string, values: Record<string, JsonValue>): Promise<SavedGame>;
+  gameNew(game: string, recipe: string | null, name: string, values: Record<string, JsonValue>, title?: string): Promise<SavedGame>;
   /** Starts or continues a remembered game and returns at once. Rejected while another game is starting. */
   gameStart(id: string): Promise<void>;
   /** Answers the start's question: true goes on, false stops the start. */
@@ -571,16 +571,18 @@ export interface Backend {
   inviteLookUp(input: string): Promise<RoomLookup>;
   /** Remembers a game someone else runs and starts it. `target` is `RoomLookup.target`; `game` the player's
    *  title, "" when a bare address listed no players. */
-  gameJoin(target: string, name: string, game: string): Promise<SavedGame>;
+  gameJoin(target: string, name: string, game: string, title?: string): Promise<SavedGame>;
   /** Remembers and starts the game a friend's file is for; title, name and address come from the file. */
-  gameJoinFile(path: string): Promise<SavedGame>;
+  gameJoinFile(path: string, title?: string): Promise<SavedGame>;
+  /** Renames a remembered game. Trimmed, at most 40 characters; empty picks a new generated name. */
+  gameRename(id: string, title: string): Promise<SavedGame>;
   /** Keeps the password for a joined game, then starts it again (the "password" fix). */
   gameSetPassword(id: string, password: string): Promise<void>;
   /** Keeps a copy of the friend's file for a joined game, then starts it again (the "chooseFile" fix). */
   gameAddFile(id: string, path: string): Promise<void>;
   // friends:
   /** Remembers a new game to play with friends, without starting it. Same arguments as gameNew. */
-  friendsNew(game: string, recipe: string | null, name: string, values: Record<string, JsonValue>): Promise<SavedGame>;
+  friendsNew(game: string, recipe: string | null, name: string, values: Record<string, JsonValue>, title?: string): Promise<SavedGame>;
   /** Checks a friend's file and adds them to the game's "Who's in"; rejects with a plain sentence. */
   friendsAdd(id: string, path: string): Promise<SavedGame>;
   /** Takes the friend called `name` out of the game. */
@@ -820,6 +822,8 @@ export interface SavedGame {
   start: GameStart;
   /** The player's name in the game. */
   name: string;
+  /** What the run is called, like "Sleepy Lantern"; the player can change it. */
+  title: string;
   /** Unix time in milliseconds. */
   createdMs: number;
   /** When a start last reached the end; null until the first does. */

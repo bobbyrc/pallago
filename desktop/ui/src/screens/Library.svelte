@@ -53,7 +53,27 @@
   const platformOf = (g: SavedGame): Platform =>
     g.start.kind === "recipe" ? "pc" : (view.games.find((x) => x.name === g.game)?.platform ?? "other");
   const metaOf = (g: SavedGame) =>
-    g.collecting ? "Inviting friends" : g.starting ? "Starting…" : `${g.joined || g.friends ? "With friends" : "By myself"} · ${relativeTime(g.playedMs ?? g.createdMs, Date.now())}`;
+    `${g.game} · ` + (g.collecting ? "Inviting friends" : g.starting ? "Starting…" : `${g.joined || g.friends ? "With friends" : "By myself"} · ${relativeTime(g.playedMs ?? g.createdMs, Date.now())}`);
+
+  // run-names: the headline is edited in place; Enter or leaving the field saves, Escape cancels.
+  let renaming = $state<{ id: string; value: string } | null>(null);
+  let renameError = $state("");
+  const editing = (node: HTMLInputElement) => { node.focus(); node.select(); };
+  async function saveRename(g: SavedGame) {
+    if (renaming?.id !== g.id) return;
+    const typed = renaming.value.trim();
+    renaming = null;
+    if (typed === g.title) return;
+    try {
+      const renamed = await backend.gameRename(g.id, typed);
+      saved = saved.map((x) => (x.id === renamed.id ? renamed : x));
+      renameError = "";
+    } catch (e) { renameError = (e as Error).message; }
+  }
+  function renameKey(e: KeyboardEvent, g: SavedGame) {
+    if (e.key === "Enter") { e.preventDefault(); void saveRename(g); }
+    else if (e.key === "Escape") { e.stopPropagation(); renaming = null; }
+  }
 
   // library-home: a patch, world or settings file dropped on the screen opens the right step.
   let dropTargeted = $state(false);
@@ -268,22 +288,36 @@
           <h2 id="continue-heading" class="label caps">Continue</h2>
           <ul class="strip" role="list">
             {#each shownSaved as g (g.id)}
-              <li>
-                <button class="recent" aria-describedby="recent-{g.id}" onclick={() => onContinue(g.id)}>
-                  <span class="mini"><CoverArt name={g.game} platform={platformOf(g)} {load} /></span>
-                  <span class="rtext">
-                    <b><span class="sr-only">Continue</span> {g.game}</b>
-                    <span class="rmeta" id="recent-{g.id}" aria-hidden="true">
-                      <small class="muted">{metaOf(g)}</small>
-                      {#if g.total > 0}
-                        <span class="rprog"><ProgressBar done={g.done} total={g.total} /><small class="muted">{g.done} of {g.total}</small></span>
-                      {/if}
+              <li class="recent-item">
+                {#if renaming?.id === g.id}
+                  <div class="recent">
+                    <span class="mini"><CoverArt name={g.game} platform={platformOf(g)} {load} /></span>
+                    <span class="rtext">
+                      <input class="field rename" aria-label="Name for {g.title}" maxlength="40" autocomplete="off" spellcheck="false"
+                        bind:value={renaming.value} use:editing onkeydown={(e) => renameKey(e, g)} onblur={() => saveRename(g)} />
+                      <small class="muted rline">{metaOf(g)}</small>
                     </span>
-                  </span>
-                </button>
+                  </div>
+                {:else}
+                  <button class="recent" aria-describedby="recent-{g.id}" onclick={() => onContinue(g.id)}>
+                    <span class="mini"><CoverArt name={g.game} platform={platformOf(g)} {load} /></span>
+                    <span class="rtext">
+                      <b title={g.title}><span class="sr-only">Continue</span> {g.title}</b>
+                      <span class="rmeta" id="recent-{g.id}" aria-hidden="true">
+                        <small class="muted rline" title={metaOf(g)}>{metaOf(g)}</small>
+                        {#if g.total > 0}
+                          <span class="rprog"><ProgressBar done={g.done} total={g.total} /><small class="muted">{g.done} of {g.total}</small></span>
+                        {/if}
+                      </span>
+                    </span>
+                  </button>
+                  <button class="rename-button" aria-label="Rename {g.title}" title="Rename"
+                    onclick={() => (renaming = { id: g.id, value: g.title })}><Icon name="pencil" size={12} /></button>
+                {/if}
               </li>
             {/each}
           </ul>
+          {#if renameError}<p class="hint small" role="alert">{renameError}</p>{/if}
           {#if saved.length > 3}
             <button class="plain link" onclick={() => (showAll = !showAll)}>{showAll ? "Fewer games" : `All ${saved.length} games you started`}</button>
           {/if}
@@ -389,7 +423,7 @@
   .recents { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
   .strip {
     list-style: none; margin: 0; padding: 0; align-self: stretch;
-    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 10px;
   }
   .recent {
     width: 100%; display: flex; gap: 10px; align-items: center; padding: 8px; border-radius: 12px; text-align: left;
@@ -399,6 +433,18 @@
   }
   .recent:hover { box-shadow: var(--shadow-lift); border-color: var(--accent); }
   .recent:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .recent-item { position: relative; }
+  /* A quiet sibling of the card, never inside its button: shown on hover or focus. */
+  .rename-button {
+    position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; display: grid; place-items: center;
+    padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; opacity: 0.55;
+  }
+  .rtext b { margin-right: 22px; }
+  .recent-item:hover .rename-button, .recent-item:focus-within .rename-button, .rename-button:focus-visible { opacity: 1; }
+  .rename-button:hover { color: var(--text); background: var(--separator); }
+  .rename-button:focus-visible { outline: 2px solid var(--focus); }
+  .rline { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rename { padding: 2px 6px; font-size: 13px; width: 100%; box-sizing: border-box; }
   .mini { width: 42px; flex: none; }
   .mini :global(.short), .mini :global(.title), .mini :global(svg) { display: none; }
   .rtext { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }

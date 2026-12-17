@@ -495,7 +495,7 @@ async fn a_pc_game_goes_from_new_to_the_tracker_and_asks_once() {
             "Fake Game".into(),
             Some("fake".into()),
             "Bridge".into(),
-            Map::new(),
+            Map::new(), None,
         )
         .await
         .unwrap();
@@ -539,7 +539,7 @@ async fn a_pc_game_stops_ready_and_launches_only_when_asked() {
             "Fake Game".into(),
             Some("fake".into()),
             "Bridge".into(),
-            Map::new(),
+            Map::new(), None,
         )
         .await
         .unwrap();
@@ -589,7 +589,7 @@ async fn a_launched_game_is_not_launched_twice() {
             "Fake Game".into(),
             Some("fake".into()),
             "Bridge".into(),
-            Map::new(),
+            Map::new(), None,
         )
         .await
         .unwrap();
@@ -613,7 +613,7 @@ async fn a_forgotten_game_fails_its_launch_in_words() {
             "Fake Game".into(),
             Some("fake".into()),
             "Bridge".into(),
-            Map::new(),
+            Map::new(), None,
         )
         .await
         .unwrap();
@@ -645,7 +645,7 @@ async fn stop_during_a_launch_changes_nothing() {
             "Fake Game".into(),
             Some("fake".into()),
             "Bridge".into(),
-            Map::new(),
+            Map::new(), None,
         )
         .await
         .unwrap();
@@ -676,7 +676,7 @@ async fn a_rom_game_stops_on_its_checklist_then_reaches_the_tracker() {
     );
     let app = &flow.app;
     let saved = app
-        .game_new("Pokemon Emerald".into(), None, "Bridge".into(), Map::new())
+        .game_new("Pokemon Emerald".into(), None, "Bridge".into(), Map::new(), None)
         .await
         .unwrap();
 
@@ -736,7 +736,7 @@ async fn a_rom_game_waits_for_launch() {
     );
     let app = &flow.app;
     let saved = app
-        .game_new("Pokemon Emerald".into(), None, "Bridge".into(), Map::new())
+        .game_new("Pokemon Emerald".into(), None, "Bridge".into(), Map::new(), None)
         .await
         .unwrap();
     wait_for_start(app, |v| !v.running).await;
@@ -796,7 +796,7 @@ async fn two_concurrent_retroarch_installs_fetch_the_archive_once() {
     let flow = flow_app(&dir, Host::works(), Vec::new());
     answer_retroarch(&flow);
     let app = &flow.app;
-    app.game_new("Pokemon Emerald".into(), None, "Bridge".into(), Map::new())
+    app.game_new("Pokemon Emerald".into(), None, "Bridge".into(), Map::new(), None)
         .await
         .unwrap();
     wait_for_start(app, |v| matches!(v.ask, Some(StartAsk::InstallRetroArch { .. }))).await;
@@ -865,7 +865,7 @@ async fn an_snes_game_asks_once_for_sni_and_is_ready_after_it_downloads() {
     let app = &flow.app;
     app.play_choose_retroarch(RETROARCH.into()).await;
     let saved = app
-        .game_new("Super Metroid".into(), None, "Bridge".into(), Map::new())
+        .game_new("Super Metroid".into(), None, "Bridge".into(), Map::new(), None)
         .await
         .unwrap();
 
@@ -898,7 +898,7 @@ async fn an_snes_game_with_no_retroarch_and_no_sni_asks_once_for_both() {
     answer_retroarch(&flow);
     answer_snes_core(&flow);
     let app = &flow.app;
-    app.game_new("Super Metroid".into(), None, "Bridge".into(), Map::new())
+    app.game_new("Super Metroid".into(), None, "Bridge".into(), Map::new(), None)
         .await
         .unwrap();
 
@@ -926,7 +926,7 @@ async fn not_now_on_sni_stops_the_snes_start_and_downloads_nothing() {
     let flow = flow_app(&dir, Host { snes: true, ..Host::works() }, snes_present(&dir));
     let app = &flow.app;
     app.play_choose_retroarch(RETROARCH.into()).await;
-    app.game_new("Super Metroid".into(), None, "Bridge".into(), Map::new())
+    app.game_new("Super Metroid".into(), None, "Bridge".into(), Map::new(), None)
         .await
         .unwrap();
     wait_for_start(app, |v| matches!(v.ask, Some(StartAsk::InstallSni { .. }))).await;
@@ -949,7 +949,7 @@ async fn an_sni_download_that_does_not_match_fails_set_up_with_retry() {
     flow.fetch.answer(SNI_URL, 200, vec![0u8; SNI_ARCHIVE.len()]);
     let app = &flow.app;
     app.play_choose_retroarch(RETROARCH.into()).await;
-    app.game_new("Super Metroid".into(), None, "Bridge".into(), Map::new())
+    app.game_new("Super Metroid".into(), None, "Bridge".into(), Map::new(), None)
         .await
         .unwrap();
     wait_for_start(app, |v| matches!(v.ask, Some(StartAsk::InstallSni { .. }))).await;
@@ -979,7 +979,7 @@ async fn an_installed_sni_is_not_asked_for_or_downloaded_again() {
     let flow = flow_app(&dir, Host { snes: true, ..Host::works() }, snes_present(&dir));
     let app = &flow.app;
     app.play_choose_retroarch(RETROARCH.into()).await;
-    app.game_new("Super Metroid".into(), None, "Bridge".into(), Map::new())
+    app.game_new("Super Metroid".into(), None, "Bridge".into(), Map::new(), None)
         .await
         .unwrap();
 
@@ -999,7 +999,7 @@ async fn a_gba_game_never_asks_for_sni() {
     let flow = flow_app(&dir, Host::works(), vec![PathBuf::from(RETROARCH), core, info]);
     let app = &flow.app;
     app.play_choose_retroarch(RETROARCH.into()).await;
-    app.game_new("Pokemon Emerald".into(), None, "Bridge".into(), Map::new())
+    app.game_new("Pokemon Emerald".into(), None, "Bridge".into(), Map::new(), None)
         .await
         .unwrap();
 
@@ -1017,7 +1017,7 @@ async fn an_snes_launch_runs_sni_and_the_sni_client() {
     let app = &flow.app;
     app.play_choose_retroarch(RETROARCH.into()).await;
     let saved = app
-        .game_new("Super Metroid".into(), None, "Bridge".into(), Map::new())
+        .game_new("Super Metroid".into(), None, "Bridge".into(), Map::new(), None)
         .await
         .unwrap();
     wait_for_start(app, |v| matches!(v.ask, Some(StartAsk::InstallSni { .. }))).await;
@@ -1050,7 +1050,7 @@ async fn a_rom_game_with_no_retroarch_asks_once_then_is_ready() {
     answer_retroarch(&flow);
     let app = &flow.app;
     let saved = app
-        .game_new("Pokemon Emerald".into(), None, "Bridge".into(), Map::new())
+        .game_new("Pokemon Emerald".into(), None, "Bridge".into(), Map::new(), None)
         .await
         .unwrap();
 
@@ -1112,7 +1112,7 @@ async fn not_now_stops_the_rom_start_and_downloads_nothing() {
     let flow = flow_app(&dir, Host::works(), Vec::new());
     answer_retroarch(&flow);
     let app = &flow.app;
-    app.game_new("Pokemon Emerald".into(), None, "Bridge".into(), Map::new())
+    app.game_new("Pokemon Emerald".into(), None, "Bridge".into(), Map::new(), None)
         .await
         .unwrap();
     wait_for_start(app, |v| matches!(v.ask, Some(StartAsk::InstallRetroArch { .. }))).await;
@@ -1135,7 +1135,7 @@ async fn a_failed_retroarch_download_fails_set_up_with_retry() {
     answer_retroarch(&flow);
     flow.fetch.answer(RETROARCH_URL, 500, Vec::new());
     let app = &flow.app;
-    app.game_new("Pokemon Emerald".into(), None, "Bridge".into(), Map::new())
+    app.game_new("Pokemon Emerald".into(), None, "Bridge".into(), Map::new(), None)
         .await
         .unwrap();
     wait_for_start(app, |v| matches!(v.ask, Some(StartAsk::InstallRetroArch { .. }))).await;
@@ -1158,7 +1158,7 @@ async fn a_retroarch_download_that_does_not_match_fails_with_retry() {
     flow.fetch
         .answer(RETROARCH_URL, 200, vec![0u8; RETROARCH_7Z.len()]);
     let app = &flow.app;
-    app.game_new("Pokemon Emerald".into(), None, "Bridge".into(), Map::new())
+    app.game_new("Pokemon Emerald".into(), None, "Bridge".into(), Map::new(), None)
         .await
         .unwrap();
     wait_for_start(app, |v| matches!(v.ask, Some(StartAsk::InstallRetroArch { .. }))).await;
@@ -1189,7 +1189,7 @@ async fn game_launch_is_refused_before_the_game_is_ready() {
             "Fake Game".into(),
             Some("fake".into()),
             "Bridge".into(),
-            Map::new(),
+            Map::new(), None,
         )
         .await
         .unwrap();
@@ -1218,7 +1218,7 @@ async fn a_failed_shuffle_stops_the_start_with_its_fix() {
             "Fake Game".into(),
             Some("fake".into()),
             "Bridge".into(),
-            Map::new(),
+            Map::new(), None,
         )
         .await
         .unwrap();
@@ -1256,7 +1256,7 @@ async fn a_failed_room_stops_the_start_after_the_shuffle() {
             "Fake Game".into(),
             Some("fake".into()),
             "Bridge".into(),
-            Map::new(),
+            Map::new(), None,
         )
         .await
         .unwrap();
@@ -1283,7 +1283,7 @@ async fn a_pc_game_whose_folder_is_gone_asks_for_it_to_be_chosen() {
             "Fake Game".into(),
             Some("fake".into()),
             "Bridge".into(),
-            Map::new(),
+            Map::new(), None,
         )
         .await
         .unwrap();
@@ -1319,7 +1319,7 @@ async fn a_failed_launch_keeps_the_set_up_game_finished() {
             "Fake Game".into(),
             Some("fake".into()),
             "Bridge".into(),
-            Map::new(),
+            Map::new(), None,
         )
         .await
         .unwrap();
@@ -1362,7 +1362,7 @@ async fn cancel_stops_the_start_and_the_shuffle() {
             "Fake Game".into(),
             Some("fake".into()),
             "Bridge".into(),
-            Map::new(),
+            Map::new(), None,
         )
         .await
         .unwrap();
@@ -1390,7 +1390,7 @@ async fn the_start_keeps_running_without_the_screen() {
             "Fake Game".into(),
             Some("fake".into()),
             "Bridge".into(),
-            Map::new(),
+            Map::new(), None,
         )
         .await
         .unwrap();
@@ -1420,7 +1420,7 @@ async fn a_game_survives_a_restart_and_continue_serves_it_again_on_the_same_port
             "Fake Game".into(),
             Some("fake".into()),
             "Bridge".into(),
-            Map::new(),
+            Map::new(), None,
         )
         .await
         .unwrap();
@@ -1468,7 +1468,7 @@ async fn continue_on_a_changed_port_says_the_new_address() {
             "Fake Game".into(),
             Some("fake".into()),
             "Bridge".into(),
-            Map::new(),
+            Map::new(), None,
         )
         .await
         .unwrap();
@@ -1520,7 +1520,7 @@ async fn another_game_on_this_computer_is_asked_about_first() {
             "Fake Game".into(),
             Some("fake".into()),
             "Bridge".into(),
-            Map::new(),
+            Map::new(), None,
         )
         .await
         .unwrap();
@@ -1558,7 +1558,7 @@ async fn declining_the_pc_game_set_up_leaves_no_step_spinning() {
             "Fake Game".into(),
             Some("fake".into()),
             "Bridge".into(),
-            Map::new(),
+            Map::new(), None,
         )
         .await
         .unwrap();
@@ -1590,7 +1590,7 @@ async fn forget_deletes_the_game_and_its_folder() {
             "Fake Game".into(),
             Some("fake".into()),
             "Bridge".into(),
-            Map::new(),
+            Map::new(), None,
         )
         .await
         .unwrap();
@@ -1616,7 +1616,7 @@ async fn forget_refuses_an_id_it_does_not_remember_and_touches_nothing() {
             "Fake Game".into(),
             Some("fake".into()),
             "Bridge".into(),
-            Map::new(),
+            Map::new(), None,
         )
         .await
         .unwrap();
@@ -1652,7 +1652,7 @@ async fn a_second_game_is_refused_while_one_is_starting() {
             "Fake Game".into(),
             Some("fake".into()),
             "Bridge".into(),
-            Map::new(),
+            Map::new(), None,
         )
         .await
         .unwrap();
@@ -1667,7 +1667,7 @@ async fn a_second_game_is_refused_while_one_is_starting() {
             "Fake Game".into(),
             Some("fake".into()),
             "Bridge".into(),
-            Map::new(),
+            Map::new(), None,
         )
         .await;
 
@@ -1706,6 +1706,7 @@ async fn forget_refuses_ids_pallago_never_makes() {
             game: "Fake Game".into(),
             start: crate::api::GameStart::Rom,
             name: "Bridge".into(),
+            title: "Run".into(),
             created_ms: 1,
             played_ms: None,
             done: 0,
@@ -1763,7 +1764,7 @@ async fn a_game_whose_files_are_gone_says_so_and_is_not_shuffled_again() {
             "Fake Game".into(),
             Some("fake".into()),
             "Bridge".into(),
-            Map::new(),
+            Map::new(), None,
         )
         .await
         .unwrap();
@@ -1813,7 +1814,7 @@ async fn a_failed_start_leaves_nothing_running_to_ask_about() {
             "Fake Game".into(),
             Some("fake".into()),
             "Bridge".into(),
-            Map::new(),
+            Map::new(), None,
         )
         .await
         .unwrap();
@@ -1827,7 +1828,7 @@ async fn a_failed_start_leaves_nothing_running_to_ask_about() {
             "Fake Game".into(),
             Some("fake".into()),
             "Ash".into(),
-            Map::new(),
+            Map::new(), None,
         )
         .await
         .unwrap();
@@ -1854,7 +1855,7 @@ async fn a_cancelled_start_leaves_nothing_running_to_ask_about() {
             "Fake Game".into(),
             Some("fake".into()),
             "Bridge".into(),
-            Map::new(),
+            Map::new(), None,
         )
         .await
         .unwrap();
@@ -1987,7 +1988,7 @@ async fn a_link_and_a_picked_pc_player_reach_the_tracker_without_hosting() {
     assert_eq!(found.players.as_ref().map(Vec::len), Some(2));
     let saved = flow
         .app
-        .game_join(found.target, "Bridge".into(), "Fake Game".into())
+        .game_join(found.target, "Bridge".into(), "Fake Game".into(), None)
         .await
         .unwrap();
     assert!(saved.joined);
@@ -2019,7 +2020,7 @@ async fn a_rom_player_from_a_link_asks_for_the_friends_file_then_reaches_the_tra
     fs::write(&good, "rom").unwrap();
 
     let saved = app
-        .game_join(ROOM_PAGE.into(), "Bridge".into(), "Pokemon Emerald".into())
+        .game_join(ROOM_PAGE.into(), "Bridge".into(), "Pokemon Emerald".into(), None)
         .await
         .unwrap();
     assert_eq!(saved.start, GameStart::Rom);
@@ -2051,7 +2052,7 @@ async fn a_dropped_friends_file_goes_straight_to_its_game() {
     fs::write(&good, "rom").unwrap();
 
     let saved = app
-        .game_join_file(friends_file(&dir, "AP_1_P1_Bridge_linked.apemerald"))
+        .game_join_file(friends_file(&dir, "AP_1_P1_Bridge_linked.apemerald"), None)
         .await
         .unwrap();
     assert_eq!((saved.game.as_str(), saved.name.as_str()), ("Pokemon Emerald", "Bridge"));
@@ -2066,9 +2067,9 @@ async fn a_dropped_friends_file_goes_straight_to_its_game() {
     assert!(flow.fetch.asked().is_empty(), "an address is joined as it is");
 
     // A file that names no game to join, or isn't a friend's file at all, is refused up front.
-    let unlinked = app.game_join_file(friends_file(&dir, "AP_2_P1_Bridge.apemerald")).await;
+    let unlinked = app.game_join_file(friends_file(&dir, "AP_2_P1_Bridge.apemerald"), None).await;
     assert!(unlinked.unwrap_err().contains("doesn't say where"));
-    assert!(app.game_join_file(friends_file(&dir, "notes.txt")).await.is_err());
+    assert!(app.game_join_file(friends_file(&dir, "notes.txt"), None).await.is_err());
     assert_eq!(app.games().await.len(), 1);
 }
 
@@ -2088,7 +2089,7 @@ async fn continue_on_a_joined_game_wakes_its_link_and_follows_a_new_port() {
     find_recipe(app, &dir).await;
     room_up(&flow, FAKE_GAME_ROOM, 38281);
     let saved = app
-        .game_join(ROOM_PAGE.into(), "Bridge".into(), "Fake Game".into())
+        .game_join(ROOM_PAGE.into(), "Bridge".into(), "Fake Game".into(), None)
         .await
         .unwrap();
     wait_for_start(app, is_allow).await;
@@ -2118,7 +2119,7 @@ async fn continue_on_a_joined_game_that_is_gone_offers_to_forget_it() {
     let app = &flow.app;
     // No answers: the room page is 404, as for a room archipelago.gg deleted.
     let saved = app
-        .game_join(ROOM_PAGE.into(), "Mara".into(), "Fake Game".into())
+        .game_join(ROOM_PAGE.into(), "Mara".into(), "Fake Game".into(), None)
         .await
         .unwrap();
     let view = wait_for_start(app, |v| !v.running).await;
@@ -2151,7 +2152,7 @@ async fn a_joined_game_that_needs_a_password_asks_for_it_then_joins() {
     let app = &flow.app;
     find_recipe(app, &dir).await;
     let saved = app
-        .game_join(ADDRESS.into(), "Bridge".into(), "Fake Game".into())
+        .game_join(ADDRESS.into(), "Bridge".into(), "Fake Game".into(), None)
         .await
         .unwrap();
     let view = wait_for_start(app, |v| !v.running).await;
@@ -2179,7 +2180,7 @@ async fn a_bare_address_learns_the_title_from_the_tracker() {
     let flow = flow_app(&dir, Host::works(), rom_ready(&dir));
     let app = &flow.app;
     let saved = app
-        .game_join(ADDRESS.into(), "Bridge".into(), String::new())
+        .game_join(ADDRESS.into(), "Bridge".into(), String::new(), None)
         .await
         .unwrap();
     let view = wait_for_start(app, |v| !v.running).await;
@@ -2202,8 +2203,8 @@ async fn the_invited_look_up_speaks_plain_words() {
         assert!(!message.to_lowercase().contains("room"), "{message}");
         assert!(!message.to_lowercase().contains("host"), "{message}");
     }
-    assert!(app.game_join("  ".into(), "Bridge".into(), String::new()).await.is_err());
-    assert!(app.game_join(ADDRESS.into(), " ".into(), String::new()).await.is_err());
+    assert!(app.game_join("  ".into(), "Bridge".into(), String::new(), None).await.is_err());
+    assert!(app.game_join(ADDRESS.into(), " ".into(), String::new(), None).await.is_err());
     assert!(app.game_set_password("000000000000".into(), "x".into()).await.is_err());
     assert!(app.games().await.is_empty());
 }
@@ -2229,7 +2230,7 @@ async fn cancel_during_a_joined_games_join_ends_it() {
     let flow = flow_app_with(&dir, Host::works(), Vec::new(), Vec::new());
     find_recipe(&flow.app, &dir).await;
     flow.app
-        .game_join(ADDRESS.into(), "Bridge".into(), "Fake Game".into())
+        .game_join(ADDRESS.into(), "Bridge".into(), "Fake Game".into(), None)
         .await
         .unwrap();
     cancel_mid_join_leaves_the_tracker_idle(&flow.app, &flow.connector).await;
@@ -2241,7 +2242,7 @@ async fn cancel_during_a_hosted_games_join_ends_it() {
     let flow = flow_app_with(&dir, Host::works(), Vec::new(), Vec::new());
     find_recipe(&flow.app, &dir).await;
     flow.app
-        .game_new("Fake Game".into(), Some("fake".into()), "Bridge".into(), Map::new())
+        .game_new("Fake Game".into(), Some("fake".into()), "Bridge".into(), Map::new(), None)
         .await
         .unwrap();
     cancel_mid_join_leaves_the_tracker_idle(&flow.app, &flow.connector).await;
@@ -2256,12 +2257,12 @@ async fn a_start_saves_the_check_count_the_tracker_joins_with() {
         find_recipe(&flow.app, &dir).await;
         if joined {
             flow.app
-                .game_join(ADDRESS.into(), "Bridge".into(), "Fake Game".into())
+                .game_join(ADDRESS.into(), "Bridge".into(), "Fake Game".into(), None)
                 .await
                 .unwrap();
         } else {
             flow.app
-                .game_new("Fake Game".into(), Some("fake".into()), "Bridge".into(), Map::new())
+                .game_new("Fake Game".into(), Some("fake".into()), "Bridge".into(), Map::new(), None)
                 .await
                 .unwrap();
         }
@@ -2296,7 +2297,7 @@ async fn a_refused_or_failed_join_leaves_nothing_behind() {
     // The friend's file cannot be copied: nothing is kept.
     let unreadable = dir.join("AP_3_P1_Bridge_linked.apemerald");
     fs::create_dir_all(&unreadable).unwrap();
-    let copied = app.game_join_file(unreadable.to_string_lossy().into_owned()).await;
+    let copied = app.game_join_file(unreadable.to_string_lossy().into_owned(), None).await;
     assert!(copied.is_err());
     assert!(app.games().await.is_empty());
     assert!(game_folders(&dir).is_empty(), "{:?}", game_folders(&dir));
@@ -2306,11 +2307,11 @@ async fn a_refused_or_failed_join_leaves_nothing_behind() {
     let file = friends_file(&dir, "AP_1_P1_Bridge_slow.apemerald");
     let by_file = tokio::spawn({
         let app = app.clone();
-        async move { app.game_join_file(file).await }
+        async move { app.game_join_file(file, None).await }
     });
     tokio::time::sleep(Duration::from_millis(100)).await;
     let started = app
-        .game_join(ADDRESS.into(), "Bridge".into(), "Fake Game".into())
+        .game_join(ADDRESS.into(), "Bridge".into(), "Fake Game".into(), None)
         .await
         .unwrap();
     let refused = by_file.await.unwrap().unwrap_err();
@@ -2328,7 +2329,7 @@ async fn a_friends_file_with_a_name_pallago_refuses_is_refused() {
     let flow = flow_app(&dir, Host::works(), rom_ready(&dir));
     let message = flow
         .app
-        .game_join_file(friends_file(&dir, "AP_1_P1_reserved_linked.apemerald"))
+        .game_join_file(friends_file(&dir, "AP_1_P1_reserved_linked.apemerald"), None)
         .await
         .unwrap_err();
     assert!(message.contains("is reserved"), "{message}");
@@ -2372,6 +2373,7 @@ async fn new_friends_game(app: &App) -> String {
         Some("fake".into()),
         "Bridge".into(),
         Map::new(),
+        None,
     )
     .await
     .unwrap()
@@ -3220,4 +3222,116 @@ async fn a_friend_file_gone_bad_before_start_fails_in_plain_words() {
             message: "pallago couldn't shuffle this game.".into()
         }
     );
+}
+
+// run titles:
+fn is_generated_title(title: &str) -> bool {
+    title.split(' ').count() == 2 && title.split(' ').all(|w| w.chars().next().is_some_and(char::is_uppercase))
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_way_to_make_a_game_stores_the_given_title_or_a_generated_one() {
+    let dir = temp_dir("titles-create");
+    let flow = flow_app(&dir, Host::works(), rom_ready(&dir));
+    let app = &flow.app;
+    find_recipe(app, &dir).await;
+
+    let given = app
+        .friends_new("Fake Game".into(), Some("fake".into()), "Bridge".into(), Map::new(), Some("  Our run ".into()))
+        .await
+        .unwrap();
+    assert_eq!(given.title, "Our run");
+    let made = app
+        .friends_new("Fake Game".into(), Some("fake".into()), "Bridge".into(), Map::new(), Some("  ".into()))
+        .await
+        .unwrap();
+    assert!(is_generated_title(&made.title), "{}", made.title);
+    let too_long = app
+        .friends_new("Fake Game".into(), Some("fake".into()), "Bridge".into(), Map::new(), Some("x".repeat(41)))
+        .await;
+    assert!(too_long.unwrap_err().contains("40"));
+    assert_eq!(app.games().await.len(), 2, "a refused title saves nothing");
+
+    let new = app
+        .game_new("Fake Game".into(), Some("fake".into()), "Bridge".into(), Map::new(), Some("Solo".into()))
+        .await
+        .unwrap();
+    assert_eq!(new.title, "Solo");
+    app.game_cancel().await;
+
+    let joined = app
+        .game_join(ADDRESS.into(), "Bridge".into(), "Fake Game".into(), Some("Joined".into()))
+        .await;
+    // A game is already starting (or was); either way a refusal is not a title problem.
+    if let Ok(joined) = joined {
+        assert_eq!(joined.title, "Joined");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_join_by_address_or_file_without_a_title_gets_a_generated_one() {
+    let dir = temp_dir("titles-join");
+    let flow = flow_app(&dir, Host::works(), rom_ready(&dir));
+    let by_file = flow
+        .app
+        .game_join_file(friends_file(&dir, "AP_1_P1_Bridge_linked.apemerald"), None)
+        .await
+        .unwrap();
+    assert!(is_generated_title(&by_file.title), "{}", by_file.title);
+    flow.app.game_cancel().await;
+
+    let dir = temp_dir("titles-join-address");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    find_recipe(&flow.app, &dir).await;
+    let by_address = flow
+        .app
+        .game_join(ADDRESS.into(), "Bridge".into(), "Fake Game".into(), None)
+        .await
+        .unwrap();
+    assert!(is_generated_title(&by_address.title), "{}", by_address.title);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_game_can_be_renamed_and_keeps_the_name() {
+    let dir = temp_dir("titles-rename");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    let id = new_friends_game(&flow.app).await;
+    let renamed = flow.app.game_rename(id.clone(), "  Friday run ".into()).await.unwrap();
+    assert_eq!(renamed.title, "Friday run");
+    assert!(flow.app.game_rename(id.clone(), "x".repeat(41)).await.unwrap_err().contains("40"));
+    assert!(flow.app.game_rename("000000000000".into(), "A".into()).await.is_err());
+    assert_eq!(flow.app.games().await[0].title, "Friday run", "a refusal changes nothing");
+    let regenerated = flow.app.game_rename(id, "   ".into()).await.unwrap();
+    assert!(is_generated_title(&regenerated.title), "{}", regenerated.title);
+    flow.app.shutdown();
+    let second = flow_app(&dir, Host::works(), Vec::new());
+    assert_eq!(second.app.games().await[0].title, regenerated.title);
+}
+
+#[tokio::test(start_paused = true)]
+async fn old_games_without_a_title_are_named_once_and_keep_it() {
+    let dir = temp_dir("titles-old");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    new_friends_game(&flow.app).await;
+    new_friends_game(&flow.app).await;
+    flow.app.shutdown();
+    // An old file: no title on any record.
+    let path = dir.join("data").join("games.json");
+    let mut text = fs::read_to_string(&path).unwrap();
+    let mut value: serde_json::Value = serde_json::from_str(&text).unwrap();
+    for record in value.as_array_mut().unwrap() {
+        record.as_object_mut().unwrap().remove("title");
+    }
+    text = serde_json::to_string(&value).unwrap();
+    fs::write(&path, text).unwrap();
+
+    let second = flow_app(&dir, Host::works(), Vec::new());
+    let first: Vec<String> = second.app.games().await.into_iter().map(|g| g.title).collect();
+    assert!(first.iter().all(|t| is_generated_title(t)), "{first:?}");
+    assert_ne!(first[0], first[1]);
+    assert!(!fs::read_to_string(&path).unwrap().contains("\"title\": \"\""));
+    second.app.shutdown();
+    let third = flow_app(&dir, Host::works(), Vec::new());
+    let again: Vec<String> = third.app.games().await.into_iter().map(|g| g.title).collect();
+    assert_eq!(first, again);
 }

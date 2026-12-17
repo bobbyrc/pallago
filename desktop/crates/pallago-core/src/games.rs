@@ -20,6 +20,9 @@ pub(crate) struct GameRecord {
     pub game: String,
     pub start: GameStart,
     pub name: String,
+    /// What the run is called on Continue; empty in old files, which load fills in.
+    #[serde(default)]
+    pub title: String,
     pub created_ms: i64,
     #[serde(default)]
     pub played_ms: Option<i64>,
@@ -69,6 +72,7 @@ impl GameRecord {
             game: self.game.clone(),
             start: self.start.clone(),
             name: self.name.clone(),
+            title: self.title.clone(),
             created_ms: self.created_ms,
             played_ms: self.played_ms,
             done: self.done,
@@ -403,6 +407,7 @@ mod tests {
             game: "Pokemon Emerald".into(),
             start: GameStart::Rom,
             name: "Bridge".into(),
+            title: "Run".into(),
             created_ms,
             played_ms,
             done: 0,

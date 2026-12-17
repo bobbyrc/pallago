@@ -539,8 +539,9 @@ async fn game_new(
     recipe: Option<String>,
     name: String,
     values: Map<String, Value>,
+    title: Option<String>,
 ) -> Result<SavedGame, String> {
-    app.game_new(game, recipe, name, values).await
+    app.game_new(game, recipe, name, values, title).await
 }
 
 #[tauri::command]
@@ -593,13 +594,23 @@ async fn game_join(
     target: String,
     name: String,
     game: String,
+    title: Option<String>,
 ) -> Result<SavedGame, String> {
-    app.game_join(target, name, game).await
+    app.game_join(target, name, game, title).await
 }
 
 #[tauri::command]
-async fn game_join_file(app: State<'_, App>, path: String) -> Result<SavedGame, String> {
-    app.game_join_file(path).await
+async fn game_join_file(
+    app: State<'_, App>,
+    path: String,
+    title: Option<String>,
+) -> Result<SavedGame, String> {
+    app.game_join_file(path, title).await
+}
+
+#[tauri::command]
+async fn game_rename(app: State<'_, App>, id: String, title: String) -> Result<SavedGame, String> {
+    app.game_rename(id, title).await
 }
 
 #[tauri::command]
@@ -624,8 +635,9 @@ async fn friends_new(
     recipe: Option<String>,
     name: String,
     values: Map<String, Value>,
+    title: Option<String>,
 ) -> Result<SavedGame, String> {
-    app.friends_new(game, recipe, name, values).await
+    app.friends_new(game, recipe, name, values, title).await
 }
 
 #[tauri::command]
@@ -811,6 +823,7 @@ fn main() {
             invite_look_up,
             game_join,
             game_join_file,
+            game_rename,
             game_set_password,
             game_add_file,
             // runfix-flow:

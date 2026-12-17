@@ -1640,8 +1640,9 @@ impl Backend for App {
         recipe: Option<String>,
         name: String,
         values: Map<String, Value>,
+        title: Option<String>,
     ) -> Result<SavedGame, String> {
-        self.flows_game_new(game, recipe, name, values).await
+        self.flows_game_new(game, recipe, name, values, title).await
     }
 
     async fn game_start(&self, id: String) -> Result<(), String> {
@@ -1676,11 +1677,19 @@ impl Backend for App {
         target: String,
         name: String,
         game: String,
+        title: Option<String>,
     ) -> Result<SavedGame, String> {
-        self.flows_game_join(target, name, game).await
+        self.flows_game_join(target, name, game, title).await
     }
-    async fn game_join_file(&self, path: String) -> Result<SavedGame, String> {
-        self.flows_game_join_file(path).await
+    async fn game_join_file(
+        &self,
+        path: String,
+        title: Option<String>,
+    ) -> Result<SavedGame, String> {
+        self.flows_game_join_file(path, title).await
+    }
+    async fn game_rename(&self, id: String, title: String) -> Result<SavedGame, String> {
+        self.flows_game_rename(id, title).await
     }
     async fn game_set_password(&self, id: String, password: String) -> Result<(), String> {
         self.flows_game_set_password(id, password).await
@@ -1695,8 +1704,10 @@ impl Backend for App {
         recipe: Option<String>,
         name: String,
         values: Map<String, Value>,
+        title: Option<String>,
     ) -> Result<SavedGame, String> {
-        self.flows_friends_new(game, recipe, name, values).await
+        self.flows_friends_new(game, recipe, name, values, title)
+            .await
     }
     async fn friends_add(&self, id: String, path: String) -> Result<SavedGame, String> {
         self.flows_friends_add(id, path).await
