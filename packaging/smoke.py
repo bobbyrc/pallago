@@ -20,6 +20,12 @@ import sys, NetUtils, _speedups
 assert 'pyximport' not in sys.modules, 'pyximport was loaded'
 assert _speedups.__file__.startswith(sys.argv[1]), _speedups.__file__
 """
+LUA_CHECK = """
+import lupa.lua54 as l
+r = l.LuaRuntime()
+assert r.eval("_VERSION") == "Lua 5.4", r.eval("_VERSION")
+assert r.eval("(5 >> 1) | 8") == 10
+"""
 
 
 def fail(msg: str, stderr: str = "") -> None:
@@ -53,6 +59,10 @@ def main() -> None:
                        capture_output=True, text=True)
     if r.returncode:
         fail("import check", r.stderr)
+
+    r = subprocess.run([*cmd, "-c", LUA_CHECK], env=env, cwd=user_dir, capture_output=True, text=True)
+    if r.returncode:
+        fail("lupa.lua54 did not run Lua 5.4 code", r.stderr)
 
     r = subprocess.run([*cmd, str(res / "helper/catalog.py"), "games"], env=env, cwd=user_dir,
                        capture_output=True, text=True, encoding="utf-8")

@@ -3,7 +3,7 @@
 
   dev.py setup              build helper/.dev (Archipelago, Universal Tracker, Python venv)
   dev.py test [args...]     run the helper unittest suite
-  dev.py bridge-test [args] run bridge/test_bridge.py and bridge/test_mmbn3_shim.py (needs AP_SRC, set here from setup)
+  dev.py bridge-test [args] run the bridge tests (bridge/test_*.py, needs AP_SRC, set here from setup)
 
 Run it through helper/setup-dev.sh, helper/setup-dev.ps1, helper/test.sh or helper/test.ps1.
 """
@@ -70,11 +70,11 @@ def filter_requirements(data: bytes) -> bytes:
 def runtime_requirements(ap: Path, pins: dict[str, str]) -> bytes:
     """What both runtimes install: Archipelago's requirements and every world's own requirements.txt, filtered,
     plus the pinned packages pallago adds itself (snes-sni: requests, which Archipelago gets only through the
-    skipped Kivy)."""
+    skipped Kivy; lupa, the Lua games' runtime)."""
     files = [ap / "requirements.txt", *sorted(ap.glob("worlds/*/requirements.txt"))]
     # A blank line after each file ends a trailing "\\" continuation (worlds/soe's file ends with one).
     data = b"".join(filter_requirements(f.read_bytes()).rstrip(b"\r\n") + b"\n\n" for f in files)
-    return data + f"requests=={pins['REQUESTS_VERSION']}\n".encode()
+    return data + f"requests=={pins['REQUESTS_VERSION']}\nlupa=={pins['LUPA_VERSION']}\n".encode()
 
 
 def install_universal_tracker(pins: dict[str, str], tracker: Path) -> None:
@@ -140,7 +140,8 @@ def run_tests(extra: list[str]) -> int:
 
 def run_bridge_tests(extra: list[str]) -> int:
     env = {**os.environ, "AP_SRC": str(AP)}
-    cmd = [str(venv_python(DEV)), "-m", "unittest", "test_bridge", "test_mmbn3_shim", *extra]
+    cmd = [str(venv_python(DEV)), "-m", "unittest", "test_bridge", "test_mmbn3_shim", "test_lua_host", "test_lua_games",
+           *extra]
     return subprocess.run(cmd, cwd=REPO / "bridge", env=env).returncode
 
 

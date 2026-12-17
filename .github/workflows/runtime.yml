@@ -92,4 +92,5 @@ jobs:
           rm -rf "$moved"
           mv build/runtime "$moved"
           python3 packaging/smoke.py --resources "$moved"
+          python3 packaging/smoke.py --resources "$moved" --arch x86_64
           rm -rf "$moved"

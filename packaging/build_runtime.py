@@ -6,6 +6,7 @@
   build/runtime/helper/*.py    every non-test helper script
   build/runtime/bridge/ra_bizhawk_bridge.py
   build/runtime/bridge/ra_mmbn3_shim.py
+  build/runtime/bridge/ra_lua_host.py
   build/runtime/games/*.json   one file per ROM game, beside helper/ where play.py reads it
   build/runtime/soeclient/     evermore: ap-soeclient, built from pinned source with packaging/soeclient.patch
   build/runtime/.complete      written last
@@ -130,22 +131,28 @@ def sha_key(t: dict) -> str:
     return "PYTHON_SHA256_" + t["platform"].upper().replace("-", "_")
 
 
-def check_download_url(url: str) -> None:
+PYPI_HOSTS = {"files.pythonhosted.org"}
+
+
+def check_download_url(url: str, hosts: set[str] = DOWNLOAD_HOSTS) -> None:
     u = urllib.parse.urlsplit(url)
-    if u.scheme != "https" or u.hostname not in DOWNLOAD_HOSTS:
-        sys.exit(f"build_runtime: refusing to download from {url}: not a GitHub release host")
+    if u.scheme != "https" or u.hostname not in hosts:
+        sys.exit(f"build_runtime: refusing to download from {url}: not one of {sorted(hosts)}")
 
 
-class GitHubOnly(urllib.request.HTTPRedirectHandler):
+class OnlyHosts(urllib.request.HTTPRedirectHandler):
+    def __init__(self, hosts: set[str]):
+        self.hosts = hosts
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        check_download_url(newurl)
+        check_download_url(newurl, self.hosts)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def download(url: str, dest: Path) -> None:
-    check_download_url(url)
+def download(url: str, dest: Path, hosts: set[str] = DOWNLOAD_HOSTS) -> None:
+    check_download_url(url, hosts)
     print(f"Downloading {url}")
-    with urllib.request.build_opener(GitHubOnly).open(url, timeout=60) as r, open(dest, "wb") as out:
+    with urllib.request.build_opener(OnlyHosts(hosts)).open(url, timeout=60) as r, open(dest, "wb") as out:
         size = 0
         while chunk := r.read(1 << 20):
             size += len(chunk)
@@ -322,7 +329,7 @@ def build_soeclient(pins: dict, dest: Path, cacert: Path, fetch=download) -> Non
     print(f"soeclient: {(dest / exe).stat().st_size / 1e6:.1f} MB")
 
 
-def build_python(pins: dict, t: dict, requirements: Path, constraints: list) -> Path:
+def build_python(pins: dict, t: dict, requirements: Path, constraints: list, find_links: list) -> Path:
     stage = B / t["stage"] / "python"
     install_python(pins, t, stage.parent, B / "downloads")
     if not stage.is_dir():
@@ -330,12 +337,49 @@ def build_python(pins: dict, t: dict, requirements: Path, constraints: list) -> 
     strip(stage, t["strip"])
     sp = stage / t["site"]
     run("uv", "pip", "install", "--quiet", "--python-version", "3.13", "--python-platform", t["platform"],
-        "--only-binary", ":all:", "--target", sp, "-r", requirements, *constraints, "setuptools<81")
+        "--only-binary", ":all:", "--target", sp, "-r", requirements, *constraints, *find_links, "setuptools<81")
     for scripts in ("bin", "Scripts"):  # console scripts carry build-machine paths and are not needed
         remove(sp / scripts)
     for cache in list(stage.rglob("__pycache__")):  # compileall rebuilds them at the end
         remove(cache)
     return stage
+
+
+def build_lupa_wheel(pins: dict, out: Path, fetch=download) -> Path:
+    """PyPI has no macOS x86_64 wheel for lupa, so this builds one from the checked sdist into out."""
+    out.mkdir(parents=True, exist_ok=True)
+    name = f"lupa-{pins['LUPA_VERSION']}.tar.gz"
+    with tempfile.TemporaryDirectory() as tmp:
+        archive = Path(tmp) / name
+        fetch(f"https://files.pythonhosted.org/packages/source/l/lupa/{name}", archive, PYPI_HOSTS)
+        got = sha256(archive)
+        if got != pins["LUPA_SDIST_SHA256"]:
+            sys.exit(f"build_runtime: {name} has SHA-256 {got}, but helper/pins.env expects "
+                     f"{pins['LUPA_SDIST_SHA256']} (LUPA_SDIST_SHA256). Not building it.")
+        with tarfile.open(archive) as tar:
+            tar.extractall(tmp, filter=safe_member)
+        # The x86_64 flags make the build target x86_64 from an arm64 Mac, as the wheel's platform tag needs.
+        env = {**os.environ, "ARCHFLAGS": "-arch x86_64", "_PYTHON_HOST_PLATFORM": "macosx-11.0-x86_64",
+               "MACOSX_DEPLOYMENT_TARGET": "11.0"}
+        run("uv", "build", "--wheel", "--quiet", "--python", dev.venv_python(DEV), "--out-dir", out,
+            Path(tmp) / f"lupa-{pins['LUPA_VERSION']}", env=env)
+    wheels = list(out.glob("lupa-*-macosx_*_x86_64.whl"))
+    if len(wheels) != 1:
+        sys.exit(f"build_runtime: expected one lupa x86_64 wheel, found {[p.name for p in wheels]}")
+    return wheels[0]
+
+
+def drop_lupa_build_sources(site_packages: Path) -> None:
+    """Removes lupa's Cython sources (*.c, *.pyx) and uv's install-cache record. The slices' generated C differs by
+    build paths and config, so fuse.py cannot join them; the runtime loads only the .so files."""
+    lupa = site_packages / "lupa"
+    if not lupa.is_dir():
+        sys.exit(f"build_runtime: no lupa package in {site_packages}")
+    for path in [*lupa.glob("*.c"), *lupa.glob("*.pyx")]:
+        path.unlink()
+    # uv writes this record only for a wheel installed from a local file, so the PyPI arm64 slice never has it.
+    for cache in site_packages.glob("lupa-*.dist-info/uv_cache.json"):
+        cache.unlink()
 
 
 def build_speedups(dest: Path) -> None:
@@ -380,15 +424,22 @@ def main() -> int:
     kept = b"".join(l for l in lines if not re.match(rb"(?i)cython[^A-Za-z0-9_.\r\n-]", l))
     requirements.write_bytes(wheel_git_requirements(kept, build_git_wheel))
 
-    constraints = []
+    constraints, find_links = [], []
     if len(plan) == 2:
         # fuse.py needs both macOS slices to hold the same versions, and some packages stop shipping x86_64 wheels
         # before arm64 ones (cryptography), so the x86_64 resolution pins both.
+        build_lupa_wheel(pins, B / "wheels")
+        find_links = ["--find-links", B / "wheels"]
         lock = B / "constraints-macos.txt"
         run("uv", "pip", "compile", "--quiet", "--python-version", "3.13", "--python-platform", plan[1]["platform"],
-            "--only-binary", ":all:", "--no-header", "--no-annotate", "-o", lock, requirements)
+            "--only-binary", ":all:", "--no-header", "--no-annotate", *find_links, "-o", lock, requirements)
         constraints = ["-c", lock]
-    stages = [build_python(pins, t, requirements, constraints) for t in plan]
+    stages = []
+    for t in plan:
+        stage = build_python(pins, t, requirements, constraints, find_links)
+        if len(plan) == 2:  # macOS: both slices, so fuse.py sees the same files
+            drop_lupa_build_sources(stage / t["site"])
+        stages.append(stage)
     if len(stages) == 2:
         run(sys.executable, ROOT / "packaging" / "fuse.py", stages[0], stages[1], RT / "python")
     else:
@@ -416,6 +467,7 @@ def main() -> int:
     (RT / "bridge").mkdir()
     shutil.copy(ROOT / "bridge" / "ra_bizhawk_bridge.py", RT / "bridge")  # beside helper/, as HelperConfig expects
     shutil.copy(ROOT / "bridge" / "ra_mmbn3_shim.py", RT / "bridge")
+    shutil.copy(ROOT / "bridge" / "ra_lua_host.py", RT / "bridge")
     (RT / "games").mkdir()
     for f in sorted((ROOT / "games").glob("*.json")):  # rom-games: beside helper/, where play.py's GAMES_DIR points
         shutil.copy(f, RT / "games")
