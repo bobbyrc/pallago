@@ -30,10 +30,11 @@ B = ROOT / "build"
 RT = B / "runtime"
 DEV = ROOT / "helper" / ".dev"
 
-# Stripped from every interpreter: tests, IDLE, Tk and headers are never used by the helpers.
+# Stripped from every interpreter: tests, IDLE, Tk, headers and the libpython link stub (its arm64 and x86_64
+# copies differ, so fuse.py cannot join them) are never used by the helpers.
 POSIX_STRIP = ["include", "share", "lib/python3.13/test", "lib/python3.13/idlelib", "lib/python3.13/tkinter",
                "lib/python3.13/turtledemo", "lib/python3.13/ensurepip", "lib/python3.13/lib-dynload/_tkinter*",
-               "lib/tcl9*", "lib/tk9*", "lib/itcl*", "lib/thread*", "lib/libtcl*", "lib/libtk*"]
+               "lib/tcl9*", "lib/tk9*", "lib/itcl*", "lib/thread*", "lib/libtcl*", "lib/libtk*", "lib/libpython*.tbd*"]
 WINDOWS_STRIP = ["include", "libs", "tcl", "Lib/test", "Lib/idlelib", "Lib/tkinter", "Lib/turtledemo",
                  "Lib/ensurepip", "DLLs/_tkinter.pyd", "DLLs/tcl*.dll", "DLLs/tk*.dll"]
 
