@@ -48,8 +48,12 @@ pub const QUIT_TIMEOUT: Duration = Duration::from_secs(10);
 /// The BizHawk client reads the room's password from here, so it never shows on a command line.
 pub const PASSWORD_ENV: &str = "PALLAGO_ROOM_PASSWORD";
 
-// evermore: a native client asks for the room's password with this line and reads it from stdin.
+// evermore: a native client asks for the room's password with this line. It takes the password
+// only as PASSWORD_COMMAND (packaging/soeclient.patch), which it drops when it asked for none, so a
+// room message that looks like the prompt can never put the password in the room's chat.
 const PASSWORD_PROMPT: &str = "Enter Password";
+const PASSWORD_COMMAND: &str = "/pallago-password";
+const CONTROL_CHARACTER: &str = "The room's address or password has a character the game's client can't take, such as a line break. Check them, then try again.";
 
 /// evermore: a game's own client that is a native program reaching the game through SNI
 /// (`needs_sni` in its games/ file). It takes `/connect <address>` and the password on stdin.
@@ -256,6 +260,14 @@ impl PlaySupervisor {
         self.set_step(LaunchStep::RetroArch, StepState::Done);
 
         self.set_step(LaunchStep::Link, StepState::Running);
+        // evermore: the native client reads commands a line at a time, so a line break in either would
+        // add commands of its own.
+        if plan.native_client.is_some()
+            && (plan.address.chars().any(char::is_control)
+                || plan.password.chars().any(char::is_control))
+        {
+            return self.fail(LaunchStep::Link, CONTROL_CHARACTER.into(), mine);
+        }
         // snes-sni: SNI's port must be free; pallago never kills another SNI, it fails the step.
         let sni = plan.link == Link::Sni || plan.native_client.is_some();
         if sni && crate::sni::port_in_use(plan.sni_port) {
@@ -314,7 +326,9 @@ impl PlaySupervisor {
             Some(native) => (
                 native.program.clone(),
                 native.ready_line.as_str(),
-                password.clone().map(|p| (PASSWORD_PROMPT, p)),
+                password
+                    .clone()
+                    .map(|p| (PASSWORD_PROMPT, format!("{PASSWORD_COMMAND} {p}"))),
             ),
             None => (client, LINKED_MARKER, None),
         };
@@ -331,7 +345,7 @@ impl PlaySupervisor {
                 }),
             },
         };
-        // evermore: the native client connects once it has read the game.
+        // evermore: the native client gets the room at once; it logs in only once it has read the game.
         let started = started.map(|channel| {
             if plan.native_client.is_some() {
                 let _ = channel.send(&format!("/connect {}", plan.address)); // a closed client reports itself
@@ -1624,7 +1638,7 @@ mod tests {
             PathBuf::from("/rt/soeclient/soeclient")
         );
         assert_eq!(configs[3].arguments, Vec::<String>::new());
-        // The client takes its commands on stdin; it connects only once it has read the game.
+        // The client takes its commands on stdin and gets the room at once.
         assert_eq!(
             launcher.channels()[3].sent(),
             strings(&["/connect 127.0.0.1:38281"])
@@ -1663,7 +1677,7 @@ mod tests {
         settle().await;
         assert_eq!(
             client.sent(),
-            strings(&["/connect 127.0.0.1:38281", "hunter2"])
+            strings(&["/connect 127.0.0.1:38281", "/pallago-password hunter2"])
         );
         client.push("Enter Password"); // asked again after a reconnect
         settle().await;
@@ -1676,6 +1690,32 @@ mod tests {
                     && !c.arguments.iter().any(|a| a.contains("hunter2")))
         );
         supervisor.stop();
+    }
+
+    // evermore: a line ends a command, so a newline in the address or password would add commands of
+    // its own; the client is never started with one.
+    #[tokio::test]
+    async fn native_client_refuses_control_characters_in_address_or_password() {
+        for (address, password) in [
+            ("127.0.0.1:38281\n/disconnect", ""),
+            ("127.0.0.1:38281", "hunter2\nhello room"),
+            ("127.0.0.1:38281", "tab\there"),
+        ] {
+            let launcher = patching_launcher();
+            let quits = Arc::new(AtomicUsize::new(0));
+            let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
+            let mut plan = native_plan();
+            plan.address = address.into();
+            plan.password = password.into();
+            assert!(!supervisor.play(plan, joins(None)).await);
+            assert_eq!(
+                supervisor.steps()[2],
+                StepState::Failed {
+                    message: CONTROL_CHARACTER.to_string()
+                }
+            );
+            assert_eq!(launcher.launches(), 2, "neither SNI nor the client starts");
+        }
     }
 
     // evermore: a room without a password sends nothing at the prompt.

@@ -99,7 +99,7 @@ re-litigate one.
   vendored asio does not build against 4), set `OPENSSL_VERSION` and `OPENSSL_SHA256` from the release's `.sha256`
   file on github.com/openssl/openssl. **Every OpenSSL security release for the pinned line means a bump.** Then
   `build_runtime.py --soeclient-only` and `packaging/smoke_soeclient.py` must pass; the patch must still apply
-  in full, and the TLS host check in it must stay.
+  in full, and its TLS host check and `/pallago-password` command (the only way the password reaches the client) must stay.
 - **On macOS, RetroArch starts through LaunchServices (`open`), so macOS charges its file access to
   RetroArch, not pallago (issue #7).**
 - rom-games: **A ROM game's facts live only in its `games/` file.** Don't add a game name to Rust or

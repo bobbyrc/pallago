@@ -3,7 +3,7 @@ before it compiles the client; the build stops if any hunk fails. Each hunk's co
 says why. No game logic changes.
 
 diff --git a/src/main.cpp b/src/main.cpp
-index 6479386..04321ec 100644
+index 6479386..128f141 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
 @@ -78,4 +78,5 @@ decltype(USB2SNES::LEGACY_URI) constexpr USB2SNES::LEGACY_URI;
@@ -48,7 +48,17 @@ index 6479386..04321ec 100644
 +    }
      INPUT_RECORD rec;
      if (!PeekConsoleInputA(hStdin, &rec, 1, &n) || n < 1) return false;
-@@ -594,4 +614,12 @@ void start()
+@@ -480,5 +500,8 @@ bool read_command(std::string& cmd)
+ void on_command(const std::string& command)
+ {
+-    if (awaiting_password) {
++    // pallago: the password comes only as this command, never said to the room; dropped when nothing asked for one
++    if (command.rfind("/pallago-password ", 0) == 0) {
++        if (awaiting_password) password_entered(command.substr(18));
++    } else if (awaiting_password) {
+         password_entered(command);
+     } else if (command == "/help") {
+@@ -594,4 +617,12 @@ void start()
  int main(int argc, char** argv)
  {
 +    // pallago: unbuffered, so each line reaches pallago as it is printed (Windows has no line buffering)

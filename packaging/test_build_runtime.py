@@ -239,9 +239,15 @@ class SoeclientSources(unittest.TestCase):
     def test_the_real_patch_marks_every_hunk(self):
         hunks = re.split(r"\n@@ |\ndiff --git ", build_runtime.SOECLIENT_PATCH.read_text(encoding="utf-8"))
         hunks = [h for h in hunks[1:] if not h.startswith("a/")]  # drop the header and the per-file lines
-        self.assertEqual(len(hunks), 9)
+        self.assertEqual(len(hunks), 10)
         for hunk in hunks:
             self.assertIn("// pallago:", hunk, "every hunk says why")
+
+    def test_the_password_comes_only_as_pallagos_command(self):
+        """play_supervisor.rs sends the password as this command; the client must never say it to the room."""
+        patch = build_runtime.SOECLIENT_PATCH.read_text(encoding="utf-8")
+        self.assertIn('+    if (command.rfind("/pallago-password ", 0) == 0) {', patch)
+        self.assertIn("rfc2818_verification(host)", patch, "the TLS host check stays")
 
     def test_every_source_and_openssl_is_pinned_by_commit_and_checksum(self):
         for key, _, _ in build_runtime.SOECLIENT_SOURCES:
