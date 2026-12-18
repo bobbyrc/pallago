@@ -438,12 +438,15 @@ class LuaHost:
         self.clients: list[_Endpoint] = []  # accepted connections still open, oldest first
         self.taken: list[tuple[_Endpoint, bytes]] = []  # lines the current frame read, pushed back if it is dropped
         self.pending: list[tuple[_Endpoint, bytes]] = []
+        self.ended = ""  # why the last script run ended, for the reload line
+        self.said = ""  # the script's last printed message
+        self.accepted = 0  # client connections the listeners have accepted
 
     def start(self) -> None:
         L = lua54.LuaRuntime(unpack_returned_tuples=True, register_eval=False, register_builtins=False,
                              attribute_filter=_public_only)
         self.L, self.frames, self.cur_domain = L, 0, self.console.main_domain()
-        self.taken, self.pending = [], []
+        self.taken, self.pending, self.said = [], [], ""
         G = L.globals()
         # The script gets plain Lua and the stand-ins below: no Python, files, processes, native code or debug hooks.
         for name in ("python", "os", "io", "debug"):
@@ -476,19 +479,15 @@ class LuaHost:
         try:
             next(self.co)
         except StopIteration:
-            self.log("lua script returned")
-            return self._drop()
+            return self._end("the script returned")
         except Exception as exc:
-            self.log(f"lua script stopped: {exc}")
-            return self._drop()
+            return self._end(f"the script stopped with an error: {exc}")
         try:
             ok = self.console.end_tick()
         except Exception as exc:
-            self.log(f"frame dropped: {exc}")
-            return self._drop()
+            return self._end(f"frame dropped: {exc}")
         if not ok:
-            self.log("frame thrown away: the game's memory moved under it")
-            return self._drop()
+            return self._end("frame thrown away: the game's memory moved under it")
         for ep, data in self.pending:
             try:
                 ep.sock.sendall(data)
@@ -496,6 +495,11 @@ class LuaHost:
                 self.log(f"send failed: {exc}")
         self.pending, self.taken = [], []
         return True
+
+    def _end(self, reason: str) -> bool:
+        self.ended = reason
+        self.log(reason)
+        return self._drop()
 
     def _drop(self) -> bool:
         """A frame that never happened: its memory is discarded, the lines it read go back to their connections."""
@@ -519,7 +523,8 @@ class LuaHost:
         self.clients.remove(client)
 
     def _print(self, *args) -> None:
-        self.log(" ".join(str(a) for a in args))
+        self.said = " ".join(str(a) for a in args)
+        self.log(self.said)
 
     def _bind(self, host=None, port=None):
         mapped = self.ports.get(port, port)
@@ -547,6 +552,7 @@ class LuaHost:
             if not ep.ready():
                 return None, "timeout"
             sock, _addr = ep.sock.accept()
+            self.accepted += 1
             sock.setblocking(True)
             client = _Endpoint(sock)
             self.clients.append(client)
@@ -653,7 +659,9 @@ def run(connector: str, lua_dir: str, console_factory, *, fps: float = 60.0, rea
                 stop.wait(max(0.0, next_at - time.monotonic()))
             if stop.is_set():
                 return
-            log(f"{connector} ended; reloading in 1 s")  # a reload is not a failure
+            # A reload is not a failure; the reason and the script's last words show why a link never forms.
+            log(f"{connector} ended ({host.ended}; its last message: {host.said or 'none'}; "
+                f"client connections accepted: {host.accepted}); reloading in 1 s")
             if stop.wait(1.0):
                 return
     finally:

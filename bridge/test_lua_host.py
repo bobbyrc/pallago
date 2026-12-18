@@ -454,6 +454,8 @@ class ScriptTests(unittest.TestCase):
         host.stop()
         t.join(5)
         self.assertEqual(dropped, 1, self.lines[-8:])
+        self.assertTrue(host.ended.startswith("frame thrown away"), host.ended)
+        self.assertEqual(host.accepted, 1)
         self.assertIn(b'"scriptVersion"', seen[0])
         self.assertEqual(seen[1:], [b"nothing more"], seen)
 
@@ -479,6 +481,10 @@ class ScriptTests(unittest.TestCase):
         self.assertFalse(t.is_alive())
         self.assertEqual(errors, [])
         self.assertGreaterEqual(sum(1 for line in self.lines if line.startswith("starting")), 2, self.lines)
+        # The reload line says why the run ended, the script's own last words, and whether a client ever connected.
+        self.assertIn("connector_oot.lua ended (the script returned; its last message: Connection failed, ensure "
+                      "OoTClient is running and rerun connector_oot.lua; client connections accepted: 0); "
+                      "reloading in 1 s", self.lines)
 
     def test_run_raises_host_error_when_pointers_are_zero(self):
         console = DirectConsole({"RDRAM": bytearray(8 << 20)}, "RDRAM")
