@@ -83,4 +83,5 @@ Both readers refuse an unknown key, an unknown `format`, `link`, `core` or `base
 - **Ocarina of Time and The Legend of Zelda run their Archipelago Lua script unchanged** in pallago's Lua
   host (`bridge/ra_lua_host.py`), not in BizHawk. Ocarina is patched by pallago, because Archipelago
   registers no patch handler for its `.apz5`. Its patched ROM stays decompressed (64 MiB), so RetroArch
-  loads it as is.
+  loads it as is. Ocarina of Time has not been started on a real emulator: its ROM patching and its
+  Nintendo 64 memory layout are untested.
