@@ -216,6 +216,45 @@ class Decompress(unittest.TestCase):
             decompress(bytes(ROM_SIZE))
 
 
+def hostile_rom(entry=None, table_entry=None) -> bytes:
+    """A ROM whose DMA table holds entries 0 to 2 and then one given entry 3, or whose entry 2 (the table) is given."""
+    rom = bytearray(ROM_SIZE)
+    body = yaz0_file(b"\x11" * 64)
+    rom[0x100000:0x100000 + len(body)] = body
+    entries = [(0, 0x1060, 0, 0), (0x1000, 0x1040, 0x1000, 0), table_entry or (TABLE, TABLE + 4 * ENTRY.size, TABLE, 0),
+               entry or (0x200000, 0x200040, 0x100000, 0x100000 + len(body))]
+    for i, e in enumerate(entries):
+        ENTRY.pack_into(rom, TABLE + i * ENTRY.size, *e)
+    return bytes(rom)
+
+
+class HostileTable(unittest.TestCase):
+    """A crafted DMA table is refused with ValueError before anything is written outside the 64 MiB output."""
+
+    def test_the_well_formed_base_decodes(self):
+        self.assertEqual(decompress(hostile_rom())[0x200000:0x200040], b"\x11" * 64)
+
+    def test_negative_size_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "DMA entry 3"):
+            decompress(hostile_rom((0x200040, 0x200000, 0x100000, 0x100100)))
+
+    def test_compressed_file_past_the_output_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "DMA entry 3"):
+            decompress(hostile_rom((OUT_SIZE - 0x10, OUT_SIZE + 0x1000, 0x100000, 0x100100)))
+
+    def test_compressed_stream_past_the_input_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "DMA entry 3"):
+            decompress(hostile_rom((0x200000, 0x200040, OUT_SIZE - 8, OUT_SIZE)))
+
+    def test_table_larger_than_the_rom_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "DMA table"):
+            decompress(hostile_rom(table_entry=(0, ROM_SIZE, 0, 0)))
+
+    def test_table_ending_before_it_starts_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "DMA table"):
+            decompress(hostile_rom(table_entry=(TABLE + 0x40, TABLE, TABLE, 0)))
+
+
 def native_program(tmp: str):
     """The native Decompress program, made runnable in tmp if its exec bit is missing. Returns (path, skip reason)."""
     prog = os.path.join(NATIVE_DIR, NATIVE_NAME)

@@ -159,6 +159,21 @@ class Lupa(unittest.TestCase):
         self.assertIn(self.pins["LUPA_SDIST_SHA256"], str(e.exception.code))
         run.assert_not_called()
 
+    def test_a_wheel_left_from_an_older_lupa_is_cleared_first(self):
+        out = self.tmp / "wheels"
+        out.mkdir()
+        (out / "lupa-2.8-cp313-cp313-macosx_11_0_x86_64.whl").write_bytes(b"old")
+        fresh = "lupa-2.9-cp313-cp313-macosx_11_0_x86_64.whl"
+
+        def fetch(url, dest, hosts):
+            dest.write_bytes(self.sdist)
+
+        def build(*args, **kwargs):
+            (out / fresh).write_bytes(b"new")
+        with mock.patch.object(build_runtime, "run", side_effect=build):
+            self.assertEqual(build_runtime.build_lupa_wheel(self.pins, out, fetch).name, fresh)
+        self.assertEqual([p.name for p in out.iterdir()], [fresh])
+
     def test_drop_lupa_build_sources_removes_the_c_and_pyx_files_and_keeps_the_so_files(self):
         lupa = self.tmp / "lupa"
         names = ["luajit20.c", "luajit20.pyx", "lua54.c", "lua54.pyx", "lua54.cpython-313-darwin.so",

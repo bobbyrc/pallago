@@ -690,10 +690,10 @@ class OcarinaPatchTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
 
-    def apz5(self) -> str:
+    def apz5(self, **manifest) -> str:
         path = os.path.join(self.tmp.name, "AP_1_P1_Bridge.apz5")
         with zipfile.ZipFile(path, "w") as z:
-            z.writestr("archipelago.json", json.dumps({"game": "Ocarina of Time", "player_name": "Bridge"}))
+            z.writestr("archipelago.json", json.dumps({"game": "Ocarina of Time", "player_name": "Bridge", **manifest}))
             z.writestr("Bridge.zpf", b"zpf")
         return path
 
@@ -702,6 +702,30 @@ class OcarinaPatchTest(unittest.TestCase):
         self.assertEqual(info["base_checksums"], [self.OOT_MD5])
         self.assertEqual(info["base_checksum"], self.OOT_MD5)
         self.assertEqual(info["result_file_ending"], ".z64")
+
+    def test_a_checksum_or_ending_the_patch_names_itself_is_ignored(self):
+        # A crafted patch must not choose which ROM passes the check before decompression.
+        info = play.read_manifest(self.apz5(base_checksum="0" * 32, result_file_ending=".sfc"))
+        self.assertEqual(info["base_checksums"], [self.OOT_MD5])
+        self.assertEqual(info["result_file_ending"], ".z64")
+
+    def test_a_failed_write_leaves_no_temp_file(self):
+        fake = types.ModuleType("n64_decompress")
+        fake.decompress = mock.Mock(return_value=bytes(16))
+        rom = mock.Mock()
+
+        def write(path):
+            with open(path, "wb") as f:
+                f.write(b"half")
+            raise OSError("disk full")
+
+        rom.write_to_file.side_effect = write
+        output = os.path.join(self.tmp.name, "Ocarina.z64")
+        with mock.patch.dict(sys.modules, {"n64_decompress": fake}), \
+                mock.patch("worlds.oot.Rom.Rom", return_value=rom), mock.patch("worlds.oot.N64Patch.apply_patch_file"):
+            with self.assertRaises(OSError):
+                play.patch_oot("Ocarina of Time", self.apz5(), b"rom", output)
+        self.assertEqual(os.listdir(self.tmp.name), ["AP_1_P1_Bridge.apz5"])
 
     def test_games_file_patch_ending_is_the_one_archipelago_uses(self):
         from worlds.oot.Patches import OoTContainer

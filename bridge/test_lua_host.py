@@ -9,6 +9,7 @@ import logging
 import os
 import random
 import socket
+import tempfile
 import threading
 import time
 import unittest
@@ -216,6 +217,30 @@ class N64ConsoleTests(unittest.TestCase):
         self.assertNotIn("PAUSE_TOGGLE", self.fake.log)
         self.assertEqual(self.fake.state, "PAUSED")
 
+    def test_a_lost_unpause_holds_back_writes_until_the_game_runs(self):
+        command, toggles = self.fake.command, []
+
+        def lose_the_unpause(line):
+            if line == "PAUSE_TOGGLE":
+                toggles.append(line)
+                if len(toggles) == 2:
+                    return None  # RetroArch never sees our unpause
+            return command(line)
+        self.fake.command = lose_the_unpause
+        self.console.write("RDRAM", 0x40, b"\x01")
+        with self.assertLogs("lua", "WARNING"):
+            self.assertTrue(self.console.end_tick())  # written while paused, and checked
+        self.assertEqual(self.fake.state, "PAUSED")
+        # PAUSED now may be our pause still showing, so a frame cannot know the game is frozen: it writes nothing.
+        self.console.write("RDRAM", 0x41, b"\x02")
+        self.assertFalse(self.console.end_tick())
+        self.assertEqual(self.fake.peek(0x41, 1), b"\x00")
+        self.fake.state = "PLAYING"  # the player resumes the game
+        self.console.write("RDRAM", 0x41, b"\x02")
+        self.assertTrue(self.console.end_tick())
+        self.assertEqual(self.fake.peek(0x41, 1), b"\x02")
+        self.assertEqual(self.fake.state, "PLAYING")
+
     def test_out_of_range_and_unknown_domain_raise(self):
         with self.assertRaises(IndexError):
             self.console.read("RDRAM", (8 << 20) - 2, 4)
@@ -252,6 +277,65 @@ class NesConsoleTests(unittest.TestCase):
         self.assertEqual(self.console.domains(), ["WRAM", "RAM", "System Bus", "PRG ROM"])
         with self.assertRaises(IndexError):
             self.console.read("RAM", 0x7FF, 2)
+
+
+class SandboxTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.lines = []
+
+    def host(self, lua: str) -> LuaHost:
+        with open(os.path.join(self.tmp.name, "probe.lua"), "w") as f:
+            f.write(lua)
+        host = LuaHost("probe.lua", self.tmp.name, DirectConsole({"RDRAM": bytearray(16)}, "RDRAM"),
+                       log=self.lines.append)
+        self.addCleanup(host.stop)
+        return host
+
+    def test_a_script_reaches_no_python_files_processes_or_native_code(self):
+        self.host("""
+            for _, n in ipairs({"python", "os", "io", "debug", "load", "loadfile", "loadstring", "dofile"}) do
+                print("global " .. n, tostring(_G[n]))
+            end
+            for _, n in ipairs({"python", "os", "io", "debug"}) do
+                print("loaded " .. n, tostring(package.loaded[n]), (pcall(require, n)))
+            end
+            print("loadlib", tostring(package.loadlib), "cpath", "[" .. package.cpath .. "]")
+            print("dunder", (pcall(function() return emu.framecount.__class__ end)))
+            print("bound", (pcall(function() return socket.bind.__self__ end)))
+        """.replace("socket.bind", "require('socket').bind")).frame()
+        for n in ("python", "os", "io", "debug", "load", "loadfile", "loadstring", "dofile"):
+            self.assertEqual(self.lines.count(f"global {n} nil"), 1, (n, self.lines))
+        for n in ("python", "os", "io", "debug"):
+            self.assertIn(f"loaded {n} nil False", self.lines)
+        self.assertIn("loadlib nil cpath []", self.lines)
+        self.assertIn("dunder False", self.lines)
+        self.assertIn("bound False", self.lines)
+
+    def test_a_line_longer_than_the_cap_closes_its_connection(self):
+        host = self.host("emu.frameadvance()")
+        host.start()
+        listener, err = host._bind(None, 0)
+        self.assertIsNone(err)
+        port = host.listeners[0].sock.getsockname()[1]
+        peer = socket.create_connection(("127.0.0.1", port))
+        self.addCleanup(peer.close)
+
+        def flood():
+            try:
+                peer.sendall(b"x" * ((1 << 20) + 65536))
+            except OSError:
+                pass  # the host closed the connection
+        sender = threading.Thread(target=flood, daemon=True)
+        sender.start()
+        listener["settimeout"](listener, 5)
+        client, err = listener["accept"](listener)
+        self.assertIsNone(err)
+        client["settimeout"](client, 5)
+        self.assertEqual(client["receive"](client), (None, "closed"))
+        self.assertEqual(host.clients, [])
+        sender.join(5)
 
 
 class ArmedConsole(DirectConsole):

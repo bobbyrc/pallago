@@ -20,6 +20,7 @@ import logging
 import os
 import select
 import socket
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -35,6 +36,7 @@ PAGE = 1024  # bytes per cached page; a page is one READ_CORE_MEMORY
 # shortcut: a frame touching more pages than this never settles; raise it (and the buffer) if a game needs it.
 LEARN_CAP = 64
 RECV_BUFFER = 4 << 20
+MAX_LINE = 1 << 20  # bytes a client may send without a newline before the host closes it
 POLLS = 10  # status checks while waiting for a pause or a resume, as in ra_bizhawk_bridge
 PRG = "PRG ROM"
 SYSTEMS = {"connector_oot.lua": "nintendo_64", "connector_tloz.lua": "nes"}
@@ -173,6 +175,7 @@ class RetroArchConsole(Console):
         self.loop = asyncio.new_event_loop()
         self.learned: dict[int, None] = {}  # core page -> None, least recently touched first
         self.seq = 0
+        self.unsure = False  # our last unpause never showed: a PAUSED status may be our own pause, not a frozen game
         self._reset()
 
     def _reset(self) -> None:
@@ -291,7 +294,13 @@ class RetroArchConsole(Console):
             return True  # the frame wrote only what was already there: no pause, nothing sent
 
         reads = self.log  # reads after the last write feed the reply, so they must match the paused game too
-        toggled = self.frame_state == "PLAYING"
+        state = self.frame_state
+        if self.unsure:
+            state = self._run(self.ra.status())[0]
+            if state != "PLAYING":
+                return False  # PAUSED may still be our pause showing late, so the game may not be frozen: write nothing
+            self.unsure = False
+        toggled = state == "PLAYING"
         if toggled:
             self._send(["PAUSE_TOGGLE"])
         try:
@@ -349,6 +358,9 @@ class RetroArchConsole(Console):
         for _ in range(POLLS):
             if self._run(self.ra.status())[0] == "PLAYING":
                 return
+        # Raising here would replay a frame whose writes landed; instead no frame writes until the game is seen running.
+        logging.getLogger("lua").warning("RetroArch did not resume after a guarded write; writes wait until it runs")
+        self.unsure = True
 
     def _send(self, cmds: list[str]) -> list[str]:
         return self._run(self.ra.send(cmds))
@@ -398,6 +410,13 @@ def _alive(ep: _Endpoint) -> bool:
         return False
 
 
+def _public_only(obj, name, is_setting):
+    """lupa's attribute filter: a script may not reach a Python object's underscore attributes (__class__ and on)."""
+    if isinstance(name, str) and name.startswith("_"):
+        raise AttributeError(f"{name} is not available to the script")
+    return name
+
+
 def _ignore(*args):
     return None
 
@@ -421,10 +440,17 @@ class LuaHost:
         self.pending: list[tuple[_Endpoint, bytes]] = []
 
     def start(self) -> None:
-        L = lua54.LuaRuntime(unpack_returned_tuples=True)
+        L = lua54.LuaRuntime(unpack_returned_tuples=True, register_eval=False, register_builtins=False,
+                             attribute_filter=_public_only)
         self.L, self.frames, self.cur_domain = L, 0, self.console.main_domain()
         self.taken, self.pending = [], []
         G = L.globals()
+        # The script gets plain Lua and the stand-ins below: no Python, files, processes, native code or debug hooks.
+        for name in ("python", "os", "io", "debug"):
+            G[name] = None
+            G.package.loaded[name] = None
+        G.load = G.loadfile = G.loadstring = G.package.loadlib = None
+        G.package.cpath = ""
         G.package.path = self.lua_dir + "/?.lua"
         G.package.loaded.socket = L.table_from({"bind": self._bind})
         G.memory = self._memory_api(L, main_only=False)
@@ -439,7 +465,9 @@ class LuaHost:
                                                          "clearGraphics", "drawString")})
         G.emu = L.table_from({"frameadvance": L.eval("coroutine.yield"),
                               "framecount": lambda: self.frames, "message": self._print})
-        self.co = L.eval("function(path) dofile(path) end").coroutine(os.path.join(self.lua_dir, self.script))
+        run_script = L.eval("(function(dofile) return function(path) dofile(path) end end)(dofile)")
+        G.dofile = None
+        self.co = run_script.coroutine(os.path.join(self.lua_dir, self.script))
 
     def frame(self) -> bool:
         if self.co is None:
@@ -498,7 +526,10 @@ class LuaHost:
         if mapped not in self.listeners:  # a reloaded script gets the listener it already has
             try:
                 s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                if sys.platform == "win32":  # there SO_REUSEADDR would let another program take over the port
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                else:
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 s.bind(("127.0.0.1", mapped))  # the script's 'localhost' is loopback only
                 s.listen()
             except OSError as exc:
@@ -532,6 +563,9 @@ class LuaHost:
                 if not data:
                     return None, "closed"
                 ep.buf += data
+                if b"\n" not in ep.buf and len(ep.buf) > MAX_LINE:
+                    self._discard(ep)
+                    return None, "closed"
             line, _, ep.buf = ep.buf.partition(b"\n")
             self.taken.append((ep, line))
             return line

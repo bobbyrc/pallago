@@ -348,6 +348,8 @@ def build_python(pins: dict, t: dict, requirements: Path, constraints: list, fin
 def build_lupa_wheel(pins: dict, out: Path, fetch=download) -> Path:
     """PyPI has no macOS x86_64 wheel for lupa, so this builds one from the checked sdist into out."""
     out.mkdir(parents=True, exist_ok=True)
+    for stale in out.glob("lupa-*.whl"):  # a wheel from an earlier pin would make two
+        stale.unlink()
     name = f"lupa-{pins['LUPA_VERSION']}.tar.gz"
     with tempfile.TemporaryDirectory() as tmp:
         archive = Path(tmp) / name

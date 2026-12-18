@@ -14,6 +14,7 @@ MAKEROM_PAIR = b"\x00\x00\x00\x00\x00\x00\x10\x60"  # a zero word, then the make
 ENTRY = struct.Struct(">4I")  # startV, endV, startP, endP
 # Slack past OUT_SIZE: the last back-reference of a file may write past its declared size, and past the ROM's end.
 _MARGIN = 0x200
+assert _MARGIN > 0x111  # the longest back-reference
 
 
 def decompress(rom: bytes) -> bytes:
@@ -30,9 +31,9 @@ def decompress(rom: bytes) -> bytes:
 
     tab = _find_table(data)
     table_start, table_end, _, _ = ENTRY.unpack_from(data, tab + 2 * ENTRY.size)  # entry 2 describes the table itself
-    if table_end > ROM_SIZE:
-        raise ValueError("the DMA table runs past the end of the ROM")
     count = (table_end - table_start) // ENTRY.size
+    if table_end > ROM_SIZE or count < 3 or tab + count * ENTRY.size > ROM_SIZE:
+        raise ValueError("the DMA table runs past the end of the ROM, or ends before it starts")
 
     out = bytearray(OUT_SIZE + _MARGIN)
     out[:table_end] = data[:table_end]
@@ -42,9 +43,10 @@ def decompress(rom: bytes) -> bytes:
             size = end_v - start_v
             if start_p >= OUT_SIZE or end_p == 0xFFFFFFFF:  # no file: its slot is left as it was
                 continue
+            # A file ends inside the 64 MiB output, so a back-reference (at most 0x111 bytes) overruns into _MARGIN only.
+            if size < 0 or start_v + size > OUT_SIZE or start_p + (size if end_p == 0 else 0x10) > OUT_SIZE:
+                raise ValueError(f"DMA entry {i} runs past the ROM")
             if end_p == 0:
-                if start_p + size > OUT_SIZE or start_v + size > OUT_SIZE:
-                    raise ValueError(f"DMA entry {i} runs past the ROM")
                 out[start_v:start_v + size] = data[start_p:start_p + size]
             else:
                 _yaz0(data, start_p + 0x10, out, start_v, size)

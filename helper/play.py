@@ -129,10 +129,10 @@ def read_manifest(patch: str) -> dict:
         raise PlayError("This patch file doesn't say which game or player it is for.")
     checksums = checksums_of(manifest.get("base_checksum"))
     ending = manifest.get("result_file_ending") or ""
-    # A game Archipelago registers no patch handler for (Ocarina of Time) gets both from its games/ file.
+    # A game Archipelago registers no patch handler for (Ocarina of Time) gets both from its games/ file only, so a
+    # crafted patch can't name the ROM that passes the check before pallago decompresses it.
     if own := rom_games().get(manifest["game"], {}).get("patch"):
-        checksums = checksums or own["base_checksums"]
-        ending = ending or own["result_file_ending"]
+        checksums, ending = own["base_checksums"], own["result_file_ending"]
     # An auto patch (Zillion's) writes neither into its manifest; the handler Archipelago registered for the file has both.
     if not checksums or not ending:
         handler = registered_handler(patch)
@@ -259,8 +259,12 @@ def patch_oot(game: str, patch_file: str, rom_bytes: bytes, output: str) -> None
         rom = Rom(base, force_use=True)
         apply_patch_file(rom, patch_file, sub_file=members[0])
         os.makedirs(os.path.dirname(output) or ".", exist_ok=True)
-        rom.write_to_file(output + ".tmp")
-        os.replace(output + ".tmp", output)
+        try:
+            rom.write_to_file(output + ".tmp")
+            os.replace(output + ".tmp", output)
+        finally:
+            if os.path.exists(output + ".tmp"):
+                os.remove(output + ".tmp")
 
 
 PATCHERS = {"oot": patch_oot}
