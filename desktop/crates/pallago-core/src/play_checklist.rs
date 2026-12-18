@@ -488,6 +488,7 @@ mod tests {
             ("MegaMan Battle Network 3", "mgba"),
             ("Gauntlet Legends", "mupen64plus_next"),
             ("Zillion", "genesis_plus_gx"),
+            ("Secret of Evermore", "bsnes_mercury_performance"),
         ] {
             for os in [Os::MacOs, Os::Windows, Os::Linux] {
                 let found = supported_game(game, os).unwrap_or_else(|| panic!("{game}"));

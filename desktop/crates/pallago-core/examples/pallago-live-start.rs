@@ -10,7 +10,10 @@
 //! folder (the owner's real RetroArch folders), and runs RetroArch as a direct child instead of
 //! through LaunchServices, so nothing it writes escapes the sandbox.
 //!
-//! Usage: `cargo run --example pallago-live-start -- --data <dir> --roms <dir> --patch <file> --room <host:port> --slot <name> --game <title> [--seconds N] [--protect <dir>]...`
+//! Usage: `cargo run --example pallago-live-start -- --data <dir> --roms <dir> --patch <file> --room <host:port> --slot <name> --game <title> [--seconds N] [--protect <dir>]... [--password-file <file>]`
+//!
+//! `--password-file` names a file holding the room's password, given when the start asks for one,
+//! so the password itself is in no argument list; it is shown as `<redacted>` in the output.
 
 use pallago_core::api::{Backend, Event, EventSink, StartFix, StepState};
 use pallago_core::app::{App, AppOptions, Deps};
@@ -22,9 +25,17 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "usage: pallago-live-start --data <dir> --roms <dir> --patch <file> --room <host:port> --slot <name> --game <title> [--seconds N] [--protect <dir>]...";
-const KEYS: [&str; 8] = [
-    "data", "roms", "patch", "room", "slot", "game", "seconds", "protect",
+const USAGE: &str = "usage: pallago-live-start --data <dir> --roms <dir> --patch <file> --room <host:port> --slot <name> --game <title> [--seconds N] [--protect <dir>]... [--password-file <file>]";
+const KEYS: [&str; 9] = [
+    "data",
+    "roms",
+    "patch",
+    "room",
+    "slot",
+    "game",
+    "seconds",
+    "protect",
+    "password-file",
 ];
 /// The whole set-up (downloads, patch, RetroArch, link, join) must finish within this.
 const SETUP_LIMIT: Duration = Duration::from_secs(15 * 60);
@@ -425,6 +436,7 @@ async fn main() {
     let start_last = Mutex::new(None::<String>);
     let mut answered = HashSet::new();
     let mut file_added = false;
+    let mut password_given = false;
     let mut launched = false;
     let setup_started = Instant::now();
     loop {
@@ -433,9 +445,13 @@ async fn main() {
             stop_and_exit(&app, 1).await;
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
-        let Some(view) = app.game_start_view().await else {
+        let Some(mut view) = app.game_start_view().await else {
             continue;
         };
+        // The view carries the password for the player to share; keep it out of the output.
+        if let Some(details) = view.details.as_mut().filter(|d| !d.password.is_empty()) {
+            details.password = "<redacted>".into();
+        }
         print_if_changed(&start_last, &view);
 
         // A question is answered yes once; each distinct question is printed as JSON first.
@@ -453,6 +469,20 @@ async fn main() {
             .find(|s| matches!(s.state, StepState::Failed { .. }))
         {
             // The joined ROM game needs the friend's file, given once; a second refusal is final.
+            // The room asks for a password, given once from --password-file.
+            if step.fix == Some(StartFix::Password)
+                && !password_given
+                && let Some(file) = map.get("password-file")
+            {
+                password_given = true;
+                let password = std::fs::read_to_string(file).unwrap_or_default();
+                let password = password.trim_end_matches(['\r', '\n']).to_string();
+                if let Err(message) = app.game_set_password(id.clone(), password).await {
+                    eprintln!("pallago-live-start: {message}");
+                    stop_and_exit(&app, 1).await;
+                }
+                continue;
+            }
             if step.fix == Some(StartFix::ChooseFile) && !file_added {
                 file_added = true;
                 if let Err(message) = app.game_add_file(id.clone(), patch.clone()).await {

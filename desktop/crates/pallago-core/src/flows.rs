@@ -1754,8 +1754,10 @@ impl App {
         };
 
         // snes-sni: SNI is asked for first; one question covers RetroArch too when both are missing.
+        // evermore: a game whose native client reads it through SNI needs SNI too.
+        let sni = game.link == Link::Sni || crate::game_files::needs_sni(&record.game);
         let mut retroarch_agreed = false;
-        if game.link == Link::Sni && !self.inner.sni_installed() {
+        if sni && !self.inner.sni_installed() {
             let Some(build) = self.inner.sni_build.clone() else {
                 let message = "pallago can't download SNI for this computer, so it can't start this game here.".to_string();
                 return Err(fail(message, StartFix::Retry));
@@ -1851,7 +1853,7 @@ impl App {
         }
 
         // snes-sni: SNI downloads after the core, before the start can be ready.
-        if game.link == Link::Sni && !self.inner.sni_installed() {
+        if sni && !self.inner.sni_installed() {
             // Downloads report per network chunk: only a new stage or a new whole percent reaches the screens.
             let last = std::sync::Mutex::new(None::<(String, u64)>);
             let report = |progress: RecipeProgress| {

@@ -92,7 +92,7 @@ try {
   # Same staleness rule as build-tauri-macos.sh: build-runtime.ps1 always rebuilds, so call it only when an input is newer.
   $complete = 'build\runtime\.complete'
   $inputs = @('helper\pins.env', 'helper\setup-dev.sh', 'bridge\ra_bizhawk_bridge.py', 'bridge\ra_mmbn3_shim.py', 'packaging\build-runtime.ps1',
-              'packaging\build_runtime.py', 'packaging\fuse.py') +
+              'packaging\build_runtime.py', 'packaging\fuse.py', 'packaging\soeclient.patch') +
             @(Get-ChildItem helper -Filter *.py -File | Where-Object Name -notlike 'test_*' | ForEach-Object FullName) +
             @(Get-ChildItem games -Filter *.json -File | ForEach-Object FullName)
   $rebuild = -not (Test-Path $complete)

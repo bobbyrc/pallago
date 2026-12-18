@@ -27,6 +27,11 @@ Optional keys, only where a game needs them:
 - `client` and `ready_line`, both required with `"link": "own"` and allowed only with it.
   `client` names the start function in `OWN_CLIENTS` in `helper/play.py`; `ready_line` is the start
   of the line that client logs once it has reached the game.
+- `"needs_sni": true`, only with `"link": "own"`, for a game whose own client is a native program
+  that talks to the game through SNI (Secret of Evermore). `client` then names the program in the
+  runtime (`<runtime>/<client>/<client>`, `.exe` on Windows); the app starts it beside pallago's SNI,
+  in its own folder under pallago's data folder, and sends it `/connect`. In a dev checkout,
+  `packaging/build_runtime.py --soeclient-only` builds it into `helper/.dev/soeclient`.
 - `parts`, for a game whose base ROM Archipelago builds from several ROMs (SMZ3):
   `{ "module": "worlds.smz3.Rom", "roms": [ { "label", "options", "md5_constant" }, ... ] }`.
   Per ROM: the name a player understands, the Archipelago settings group whose `rom_file` it fills,
@@ -47,7 +52,7 @@ Both readers refuse an unknown key, an unknown `format`, `link`, `core` or `base
 
 1. Add `games/<id>.json`.
 2. Add `<id>` to `BUNDLED` in `game_files.rs`. A test fails if a file here is missing from it.
-3. For a new core, add it to `CORES`. For `"link": "own"`, add its start function to `OWN_CLIENTS`.
+3. For a new core, add it to `CORES`. For `"link": "own"`, add its start function to `OWN_CLIENTS` (not for `needs_sni`).
 4. Run `mise run test`. The helper tests check the files against the pinned Archipelago: every GBA,
    NES, N64 and SNI game it has must be here or left out with a reason in `helper/test_play.py`.
 
@@ -65,6 +70,9 @@ Both readers refuse an unknown key, an unknown `format`, `link`, `core` or `base
   RetroArch's `READ_CORE_RAM` and `WRITE_CORE_RAM`, at address 0; Genesis Plus GX serves that RAM there.
   The client waits for its `/sms` command before it looks for RetroArch; `play.py` types it once RetroArch
   answers, on every OS.
+- **Secret of Evermore uses ap-soeclient,** a C++ client built from pinned source with
+  `packaging/soeclient.patch` (see `AGENTS.md`). Archipelago has no Python client for it. The client
+  reads the room's seed from the ROM through SNI before it logs in, and prints the ready line then.
 - **Final Fantasy Mystic Quest is left out:** the pinned Archipelago has no patch handler for it.
 - **The Legend of Zelda is left out:** its Lua connector holds game logic nothing here could prove
   (`docs/superpowers/specs/2026-12-16-own-clients.md`).

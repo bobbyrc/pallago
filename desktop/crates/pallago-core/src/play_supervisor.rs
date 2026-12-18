@@ -48,6 +48,22 @@ pub const QUIT_TIMEOUT: Duration = Duration::from_secs(10);
 /// The BizHawk client reads the room's password from here, so it never shows on a command line.
 pub const PASSWORD_ENV: &str = "PALLAGO_ROOM_PASSWORD";
 
+// evermore: a native client asks for the room's password with this line. It takes the password
+// only as PASSWORD_COMMAND (packaging/soeclient.patch), which it drops when it asked for none, so a
+// room message that looks like the prompt can never put the password in the room's chat.
+const PASSWORD_PROMPT: &str = "Enter Password";
+const PASSWORD_COMMAND: &str = "/pallago-password";
+const CONTROL_CHARACTER: &str = "The room's address or password has a character the game's client can't take, such as a line break. Check them, then try again.";
+
+/// evermore: a game's own client that is a native program reaching the game through SNI
+/// (`needs_sni` in its games/ file). It takes `/connect <address>` and the password on stdin.
+#[derive(Clone, Debug)]
+pub struct NativeClient {
+    pub program: HelperConfig,
+    /// The start of the line it prints once it has read the game.
+    pub ready_line: String,
+}
+
 /// The four steps of a Play press, in the order they run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LaunchStep {
@@ -108,6 +124,10 @@ pub struct PlayPlan {
     pub link: Link,
     /// Where SNI listens; checked free before SNI starts.
     pub sni_port: u16,
+    // evermore:
+    /// Set for a game whose own client is a native program: it runs beside SNI (`bridge`) instead of
+    /// a `play.py` client.
+    pub native_client: Option<NativeClient>,
 }
 
 /// Joins the room at (address, player name, password). `None` once joined, else the error to show.
@@ -240,13 +260,24 @@ impl PlaySupervisor {
         self.set_step(LaunchStep::RetroArch, StepState::Done);
 
         self.set_step(LaunchStep::Link, StepState::Running);
+        // evermore: the native client reads commands a line at a time, so a line break in either would
+        // add commands of its own.
+        if plan.native_client.is_some()
+            && (plan.address.chars().any(char::is_control)
+                || plan.password.chars().any(char::is_control))
+        {
+            return self.fail(LaunchStep::Link, CONTROL_CHARACTER.into(), mine);
+        }
         // snes-sni: SNI's port must be free; pallago never kills another SNI, it fails the step.
-        if matches!(plan.link, Link::Sni) && crate::sni::port_in_use(plan.sni_port) {
+        let sni = plan.link == Link::Sni || plan.native_client.is_some();
+        if sni && crate::sni::port_in_use(plan.sni_port) {
             return self.fail(LaunchStep::Link, SNI_BUSY.into(), mine);
         }
         // snes-sni: the link decides the bridge, the client's subcommand and the two messages.
         // own-clients start no bridge (see own_game below), so Link::Own takes the bridge's values unused.
         let (bridge, subcommand, closed, no_answer) = match plan.link {
+            // evermore: a native client's bridge is SNI.
+            _ if sni => (plan.bridge.clone(), "sni-client", SNI_CLOSED, SNI_NO_ANSWER),
             Link::Bridge | Link::Own => {
                 let mut bridge = plan.bridge.clone();
                 bridge
@@ -258,7 +289,7 @@ impl PlaySupervisor {
                     .extend(["--rom".to_string(), path_string(&plan.output)]);
                 (bridge, "client", BRIDGE_CLOSED, NO_ANSWER)
             }
-            Link::Sni => (plan.bridge.clone(), "sni-client", SNI_CLOSED, SNI_NO_ANSWER),
+            Link::Sni => unreachable!("handled with the native client above"),
         };
         let (wait, linked) = oneshot::channel();
         {
@@ -289,19 +320,37 @@ impl PlaySupervisor {
                 .environment
                 .insert(PASSWORD_ENV.into(), password.clone());
         }
+        // evermore: a native client is the client instead, watched for its own ready line; it answers
+        // its password prompt from here, and the password never reaches its environment.
+        let (client, marker, answer) = match &plan.native_client {
+            Some(native) => (
+                native.program.clone(),
+                native.ready_line.as_str(),
+                password
+                    .clone()
+                    .map(|p| (PASSWORD_PROMPT, format!("{PASSWORD_COMMAND} {p}"))),
+            ),
+            None => (client, LINKED_MARKER, None),
+        };
         // own-clients: an own-client game has no bridge; its client is the only process.
-        let started = match &plan.own_game {
-            Some(_) => self.start(&client, CLIENT_CLOSED, mine, true, None),
-            None => match self.start(&bridge, closed, mine, false, None) {
+        let started = match (&plan.own_game, &plan.native_client) {
+            (Some(_), None) => self.start(&client, CLIENT_CLOSED, mine, Some(marker), None, None),
+            _ => match self.start(&bridge, closed, mine, None, None, None) {
                 // snes-sni: SNI that was never downloaded fails to launch as not found.
-                Err(e) if plan.link == Link::Sni && e.kind() == io::ErrorKind::NotFound => {
+                Err(e) if sni && e.kind() == io::ErrorKind::NotFound => {
                     return self.fail(LaunchStep::Link, SNI_MISSING.into(), mine);
                 }
-                started => {
-                    started.and_then(|()| self.start(&client, CLIENT_CLOSED, mine, true, None))
-                }
+                started => started.and_then(|_| {
+                    self.start(&client, CLIENT_CLOSED, mine, Some(marker), None, answer)
+                }),
             },
         };
+        // evermore: the native client gets the room at once; it logs in only once it has read the game.
+        let started = started.map(|channel| {
+            if plan.native_client.is_some() {
+                let _ = channel.send(&format!("/connect {}", plan.address)); // a closed client reports itself
+            }
+        });
         if let Err(error) = started {
             return self.fail(
                 LaunchStep::Link,
@@ -487,22 +536,25 @@ impl PlaySupervisor {
                 .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
                 .collect(),
         };
-        self.start(&config, RETROARCH_CLOSED, mine, false, Some(plan.os))
+        self.start(&config, RETROARCH_CLOSED, mine, None, Some(plan.os), None)
+            .map(|_| ())
     }
 
-    /// Launches one child and reports its end. With `watch_link`, a line with `LINKED_MARKER`
-    /// resolves the link wait as linked. `retroarch` names the OS when the child is RetroArch,
-    /// which `stop` must quit. A child launched after `stop` is stopped at once and reported as an
-    /// error.
+    /// Launches one child and reports its end. With `marker`, a line holding it resolves the link
+    /// wait as linked. `retroarch` names the OS when the child is RetroArch, which `stop` must quit.
+    /// With `answer` (prompt, reply), each line equal to the prompt gets the reply on stdin. A child
+    /// launched after `stop` is stopped at once and reported as an error.
     fn start(
         self: &Arc<Self>,
         config: &HelperConfig,
         exit: &str,
         mine: u64,
-        watch_link: bool,
+        marker: Option<&str>,
         retroarch: Option<Os>,
-    ) -> io::Result<()> {
+        answer: Option<(&'static str, String)>,
+    ) -> io::Result<Arc<dyn HelperChannel>> {
         let (channel, mut lines) = self.launch.launch(config)?;
+        let input = channel.clone();
         let (alive, ended) = oneshot::channel::<()>();
         {
             let mut s = lock(&self.state);
@@ -538,12 +590,19 @@ impl PlaySupervisor {
         }
         let weak: Weak<Self> = Arc::downgrade(self);
         let exit = exit.to_string();
+        let marker = marker.map(str::to_string);
+        let reply_to = input.clone();
         tokio::spawn(async move {
             let _alive = alive; // dropped when the process ends, which resolves `ended`
             while let Some(line) = lines.recv().await {
+                if let Some((prompt, reply)) = &answer
+                    && line == *prompt
+                {
+                    let _ = reply_to.send(reply);
+                }
                 if let Some(me) = weak
                     .upgrade()
-                    .filter(|_| watch_link && line.contains(LINKED_MARKER))
+                    .filter(|_| marker.as_ref().is_some_and(|m| line.contains(m.as_str())))
                 {
                     me.resume_link(None, mine);
                 }
@@ -557,7 +616,7 @@ impl PlaySupervisor {
                 }
             }
         });
-        Ok(())
+        Ok(input)
     }
 
     /// RetroArch closed by itself (the player quit it). Before the link, that fails the link step;
@@ -658,6 +717,22 @@ mod tests {
             // snes-sni:
             link: Link::Bridge,
             sni_port: 0,
+            // evermore:
+            native_client: None,
+        }
+    }
+
+    // evermore: Secret of Evermore's plan: SNI as its bridge, and its native client instead of play.py.
+    fn native_plan() -> PlayPlan {
+        PlayPlan {
+            link: Link::Own,
+            sni_port: free_port(),
+            bridge: config("/sni/sni", &[]),
+            native_client: Some(NativeClient {
+                program: config("/rt/soeclient/soeclient", &[]),
+                ready_line: "pallago: the game is running".into(),
+            }),
+            ..plan(Os::Linux)
         }
     }
 
@@ -1194,8 +1269,9 @@ mod tests {
             &config("/usr/bin/open", &[]),
             RETROARCH_CLOSED,
             0,
-            false,
+            None,
             Some(Os::MacOs),
+            None,
         );
         assert!(result.is_err());
         assert!(!launcher.channels()[0].is_stopped());
@@ -1216,8 +1292,9 @@ mod tests {
             &config("/retroarch", &[]),
             RETROARCH_CLOSED,
             0,
-            false,
+            None,
             Some(Os::Linux),
+            None,
         );
         assert!(result.is_err());
         assert!(launcher.channels()[0].is_stopped());
@@ -1541,5 +1618,194 @@ mod tests {
                 .all(|c| !c.environment.contains_key(PASSWORD_ENV))
         );
         supervisor.stop();
+    }
+
+    // evermore:
+    #[tokio::test]
+    async fn native_client_runs_beside_sni_and_links_on_its_ready_line() {
+        let launcher = patching_launcher();
+        let quits = Arc::new(AtomicUsize::new(0));
+        let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
+        let run = tokio::spawn({
+            let s = supervisor.clone();
+            async move { s.play(native_plan(), joins(None)).await }
+        });
+        wait_for_launches(&launcher, 4).await;
+        let configs = launcher.configs();
+        assert_eq!(configs[2].executable, PathBuf::from("/sni/sni"));
+        assert_eq!(
+            configs[3].executable,
+            PathBuf::from("/rt/soeclient/soeclient")
+        );
+        assert_eq!(configs[3].arguments, Vec::<String>::new());
+        // The client takes its commands on stdin and gets the room at once.
+        assert_eq!(
+            launcher.channels()[3].sent(),
+            strings(&["/connect 127.0.0.1:38281"])
+        );
+        launcher.channels()[3].push("Connecting to SNES...");
+        settle().await;
+        assert_eq!(supervisor.steps()[2], StepState::Running);
+        launcher.channels()[3].push("pallago: the game is running");
+        assert!(run.await.unwrap());
+        assert_eq!(supervisor.steps(), vec![StepState::Done; 4]);
+        assert!(!launcher.channels()[1..].iter().any(|c| c.is_stopped()));
+        supervisor.stop();
+        assert!(launcher.channels()[1..].iter().all(|c| c.is_stopped()));
+        assert_eq!(quits.load(Ordering::SeqCst), 1);
+    }
+
+    // evermore: the password goes only to the client's stdin, and only when it asks; otherwise the
+    // client would send it to the room as a chat message.
+    #[tokio::test]
+    async fn native_client_gets_the_password_only_after_its_prompt() {
+        let launcher = patching_launcher();
+        let quits = Arc::new(AtomicUsize::new(0));
+        let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
+        let mut plan = native_plan();
+        plan.password = "hunter2".into();
+        let run = tokio::spawn({
+            let s = supervisor.clone();
+            async move { s.play(plan, joins(None)).await }
+        });
+        wait_for_launches(&launcher, 4).await;
+        let client = launcher.channels()[3].clone();
+        client.push("pallago: the game is running");
+        assert!(run.await.unwrap());
+        assert_eq!(client.sent(), strings(&["/connect 127.0.0.1:38281"]));
+        client.push("Enter Password");
+        settle().await;
+        assert_eq!(
+            client.sent(),
+            strings(&["/connect 127.0.0.1:38281", "/pallago-password hunter2"])
+        );
+        client.push("Enter Password"); // asked again after a reconnect
+        settle().await;
+        assert_eq!(client.sent().len(), 3);
+        let configs = launcher.configs();
+        assert!(
+            configs
+                .iter()
+                .all(|c| !c.environment.contains_key(PASSWORD_ENV)
+                    && !c.arguments.iter().any(|a| a.contains("hunter2")))
+        );
+        supervisor.stop();
+    }
+
+    // evermore: a line ends a command, so a newline in the address or password would add commands of
+    // its own; the client is never started with one.
+    #[tokio::test]
+    async fn native_client_refuses_control_characters_in_address_or_password() {
+        for (address, password) in [
+            ("127.0.0.1:38281\n/disconnect", ""),
+            ("127.0.0.1:38281", "hunter2\nhello room"),
+            ("127.0.0.1:38281", "tab\there"),
+        ] {
+            let launcher = patching_launcher();
+            let quits = Arc::new(AtomicUsize::new(0));
+            let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
+            let mut plan = native_plan();
+            plan.address = address.into();
+            plan.password = password.into();
+            assert!(!supervisor.play(plan, joins(None)).await);
+            assert_eq!(
+                supervisor.steps()[2],
+                StepState::Failed {
+                    message: CONTROL_CHARACTER.to_string()
+                }
+            );
+            assert_eq!(launcher.launches(), 2, "neither SNI nor the client starts");
+        }
+    }
+
+    // evermore: a room without a password sends nothing at the prompt.
+    #[tokio::test]
+    async fn native_client_without_a_password_answers_no_prompt() {
+        let launcher = patching_launcher();
+        let quits = Arc::new(AtomicUsize::new(0));
+        let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
+        linked_native(&supervisor, &launcher).await;
+        launcher.channels()[3].push("Enter Password");
+        settle().await;
+        assert_eq!(
+            launcher.channels()[3].sent(),
+            strings(&["/connect 127.0.0.1:38281"])
+        );
+        supervisor.stop();
+    }
+
+    async fn linked_native(supervisor: &Arc<PlaySupervisor>, launcher: &FakeLauncher) {
+        let run = tokio::spawn({
+            let s = supervisor.clone();
+            async move { s.play(native_plan(), joins(None)).await }
+        });
+        wait_for_launches(launcher, 4).await;
+        launcher.channels()[3].push("pallago: the game is running");
+        assert!(run.await.unwrap());
+    }
+
+    // evermore: SNI's rules hold for a native client too.
+    #[tokio::test]
+    async fn native_client_needs_sni_installed_and_its_port_free() {
+        let launcher = patching_launcher();
+        launcher.missing_on(2); // patch, RetroArch, then SNI
+        let quits = Arc::new(AtomicUsize::new(0));
+        let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
+        assert!(!supervisor.play(native_plan(), joins(None)).await);
+        assert_eq!(
+            supervisor.steps()[2],
+            StepState::Failed {
+                message: SNI_MISSING.to_string()
+            }
+        );
+        assert_eq!(launcher.launches(), 2, "no client starts without SNI");
+
+        let launcher = patching_launcher();
+        let again = self::supervisor(&launcher, LINK_TIMEOUT, &quits);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut plan = native_plan();
+        plan.sni_port = listener.local_addr().unwrap().port();
+        assert!(!again.play(plan, joins(None)).await);
+        assert_eq!(
+            again.steps()[2],
+            StepState::Failed {
+                message: SNI_BUSY.to_string()
+            }
+        );
+        assert_eq!(launcher.launches(), 2);
+        drop(listener);
+    }
+
+    // evermore:
+    #[tokio::test(start_paused = true)]
+    async fn native_client_closing_or_never_ready_fails_the_link() {
+        let launcher = patching_launcher();
+        let quits = Arc::new(AtomicUsize::new(0));
+        let supervisor = supervisor(&launcher, Duration::from_secs(5), &quits);
+        let run = tokio::spawn({
+            let s = supervisor.clone();
+            async move { s.play(native_plan(), joins(None)).await }
+        });
+        wait_for_launches(&launcher, 4).await;
+        launcher.channels()[3].finish();
+        assert!(!run.await.unwrap());
+        assert_eq!(
+            supervisor.steps()[2],
+            StepState::Failed {
+                message: CLIENT_CLOSED.to_string()
+            }
+        );
+        assert!(launcher.channels()[2].is_stopped(), "SNI stops with it");
+
+        let launcher = patching_launcher();
+        let again = self::supervisor(&launcher, Duration::from_secs(5), &quits);
+        assert!(!again.play(native_plan(), joins(None)).await);
+        assert_eq!(
+            again.steps()[2],
+            StepState::Failed {
+                message: SNI_NO_ANSWER.to_string()
+            }
+        );
+        assert!(launcher.channels()[1..].iter().all(|c| c.is_stopped()));
     }
 }
