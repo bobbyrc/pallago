@@ -130,13 +130,19 @@ def list_roms() -> dict:
         game["hashes"].sort()
     # smz3: each part's MD5 comes from the world's own constant, so a new pin can't leave a stale copy here.
     import importlib
-    from play import parts
+    from play import parts, rom_games
     for name, (module_name, game_parts) in parts().items():
         if name in games:
             module = importlib.import_module(module_name)
             games[name]["parts"] = [{"label": label, "hashes": [getattr(module, constant)],
                                      "rom_file_ending": games[name]["rom_file_ending"]}
                                     for label, _, constant in game_parts]
+    # patch: Archipelago registers no patch handler for these (Ocarina of Time's .apz5), so its games/ file says what pallago patches.
+    for name, spec in rom_games().items():
+        if "patch" in spec and name in games:
+            games[name].update(hashes=sorted(spec["patch"]["base_checksums"]),
+                               rom_file_ending=spec["patch"]["result_file_ending"],
+                               patch_file_endings=[spec["patch"]["patch_file_ending"]])
     return {"version": __version__, "games": sorted(games.values(), key=lambda g: g["game"].casefold())}
 
 

@@ -305,7 +305,7 @@ export interface LibraryFile {
   path: string;
   /** The entry's name inside the zip; null for a plain file. */
   entry: string | null;
-  /** "header removed" or "byte order fixed" when the ROM needed it. */
+  /** "header removed", "header converted" or "byte order fixed" when the ROM needed it. */
   note: string | null;
 }
 

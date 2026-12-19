@@ -278,7 +278,7 @@ mod tests {
     #[test]
     fn unsupported_game_cannot_play() {
         let patch = PatchInfo {
-            game: "The Legend of Zelda".into(),
+            game: "Super Mario Land 2".into(),
             player_name: "Kirby".into(),
             server: String::new(),
             base_checksum: String::new(),
@@ -376,6 +376,7 @@ mod tests {
             "SMZ3",
             "Kirby's Dream Land 3",
             "Yoshi's Island",
+            "Ocarina of Time",
             "The Legend of Zelda",
             "",
         ];
@@ -489,6 +490,8 @@ mod tests {
             ("Gauntlet Legends", "mupen64plus_next"),
             ("Zillion", "genesis_plus_gx"),
             ("Secret of Evermore", "bsnes_mercury_performance"),
+            ("Ocarina of Time", "mupen64plus_next"),
+            ("The Legend of Zelda", "fceumm"),
         ] {
             for os in [Os::MacOs, Os::Windows, Os::Linux] {
                 let found = supported_game(game, os).unwrap_or_else(|| panic!("{game}"));
@@ -597,9 +600,12 @@ Kirby's Dream Land 3 | Linux | Some(PlayGame { core_file: "snes9x2010_libretro.s
 Yoshi's Island | MacOs | Some(PlayGame { core_file: "snes9x2010_libretro.dylib", core_name: "Snes9x 2010", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (Snes9x 2010)", link: Sni })
 Yoshi's Island | Windows | Some(PlayGame { core_file: "snes9x2010_libretro.dll", core_name: "Snes9x 2010", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (Snes9x 2010)", link: Sni })
 Yoshi's Island | Linux | Some(PlayGame { core_file: "snes9x2010_libretro.so", core_name: "Snes9x 2010", console: "Super Nintendo", downloader: "Nintendo - SNES / SFC (Snes9x 2010)", link: Sni })
-The Legend of Zelda | MacOs | None
-The Legend of Zelda | Windows | None
-The Legend of Zelda | Linux | None
+Ocarina of Time | MacOs | Some(PlayGame { core_file: "mupen64plus_next_libretro.dylib", core_name: "Mupen64Plus-Next", console: "Nintendo 64", downloader: "Nintendo - Nintendo 64 (Mupen64Plus-Next)", link: Own })
+Ocarina of Time | Windows | Some(PlayGame { core_file: "mupen64plus_next_libretro.dll", core_name: "Mupen64Plus-Next", console: "Nintendo 64", downloader: "Nintendo - Nintendo 64 (Mupen64Plus-Next)", link: Own })
+Ocarina of Time | Linux | Some(PlayGame { core_file: "mupen64plus_next_libretro.so", core_name: "Mupen64Plus-Next", console: "Nintendo 64", downloader: "Nintendo - Nintendo 64 (Mupen64Plus-Next)", link: Own })
+The Legend of Zelda | MacOs | Some(PlayGame { core_file: "fceumm_libretro.dylib", core_name: "FCEUmm", console: "NES", downloader: "Nintendo - NES / Famicom (FCEUmm)", link: Own })
+The Legend of Zelda | Windows | Some(PlayGame { core_file: "fceumm_libretro.dll", core_name: "FCEUmm", console: "NES", downloader: "Nintendo - NES / Famicom (FCEUmm)", link: Own })
+The Legend of Zelda | Linux | Some(PlayGame { core_file: "fceumm_libretro.so", core_name: "FCEUmm", console: "NES", downloader: "Nintendo - NES / Famicom (FCEUmm)", link: Own })
  | MacOs | None
  | Windows | None
  | Linux | None

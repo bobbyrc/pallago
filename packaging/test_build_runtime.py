@@ -138,6 +138,73 @@ class PythonArchive(unittest.TestCase):
         for url in ("http://github.com/x", "https://example.com/x", "https://github.com.evil.io/x"):
             with self.assertRaises(SystemExit, msg=url):
                 build_runtime.check_download_url(url)
+        build_runtime.check_download_url("https://files.pythonhosted.org/x", build_runtime.PYPI_HOSTS)
+        with self.assertRaises(SystemExit):
+            build_runtime.check_download_url("https://github.com/x", build_runtime.PYPI_HOSTS)
+
+
+class Lupa(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, self.tmp)
+        self.sdist = tar_bytes(("lupa-2.9/setup.py", b"print(1)"))
+        self.pins = {**PINS, "LUPA_SDIST_SHA256": hashlib.sha256(self.sdist).hexdigest()}
+
+    def test_a_checksum_mismatch_refuses_before_building(self):
+        def fetch(url, dest, hosts):
+            self.assertEqual(url, "https://files.pythonhosted.org/packages/source/l/lupa/lupa-2.9.tar.gz")
+            dest.write_bytes(b"tampered")
+        with mock.patch.object(build_runtime, "run") as run, self.assertRaises(SystemExit) as e:
+            build_runtime.build_lupa_wheel(self.pins, self.tmp / "wheels", fetch)
+        self.assertIn(self.pins["LUPA_SDIST_SHA256"], str(e.exception.code))
+        run.assert_not_called()
+
+    def test_a_wheel_left_from_an_older_lupa_is_cleared_first(self):
+        out = self.tmp / "wheels"
+        out.mkdir()
+        (out / "lupa-2.8-cp313-cp313-macosx_11_0_x86_64.whl").write_bytes(b"old")
+        fresh = "lupa-2.9-cp313-cp313-macosx_11_0_x86_64.whl"
+
+        def fetch(url, dest, hosts):
+            dest.write_bytes(self.sdist)
+
+        def build(*args, **kwargs):
+            (out / fresh).write_bytes(b"new")
+        with mock.patch.object(build_runtime, "run", side_effect=build):
+            self.assertEqual(build_runtime.build_lupa_wheel(self.pins, out, fetch).name, fresh)
+        self.assertEqual([p.name for p in out.iterdir()], [fresh])
+
+    def test_drop_lupa_build_sources_removes_the_c_and_pyx_files_and_keeps_the_so_files(self):
+        lupa = self.tmp / "lupa"
+        names = ["luajit20.c", "luajit20.pyx", "lua54.c", "lua54.pyx", "lua54.cpython-313-darwin.so",
+                 "lua54.py", "lock.pxi", "__init__.py", "_lupa.cpython-313-darwin.so"]
+        for name in names:
+            (lupa / name).parent.mkdir(parents=True, exist_ok=True)
+            (lupa / name).write_bytes(b"x")
+        info = self.tmp / "lupa-2.9.dist-info"
+        info.mkdir()
+        (info / "uv_cache.json").write_text("{}")
+        build_runtime.drop_lupa_build_sources(self.tmp)
+        self.assertEqual(sorted(p.name for p in lupa.iterdir()),
+                         ["__init__.py", "_lupa.cpython-313-darwin.so", "lock.pxi", "lua54.cpython-313-darwin.so",
+                          "lua54.py"])
+        self.assertFalse((info / "uv_cache.json").exists())
+
+    def test_drop_lupa_build_sources_refuses_a_site_without_lupa(self):
+        with self.assertRaises(SystemExit):
+            build_runtime.drop_lupa_build_sources(self.tmp)
+
+    def test_build_python_passes_the_local_wheel_to_uv_install(self):
+        def install_python(pins, t, stage, downloads):
+            (stage / "python").mkdir(parents=True)
+        cmds = []
+        with mock.patch.object(build_runtime, "B", self.tmp), \
+                mock.patch.object(build_runtime, "install_python", install_python), \
+                mock.patch.object(build_runtime, "run", lambda *cmd, **kw: cmds.append(cmd)):
+            build_runtime.build_python(PINS, {"platform": "x86_64-apple-darwin", "stage": "s", "site": "sp",
+                                              "strip": []}, self.tmp / "r.txt", [], ["--find-links", self.tmp])
+        self.assertEqual(len(cmds), 1)
+        self.assertEqual(cmds[0][cmds[0].index("--find-links") + 1], self.tmp)
 
 
 class Pins(unittest.TestCase):

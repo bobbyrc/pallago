@@ -30,13 +30,14 @@ def archipelago(tmp: str, files: dict[str, bytes]) -> Path:
 
 
 class RuntimeRequirements(unittest.TestCase):
-    PINS = {"REQUESTS_VERSION": "2.34.2"}
+    PINS = {"REQUESTS_VERSION": "2.34.2", "LUPA_VERSION": "2.9"}
 
     # snes-sni: requests came only through Kivy, which pallago skips; the Super Metroid world imports it.
     def test_adds_the_pinned_requests_after_the_filtered_list(self):
         with tempfile.TemporaryDirectory() as tmp:
             ap = archipelago(tmp, {"requirements.txt": b"kivy>=2\nwebsockets>=13"})
-            self.assertEqual(dev.runtime_requirements(ap, self.PINS), b"websockets>=13\n\nrequests==2.34.2\n")
+            self.assertEqual(dev.runtime_requirements(ap, self.PINS),
+                             b"websockets>=13\n\nrequests==2.34.2\nlupa==2.9\n")
 
     def test_includes_every_worlds_requirements_and_skips_client_only_packages(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -55,10 +56,15 @@ class RuntimeRequirements(unittest.TestCase):
                 b"pyevermizer==0.50.1 \\\n  --hash=sha256:aa \\\n\n"  # the blank line ends the continuation
                 b"cryptography>=45.0.7\n\n"
                 b"zilliandomizer @ git+https://x/z@" + b"0" * 40 + b"#0.9.1\n\n"
-                b"requests==2.34.2\n"))
+                b"requests==2.34.2\nlupa==2.9\n"))
 
     def test_the_pins_file_names_requests(self):
         self.assertRegex(dev.read_pins(dev.HELPER / "pins.env")["REQUESTS_VERSION"], r"^\d+\.\d+\.\d+$")
+
+    def test_the_pins_file_names_lupa_and_its_sdist_checksum(self):
+        pins = dev.read_pins(dev.HELPER / "pins.env")
+        self.assertRegex(pins["LUPA_VERSION"], r"^\d+\.\d+$")
+        self.assertRegex(pins["LUPA_SDIST_SHA256"], r"^[0-9a-f]{64}$")
 
 
 class VenvPython(unittest.TestCase):

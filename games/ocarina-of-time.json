@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "game": "Ocarina of Time",
+  "console": "Nintendo 64",
+  "core": "mupen64plus_next",
+  "link": "own",
+  "client": "oot",
+  "ready_line": "Successfully Connected to N64",
+  "patch": {
+    "handler": "oot",
+    "patch_file_ending": ".apz5",
+    "base_checksums": ["5bd1fe107bf8106b2ab6650abecd54d6"],
+    "result_file_ending": ".z64"
+  },
+  "connector": "connector_oot.lua",
+  "core_options": {
+    "mupen64plus-ForceDisableExtraMem": "False"
+  }
+}

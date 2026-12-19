@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "game": "The Legend of Zelda",
+  "console": "NES",
+  "core": "fceumm",
+  "link": "own",
+  "client": "tloz",
+  "ready_line": "Successfully Connected to NES",
+  "connector": "connector_tloz.lua"
+}

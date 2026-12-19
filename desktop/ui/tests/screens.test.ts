@@ -396,7 +396,7 @@ describe("First screen drawer", () => {
     await fireEvent.click(await button(/^Pokemon Emerald/));
     expect(await button("Add a ROM folder…")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Play by myself" })).toBeNull();
-    await fireEvent.click(card("The Legend of Zelda"));
+    await fireEvent.click(card("Super Mario Land 2"));
     expect(await screen.findByText("pallago can't set this game up yet. You can still join a room for it and track it here.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Play by myself" })).toBeNull();
   });
@@ -584,7 +584,7 @@ describe("Library game info", () => {
   it("counts unsupported games under All but leaves them out of Ready to play and Needs something", async () => {
     start("libraryPlay", "home");
     await screen.findByRole("button", { name: /^Pokemon Emerald/ });
-    expect(screen.getByRole("button", { name: /^All games/ }).textContent).toContain("26");
+    expect(screen.getByRole("button", { name: /^All games/ }).textContent).toContain("27");
     await fireEvent.click(screen.getByText("Ready to play", { exact: true }));
     expect(screen.queryByRole("button", { name: /^Hollow Knight/ })).toBeNull();
     await fireEvent.click(screen.getByText("Needs something", { exact: true }));
@@ -611,11 +611,11 @@ describe("Library order", () => {
   it("says Not supported only for games Play can't start", async () => {
     start("", "home");
     await screen.findByRole("button", { name: /^Pokemon Emerald/ });
-    expect(card("The Legend of Zelda").textContent).toContain("Not supported");
+    expect(card("Super Mario Land 2").textContent).toContain("Not supported");
     expect(card("Pokemon Emerald").textContent).not.toContain("Not supported");
     expect(card("Pokemon Emerald").textContent).toContain("Needs ROM");
     expect(card("Super Metroid & A Link to the Past Crossover").textContent).toContain("Needs ROM");
-    expect(card("The Legend of Zelda").querySelectorAll(".pill")).toHaveLength(1);
+    expect(card("Super Mario Land 2").querySelectorAll(".pill")).toHaveLength(1);
   });
 });
 
@@ -1012,9 +1012,9 @@ describe("Library community games", () => {
     const rail = within(screen.getByRole("navigation", { name: "Games" })).getAllByRole("button");
     expect(rail.map((b) => b.textContent?.replace(/\d+$/, ""))).toEqual(["Installed", "All games", "Official games", "Community games"]);
     expect(rail[1].getAttribute("aria-pressed")).toBe("true");
-    // 26 official games; 7 listed, less two 18+ ones and the two installed; the 2 installed ones once each, not twice.
+    // 27 official games; 7 listed, less two 18+ ones and the two installed; the 2 installed ones once each, not twice.
     // smz3: Installed counts SMZ3 too, ready with both of its ROMs.
-    expect(rail.map((b) => Number(b.textContent?.match(/\d+$/)?.[0]))).toEqual([6, 31, 26, 5]);
+    expect(rail.map((b) => Number(b.textContent?.match(/\d+$/)?.[0]))).toEqual([6, 32, 27, 5]);
     expect(screen.getAllByRole("button", { name: /^Celeste 64/ })).toHaveLength(1);
   });
 

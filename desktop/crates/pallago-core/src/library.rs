@@ -103,6 +103,9 @@ pub enum Fix {
     Swap16,
     /// N64 little-endian (.n64): reverse each 4-byte word.
     Swap32,
+    /// A NES 2.0 header rewritten as the iNES 1.0 header older dumps carry, which some worlds hash:
+    /// bytes 0 to 6 and byte 7's mapper nibble kept, everything else in the 16 bytes zero.
+    Ines1,
 }
 
 impl Fix {
@@ -112,6 +115,7 @@ impl Fix {
             Fix::None => None,
             Fix::Skip(_) => Some("header removed"),
             Fix::Swap16 | Fix::Swap32 => Some("byte order fixed"),
+            Fix::Ines1 => Some("header converted"),
         }
     }
 }
@@ -220,7 +224,7 @@ impl Scan {
 pub const PROGRESS_EVERY: usize = 25;
 
 /// Bumped when the cache file's shape changes; any other version is ignored.
-const CACHE_VERSION: u32 = 1;
+const CACHE_VERSION: u32 = 2; // 2: NES 2.0 files are hashed with a classic header too
 
 /// What the last scan read, kept between launches in `rom-scan.json` so an unchanged file is not
 /// opened again. It holds every hashed form, not the matched game, so a changed game list needs
@@ -444,11 +448,15 @@ fn ending_of(name: &str) -> Option<String> {
 
 /// The ways these bytes could be the ROM Archipelago hashes, given the ending and the first bytes.
 /// Each is there because a registered game needs it: SNES worlds hash without a 512-byte copier
-/// header; The Legend of Zelda hashes the iNES file with its header, Mega Man 2 and 3 without it;
-/// the N64 worlds hash the big-endian (.z64) order.
+/// header; The Legend of Zelda hashes the iNES file with its classic header (current No-Intro sets
+/// carry NES 2.0 ones), Mega Man 2 and 3 without it; the N64 worlds hash the big-endian (.z64) order.
 fn fixes(ending: &str, head: &[u8], len: u64) -> Vec<Fix> {
     match ending {
         ".sfc" | ".smc" if len % 1024 == 512 => vec![Fix::None, Fix::Skip(512)],
+        // Byte 7's bits 2 and 3 are 10 only in a NES 2.0 header.
+        ".nes" if head.starts_with(b"NES\x1a") && head.len() >= 16 && head[7] & 0x0C == 0x08 => {
+            vec![Fix::None, Fix::Skip(16), Fix::Ines1]
+        }
         ".nes" if head.starts_with(b"NES\x1a") => vec![Fix::None, Fix::Skip(16)],
         ".z64" | ".v64" | ".n64" => match head.get(..4) {
             Some([0x37, 0x80, 0x40, 0x12]) => vec![Fix::Swap16],
@@ -535,6 +543,16 @@ fn transform<'a>(
             }
             scratch
         }
+        // The first chunk holds the whole header: fixes() offers this only when it does.
+        Fix::Ines1 if *skipped == 0 => {
+            *skipped = 16;
+            scratch.clear();
+            scratch.extend_from_slice(chunk);
+            scratch[7] &= 0xF0;
+            scratch[8..16].fill(0);
+            scratch
+        }
+        Fix::Ines1 => chunk,
     }
 }
 
@@ -1177,6 +1195,52 @@ mod tests {
     }
 
     #[test]
+    fn a_nes2_rom_matches_a_classic_header_hash_and_play_gets_the_classic_copy() {
+        let dir = temp_dir("library-nes2");
+        let roms = dir.join("roms");
+        fs::create_dir_all(&roms).unwrap();
+        let body: Vec<u8> = (0..CHUNK as u32 + 300).map(|i| (i * 13) as u8).collect();
+        // A current No-Intro dump: NES 2.0 (byte 7's bits 2-3 are 10), with fields in bytes 8 to 15.
+        let mut nes2 = b"NES\x1a\x08\x00\x12\x48\x00\x00\x70\x07\x00\x00\x00\x01".to_vec();
+        nes2.extend(&body);
+        // What Archipelago hashes: the same game with the classic iNES 1.0 header (mapper nibble kept).
+        let mut classic = b"NES\x1a\x08\x00\x12\x40\x00\x00\x00\x00\x00\x00\x00\x00".to_vec();
+        classic.extend(&body);
+        write_zip(&roms.join("Zelda.zip"), &[("Zelda (USA).nes", &nes2[..])]);
+        let zip_before = fs::read(roms.join("Zelda.zip")).unwrap();
+        for (hash, fix, copy) in [
+            (md5_of(&classic), Fix::Ines1, &classic),
+            (md5_of(&body), Fix::Skip(16), &body), // Mega Man 2 and 3 hash without the header
+        ] {
+            let targets = targets(&[game("NES", ".nes", &[&hash])]);
+            let result = scan_plain(std::slice::from_ref(&roms), &targets);
+            assert_eq!(result.found[&hash].fix, fix);
+            let found = resolve(result.found, &targets, &dir.join("copies"));
+            assert_eq!(&fs::read(&found[&hash].0).unwrap(), copy);
+        }
+        assert_eq!(fs::read(roms.join("Zelda.zip")).unwrap(), zip_before);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_a_nes2_header_is_offered_as_classic() {
+        let mut nes2 = b"NES\x1a\x02\x01\x01\x08\x00\x00\x00\x00\x00\x00\x00\x00".to_vec();
+        nes2.extend([7; 64]);
+        assert_eq!(
+            fixes(".nes", &nes2, 80),
+            vec![Fix::None, Fix::Skip(16), Fix::Ines1]
+        );
+        let mut ines1 = nes2.clone();
+        ines1[7] = 0x00;
+        assert_eq!(fixes(".nes", &ines1, 80), vec![Fix::None, Fix::Skip(16)]);
+        assert_eq!(
+            fixes(".nes", &nes2[..10], 10),
+            vec![Fix::None, Fix::Skip(16)]
+        );
+        assert_eq!(Fix::Ines1.note(), Some("header converted"));
+    }
+
+    #[test]
     fn n64_roms_in_other_byte_orders_match_big_endian() {
         let dir = temp_dir("library-n64");
         let mut big = vec![0x80, 0x37, 0x12, 0x40];
@@ -1519,6 +1583,7 @@ mod tests {
                 emerald(),
                 smz3,
                 game("The Legend of Zelda", ".sfc", &["bb"]),
+                game("Super Mario Land 2", ".gb", &[]),
                 no_rom("Stardew Valley", "Farm."),
                 no_rom("Hollow Knight", "A kingdom."),
             ]),
@@ -1541,6 +1606,7 @@ mod tests {
                 "Pokemon Emerald",
                 "SMZ3",
                 "The Legend of Zelda",
+                "Super Mario Land 2",
                 "Hollow Knight"
             ],
             "a game with a recipe is shown by the PC list, not twice"
@@ -1561,8 +1627,12 @@ mod tests {
             "smz3: built from two ROMs, then started like any SNES game"
         );
         assert!(
-            !by("The Legend of Zelda").play_supported,
-            "a ROM game pallago can't start"
+            by("The Legend of Zelda").play_supported,
+            "a ROM game with a games/ file is startable"
+        );
+        assert!(
+            !by("Super Mario Land 2").play_supported,
+            "a ROM game with no games/ file pallago can't start"
         );
         assert!(!by("Hollow Knight").play_supported);
         assert_eq!(by("Hollow Knight").platform, Platform::Other);

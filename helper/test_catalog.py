@@ -152,6 +152,13 @@ class Roms(unittest.TestCase):
         names = [g["game"] for g in reply["games"]]
         self.assertEqual(names, sorted(names, key=str.casefold))
 
+    def test_ocarina_is_patched_by_pallago_from_its_games_file(self):
+        # Archipelago registers no patch handler for .apz5, so the games/ file supplies the ROM fields.
+        games = {g["game"]: g for g in catalog.list_roms()["games"]}
+        self.assertEqual(games["Ocarina of Time"]["hashes"], ["5bd1fe107bf8106b2ab6650abecd54d6"])
+        self.assertEqual(games["Ocarina of Time"]["rom_file_ending"], ".z64")
+        self.assertEqual(games["Ocarina of Time"]["patch_file_endings"], [".apz5"])
+
     def test_smz3_lists_the_two_roms_its_base_is_built_from(self):
         games = {g["game"]: g for g in catalog.list_roms()["games"]}
         self.assertEqual(games["SMZ3"]["parts"], [

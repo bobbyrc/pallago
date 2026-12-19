@@ -430,7 +430,7 @@ pub struct LibraryFile {
     pub path: String,
     /// The entry's name inside the zip; None for a plain file.
     pub entry: Option<String>,
-    /// "header removed" or "byte order fixed" when the ROM needed it.
+    /// "header removed", "header converted" or "byte order fixed" when the ROM needed it.
     pub note: Option<String>,
 }
 
