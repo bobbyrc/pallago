@@ -39,8 +39,6 @@ RECV_BUFFER = 4 << 20
 MAX_LINE = 1 << 20  # bytes a client may send without a newline before the host closes it
 POLLS = 10  # status checks while waiting for a pause or a resume, as in ra_bizhawk_bridge
 PRG = "PRG ROM"
-SYSTEMS = {"connector_oot.lua": "nintendo_64", "connector_tloz.lua": "nes"}
-PORTS = {"connector_oot.lua": 28921, "connector_tloz.lua": 52980}  # each script's socket.bind port
 BIT_LUA = """{
   check = function(v, b) return ((v >> b) & 1) == 1 end,
   set = function(v, b) return v | (1 << b) end,
@@ -370,23 +368,26 @@ class RetroArchConsole(Console):
         return self.loop.run_until_complete(coro)
 
 
-def _oot_ready(console: Console) -> bool:
-    def pointer(addr: int) -> int:
-        return int.from_bytes(console.read("RDRAM", addr, 4), "big")
-
-    rando = pointer(0x1C6E90 + 0x15D4)
-    coop = pointer(rando - 0x80000000) if 0x80000000 <= rando < 0x80800000 else 0
+def is_ready(ready: dict, console: Console) -> bool:
+    """Whether the game is running, by a games/ file's lua_host ready check (games/README.md). Without a pointer,
+    one byte at 0 of the domain must read (RetroArchError while RetroArch has no game). With one, the 4-byte
+    big-endian value at its address must lie within [low, high), and each offset in then reads the next value at
+    the last one minus low plus the offset, checked the same way."""
+    domain, pointer = ready["domain"], ready.get("pointer")
+    if pointer is None:
+        console.read(domain, 0, 1)
+        console.end_tick()
+        return True
+    low, high = pointer["within"]
+    value = int.from_bytes(console.read(domain, pointer["at"], 4), "big")
+    held = low <= value < high
+    for offset in pointer["then"]:
+        if not held:
+            break
+        value = int.from_bytes(console.read(domain, value - low + offset, 4), "big")
+        held = low <= value < high
     console.end_tick()
-    return 0x80000000 <= rando < 0x80800000 and 0x80000000 <= coop < 0x80800000
-
-
-def _tloz_ready(console: Console) -> bool:
-    console.read("RAM", 0, 1)  # raises RetroArchError while RetroArch has no NES game
-    console.end_tick()
-    return True
-
-
-READY = {"connector_oot.lua": _oot_ready, "connector_tloz.lua": _tloz_ready}
+    return held
 
 
 class _Endpoint:
@@ -639,7 +640,8 @@ class LuaHost:
         return L.table_from(api)
 
 
-def run(connector: str, lua_dir: str, console_factory, *, fps: float = 60.0, ready_timeout: float = 120.0,
+def run(connector: str, lua_dir: str, console_factory, *, port: int, ready: dict, fps: float = 60.0,
+        ready_timeout: float = 120.0,
         ports=None, stop: threading.Event | None = None, log=None, listening: threading.Event | None = None) -> None:
     stop = stop or threading.Event()
     log = log or logging.getLogger("lua").info
@@ -648,13 +650,12 @@ def run(connector: str, lua_dir: str, console_factory, *, fps: float = 60.0, rea
         host = LuaHost(connector, lua_dir, console, ports=ports)
         # Listen before the game is ready: the client's first connect must not be refused. A refusal from both
         # localhost addresses raises a plain OSError that OoTClient and Zelda1Client never retry.
-        if host.listen(PORTS[connector]):
-            raise HostError(f"pallago couldn't listen on port {PORTS[connector]} for the game's client. "
+        if host.listen(port):
+            raise HostError(f"pallago couldn't listen on port {port} for the game's client. "
                             "Another program may be using it; quit it and try again.")
     finally:
         if listening:
             listening.set()
-    ready = READY[connector]
     period = 1.0 / fps
     first = True
     try:
@@ -684,17 +685,18 @@ def run(connector: str, lua_dir: str, console_factory, *, fps: float = 60.0, rea
         host.stop()
 
 
-def _ready(ready, console: Console) -> bool:
+def _ready(ready: dict, console: Console) -> bool:
     try:
-        return bool(ready(console))
+        return is_ready(ready, console)
     except RetroArchError:
         console.abort_frame()
         return False
 
 
-def serve(connector: str, lua_dir: str, rom: str, retroarch_port: int = 55355,
+def serve(connector: str, lua_dir: str, rom: str, system: str, port: int, ready: dict, retroarch_port: int = 55355,
           listening: threading.Event | None = None) -> None:
+    """Runs connector against RetroArch's system, with the port and ready check from the game's games/ file."""
     with open(rom, "rb") as f:
         data = f.read()
     ra = RetroArch("127.0.0.1", retroarch_port)
-    run(connector, lua_dir, lambda: RetroArchConsole(ra, SYSTEMS[connector], data), listening=listening)
+    run(connector, lua_dir, lambda: RetroArchConsole(ra, system, data), port=port, ready=ready, listening=listening)

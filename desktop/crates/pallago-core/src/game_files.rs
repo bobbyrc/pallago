@@ -117,7 +117,7 @@ pub struct FinishedRomCheck {
     pub patch_name: Option<Vec<String>>,
 }
 
-/// One game file. `client`, `ready_line`, `parts`, `base`, `patch` and `connector` are read by
+/// One game file. `client`, `ready_line`, `parts`, `base`, `patch`, `connector` and `lua_host` are read by
 /// `helper/play.py`; they are parsed here only so a mistake in them fails the Rust tests too.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -142,6 +142,9 @@ pub struct GameFile {
     /// The Archipelago Lua script pallago runs for this game; only with `"link": "own"`.
     #[serde(default)]
     pub connector: Option<String>,
+    /// How pallago's Lua host runs `connector`; required with it, and only with it.
+    #[serde(default)]
+    pub lua_host: Option<LuaHost>,
     /// RetroArch core options pallago sets for this game's session only.
     #[serde(default)]
     pub core_options: BTreeMap<String, String>,
@@ -151,6 +154,33 @@ pub struct GameFile {
     pub needs_sni: bool,
     #[serde(default)]
     pub finished_rom: Option<FinishedRom>,
+}
+
+/// The port the Lua script binds, and how the host knows the game is running before it loads the script.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LuaHost {
+    pub port: u16,
+    pub ready: Ready,
+}
+
+/// Ready once one byte at 0 of `domain` reads, or, with `pointer`, once its chain of pointers holds.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ready {
+    pub domain: String,
+    #[serde(default)]
+    pub pointer: Option<Pointer>,
+}
+
+/// A 4-byte big-endian pointer at `at` must lie in `within` (low inclusive, high exclusive); each offset in
+/// `then` reads the next one at the last pointer minus `within[0]` plus the offset, checked the same way.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pointer {
+    pub at: u64,
+    pub within: [u64; 2],
+    pub then: Vec<u64>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -214,6 +244,24 @@ pub fn parse(text: &str) -> Result<GameFile, String> {
         }
         if !connector.ends_with(".lua") {
             return Err(format!("connector {connector:?} does not end in .lua"));
+        }
+    }
+    if file.connector.is_some() != file.lua_host.is_some() {
+        return Err("lua_host goes with connector, and only with it".into());
+    }
+    if let Some(host) = &file.lua_host {
+        if host.port < 1024 {
+            return Err(format!("lua_host port {} is below 1024", host.port));
+        }
+        if host.ready.domain.is_empty() {
+            return Err("lua_host ready domain is empty".into());
+        }
+        if let Some(pointer) = &host.ready.pointer
+            && pointer.within[0] >= pointer.within[1]
+        {
+            return Err(
+                "lua_host ready pointer within must be [low, high) with low below high".into(),
+            );
         }
     }
     if let Some(patch) = &file.patch {
@@ -394,6 +442,15 @@ mod tests {
         let zelda = find("The Legend of Zelda").unwrap();
         assert!(zelda.patch.is_none());
         assert_eq!(zelda.connector.as_deref(), Some("connector_tloz.lua"));
+        let host = oot.lua_host.as_ref().unwrap();
+        assert_eq!(host.port, 28921);
+        let pointer = host.ready.pointer.as_ref().unwrap();
+        assert_eq!(
+            (pointer.at, pointer.within, pointer.then.as_slice()),
+            (0x1C6E90 + 0x15D4, [0x8000_0000, 0x8080_0000], &[0][..])
+        );
+        assert_eq!(zelda.lua_host.as_ref().unwrap().port, 52980);
+        assert!(zelda.lua_host.as_ref().unwrap().ready.pointer.is_none());
     }
 
     fn patch_sample(edit: impl FnOnce(&mut serde_json::Value)) -> Result<GameFile, String> {
@@ -416,22 +473,108 @@ mod tests {
             v["client"] = "oot".into();
             v["ready_line"] = "Connected".into();
         };
+        let host = serde_json::json!({"port": 52980, "ready": {"domain": "RAM"}});
         assert!(
             sample(|v| {
                 own(v);
                 v["connector"] = "connector_oot.lua".into();
+                v["lua_host"] = host.clone();
             })
             .is_ok()
         );
-        let err = sample(|v| v["connector"] = "connector_oot.lua".into()).unwrap_err();
+        let err = sample(|v| {
+            v["connector"] = "connector_oot.lua".into();
+            v["lua_host"] = host.clone();
+        })
+        .unwrap_err();
         assert!(err.contains("connector"), "{err}");
         assert!(
             sample(|v| {
                 own(v);
                 v["connector"] = "connector_oot.py".into();
+                v["lua_host"] = host.clone();
             })
             .is_err()
         );
+    }
+
+    fn lua_sample(edit: impl FnOnce(&mut serde_json::Value)) -> Result<GameFile, String> {
+        sample(|v| {
+            v["link"] = "own".into();
+            v["client"] = "oot".into();
+            v["ready_line"] = "Connected".into();
+            v["connector"] = "connector_oot.lua".into();
+            let mut host = serde_json::json!({"port": 28921, "ready": {"domain": "RDRAM",
+                "pointer": {"at": 1868900, "within": [2147483648_u64, 2155872256_u64], "then": [0]}}});
+            edit(&mut host);
+            v["lua_host"] = host;
+        })
+    }
+
+    #[test]
+    fn lua_host_goes_with_connector_and_is_checked() {
+        assert!(lua_sample(|_| {}).is_ok());
+        assert!(lua_sample(|h| h["ready"] = serde_json::json!({"domain": "RAM"})).is_ok());
+        let err = sample(|v| {
+            v["link"] = "own".into();
+            v["client"] = "oot".into();
+            v["ready_line"] = "Connected".into();
+            v["connector"] = "connector_oot.lua".into();
+        })
+        .unwrap_err();
+        assert!(err.contains("lua_host goes with connector"), "{err}");
+        let err = sample(|v| {
+            v["lua_host"] = serde_json::json!({"port": 52980, "ready": {"domain": "RAM"}})
+        })
+        .unwrap_err();
+        assert!(err.contains("lua_host goes with connector"), "{err}");
+        for (edit, why) in [
+            (serde_json::json!({"extra": 1}), "unknown field"),
+            (serde_json::json!({"port": 80}), "port"),
+            (serde_json::json!({"port": 65536}), "u16"),
+            (serde_json::json!({"port": "28921"}), "invalid type"),
+            (serde_json::json!({"ready": {"domain": ""}}), "domain"),
+            (
+                serde_json::json!({"ready": {"domain": "RAM", "colour": "red"}}),
+                "unknown field",
+            ),
+            (
+                serde_json::json!({"ready": {"pointer": {"at": 0, "within": [0, 1], "then": []}}}),
+                "missing field `domain`",
+            ),
+            (
+                serde_json::json!({"ready": {"domain": "RAM", "pointer": {"at": 0, "within": [0, 1]}}}),
+                "missing field `then`",
+            ),
+            (
+                serde_json::json!({"ready": {"domain": "RAM", "pointer": {"at": -1, "within": [0, 1], "then": []}}}),
+                "u64",
+            ),
+            (
+                serde_json::json!({"ready": {"domain": "RAM", "pointer": {"at": 0, "within": [1, 1], "then": []}}}),
+                "within",
+            ),
+            (
+                serde_json::json!({"ready": {"domain": "RAM", "pointer": {"at": 0, "within": [0], "then": []}}}),
+                "length 2",
+            ),
+            (
+                serde_json::json!({"ready": {"domain": "RAM", "pointer": {"at": 0, "within": [0, 1], "then": [-4]}}}),
+                "u64",
+            ),
+        ] {
+            let err = lua_sample(|h| {
+                for (k, v) in edit.as_object().unwrap() {
+                    h[k] = v.clone();
+                }
+            })
+            .unwrap_err();
+            assert!(err.contains(why), "{why}: {err}");
+        }
+        let removed = lua_sample(|h| {
+            h.as_object_mut().unwrap().remove("ready");
+        });
+        assert!(removed.unwrap_err().contains("missing field `ready`"));
     }
 
     #[test]

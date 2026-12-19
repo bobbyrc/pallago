@@ -699,6 +699,13 @@ class GameFilesTest(unittest.TestCase):
         self.assertEqual(sorted(n for n, g in play.rom_games().items() if g.get("base") == "rom_file"),
                          ["Mega Man 2", "Mega Man 3", "Zillion"])
 
+    def test_every_lua_host_console_has_a_memory_map_in_the_host(self):
+        with mock.patch("sys.path", [hooks.SHIM_DIR, *sys.path]):
+            import ra_lua_host
+        for console, system in play.LUA_SYSTEMS.items():
+            with self.subTest(console=console):
+                ra_lua_host.RetroArchConsole(mock.Mock(), system).loop.close()
+
     def test_the_patch_and_connector_files_pass_the_checks(self):
         self.assertIsNone(play.game_file_problem(play.rom_games()["Ocarina of Time"]))
         self.assertIsNone(play.game_file_problem(play.rom_games()["The Legend of Zelda"]))
@@ -720,6 +727,38 @@ class GameFilesTest(unittest.TestCase):
             (patched(base_checksums="5bd1fe107bf8106b2ab6650abecd54d6"), "base_checksums"),
             ({**bridge, "connector": "connector_emerald.lua"}, 'connector goes with link "own"'),
             ({**ocarina, "connector": "connector_oot.txt"}, '".lua"'),
+        ]
+        host = ocarina["lua_host"]
+        pointer = host["ready"]["pointer"]
+
+        def hosted(port=host["port"], **ready):
+            return {**ocarina, "lua_host": {"port": port, "ready": {**host["ready"], **ready}}}
+
+        def pointed(**changes):
+            return hosted(pointer={**pointer, **changes})
+
+        cases += [
+            ({k: v for k, v in ocarina.items() if k != "lua_host"}, "lua_host goes with connector"),
+            ({**play.rom_games()["Links Awakening DX"], "lua_host": host}, "lua_host goes with connector"),
+            ({**ocarina, "lua_host": {**host, "extra": 1}}, "lua_host must be"),
+            ({**ocarina, "lua_host": {"port": 28921}}, "lua_host must be"),
+            ({**ocarina, "lua_host": {"port": 28921, "ready": {"pointer": pointer}}}, "lua_host must be"),
+            (hosted(colour="red"), "lua_host must be"),
+            (hosted(port=80), "port"),
+            (hosted(port=65536), "port"),
+            (hosted(port="28921"), "port"),
+            (hosted(port=True), "port"),
+            (hosted(domain=""), "domain"),
+            (hosted(domain=3), "domain"),
+            (hosted(pointer={"at": 0, "within": [0, 1]}), "lua_host must be"),
+            (pointed(at=-1), "pointer"),
+            (pointed(at="0x1C8464"), "pointer"),
+            (pointed(within=[2155872256, 2147483648]), "pointer"),
+            (pointed(within=[2147483648]), "pointer"),
+            (pointed(then=0), "pointer"),
+            (pointed(then=[-4]), "pointer"),
+            ({**ocarina, "console": "Game Boy"}, "no memory map for 'Game Boy'"),
+            ({**ocarina, "console": ["Nintendo 64"]}, "no memory map for ['Nintendo 64']"),
         ]
         for game, problem in cases:
             with self.subTest(problem=problem):
@@ -1004,12 +1043,21 @@ class OwnClientTest(unittest.TestCase):
             play.own("Ocarina of Time", "host:38281", "Bridge", "rom.z64")
         kwargs = thread.call_args.kwargs
         self.assertIs(kwargs["target"], play.serve_lua_host)
+        ready = {"domain": "RDRAM", "pointer": {"at": 0x1C6E90 + 0x15D4, "within": [0x80000000, 0x80800000], "then": [0]}}
         self.assertEqual(kwargs["args"], (host, "Ocarina of Time", "connector_oot.lua", lua_dir, "rom.z64",
-                                          event.return_value))
+                                          "nintendo_64", 28921, ready, event.return_value))
         thread.return_value.start.assert_called_once()
         # The client starts only once the host listens: its first refused connect would stop it for good.
         event.return_value.wait.assert_called_once_with()
         start.assert_called_once_with(["--nogui", "--connect", "host:38281"], "rom.z64")
+
+    def test_the_lua_host_gets_the_games_port_ready_check_and_system(self):
+        host = types.SimpleNamespace(HostError=Exception, serve=mock.Mock())
+        listening = object()
+        play.serve_lua_host(host, "The Legend of Zelda", "connector_tloz.lua", "lua", "rom.nes", "nes", 52980,
+                            {"domain": "RAM"}, listening)
+        host.serve.assert_called_once_with("connector_tloz.lua", "lua", "rom.nes", "nes", 52980, {"domain": "RAM"},
+                                           listening=listening)
 
     def test_a_lua_host_error_prints_its_message_and_exits(self):
         class HostError(Exception):
@@ -1019,7 +1067,8 @@ class OwnClientTest(unittest.TestCase):
                                      serve=mock.Mock(side_effect=HostError("the game never became ready")))
         out = io.StringIO()
         with mock.patch("play.os._exit") as exit_, contextlib.redirect_stdout(out):
-            play.serve_lua_host(host, "Ocarina of Time", "connector_oot.lua", "lua", "rom.z64", None)
+            play.serve_lua_host(host, "Ocarina of Time", "connector_oot.lua", "lua", "rom.z64", "nintendo_64", 28921,
+                                {"domain": "RDRAM"}, None)
         self.assertEqual(out.getvalue(), json.dumps({"error": "the game never became ready"}) + "\n")
         exit_.assert_called_once_with(1)
 

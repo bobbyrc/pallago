@@ -15,12 +15,27 @@ import time
 import unittest
 
 from ra_bizhawk_bridge import RetroArch, RetroArchError
-from ra_lua_host import DirectConsole, HostError, LuaHost, RetroArchConsole, run
+from ra_lua_host import DirectConsole, HostError, LuaHost, RetroArchConsole, is_ready, run
 
 LUA_DIR = os.path.join(os.environ["AP_SRC"], "data", "lua")
 OOT_PAYLOAD = {"items": [], "playerNames": ["Alice"], "triggerDeath": False,
                "collectibleOverrides": 0, "collectibleOffsets": {}}
 TLOZ_PAYLOAD = {"items": [], "messages": {}, "shops": {"left": 0, "middle": 0, "right": 0}, "bonusItems": []}
+GAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "games")
+
+
+def lua_host(connector: str) -> dict:
+    """The lua_host key (port and ready check) of the games/ file that runs connector."""
+    for name in sorted(os.listdir(GAMES)):
+        if name.endswith(".json"):
+            with open(os.path.join(GAMES, name), encoding="utf-8") as f:
+                game = json.load(f)
+            if game.get("connector") == connector:
+                return game["lua_host"]
+    raise KeyError(connector)
+
+
+OOT = lua_host("connector_oot.lua")
 
 
 def free_port() -> int:
@@ -467,7 +482,8 @@ class ScriptTests(unittest.TestCase):
         def target():
             try:
                 run("connector_oot.lua", LUA_DIR, lambda: DirectConsole({"RDRAM": oot_rdram()}, "RDRAM"),
-                    fps=500, ready_timeout=5, ports=ports, stop=stop, log=self.lines.append)
+                    port=OOT["port"], ready=OOT["ready"], fps=500, ready_timeout=5, ports=ports, stop=stop,
+                    log=self.lines.append)
             except Exception as exc:  # surfaced by the assertions below
                 errors.append(exc)
 
@@ -494,7 +510,8 @@ class ScriptTests(unittest.TestCase):
         ports = {28921: free_port()}
         t = threading.Thread(target=run, daemon=True, args=("connector_oot.lua", LUA_DIR,
                                                             lambda: DirectConsole({"RDRAM": rdram}, "RDRAM")),
-                             kwargs=dict(fps=500, ready_timeout=30, ports=ports, stop=stop, listening=listening,
+                             kwargs=dict(port=OOT["port"], ready=OOT["ready"], fps=500, ready_timeout=30,
+                                         ports=ports, stop=stop, listening=listening,
                                          log=self.lines.append))
         t.start()
         try:
@@ -510,8 +527,78 @@ class ScriptTests(unittest.TestCase):
     def test_run_raises_host_error_when_pointers_are_zero(self):
         console = DirectConsole({"RDRAM": bytearray(8 << 20)}, "RDRAM")
         with self.assertRaises(HostError) as cm:
-            run("connector_oot.lua", LUA_DIR, lambda: console, ready_timeout=0.5, stop=threading.Event())
+            run("connector_oot.lua", LUA_DIR, lambda: console, port=OOT["port"], ready=OOT["ready"], ready_timeout=0.5,
+                stop=threading.Event())
         self.assertIn("couldn't find the game's Archipelago data", str(cm.exception))
+
+
+class Reads(DirectConsole):
+    """A DirectConsole that records its reads and end_tick calls."""
+
+    def __init__(self, memories, main):
+        super().__init__(memories, main)
+        self.log = []
+
+    def read(self, domain, addr, n):
+        self.log.append((domain, addr, n))
+        return super().read(domain, addr, n)
+
+    def end_tick(self):
+        self.log.append("end_tick")
+        return super().end_tick()
+
+
+class ReadyTests(unittest.TestCase):
+    """The games/ files' ready checks, which the host runs before it loads a script (games/README.md)."""
+
+    def test_the_ocarina_check_follows_both_context_pointers(self):
+        console = Reads({"RDRAM": oot_rdram()}, "RDRAM")
+        self.assertTrue(is_ready(OOT["ready"], console))
+        rando = int.from_bytes(oot_rdram()[0x1C6E90 + 0x15D4:][:4], "big")
+        self.assertEqual(console.log, [("RDRAM", 0x1C6E90 + 0x15D4, 4), ("RDRAM", rando - 0x80000000, 4), "end_tick"])
+
+    def test_the_ocarina_check_stops_at_a_pointer_outside_rdram(self):
+        console = Reads({"RDRAM": bytearray(8 << 20)}, "RDRAM")  # still booting: no context pointer yet
+        self.assertFalse(is_ready(OOT["ready"], console))
+        self.assertEqual(console.log, [("RDRAM", 0x1C6E90 + 0x15D4, 4), "end_tick"])
+        rdram = oot_rdram()
+        rando = int.from_bytes(rdram[0x1C6E90 + 0x15D4:][:4], "big")
+        rdram[rando - 0x80000000:rando - 0x80000000 + 4] = (0x80800000).to_bytes(4, "big")  # one past the end
+        self.assertFalse(is_ready(OOT["ready"], DirectConsole({"RDRAM": rdram}, "RDRAM")))
+
+    def test_the_zelda_check_reads_one_byte_of_ram(self):
+        console = Reads({"RAM": bytearray(0x800)}, "RAM")
+        self.assertTrue(is_ready(lua_host("connector_tloz.lua")["ready"], console))
+        self.assertEqual(console.log, [("RAM", 0, 1), "end_tick"])
+
+    def test_each_port_is_the_one_its_script_binds(self):
+        for connector in ("connector_oot.lua", "connector_tloz.lua"):
+            with self.subTest(connector=connector), open(os.path.join(LUA_DIR, connector), encoding="utf-8") as f:
+                self.assertIn(f"socket.bind('localhost', {lua_host(connector)['port']})", f.read())
+
+    def test_the_host_names_no_game(self):
+        # A game's port and ready check live in its games/ file; the host is the same for every Lua game.
+        import ast
+        import re
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ra_lua_host.py"), encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body \
+                    and isinstance(node.body[0], ast.Expr) and isinstance(node.body[0].value, ast.Constant) \
+                    and isinstance(node.body[0].value.value, str):
+                node.body = node.body[1:]
+        code = ast.unparse(tree)  # no docstrings, no comments
+        games = []
+        for name in os.listdir(GAMES):
+            if name.endswith(".json"):
+                with open(os.path.join(GAMES, name), encoding="utf-8") as f:
+                    game = json.load(f)
+                if "connector" in game:
+                    games += [game["connector"], game["game"], game["client"]]
+        self.assertTrue(games)
+        for word in [*games, "connector_"]:
+            with self.subTest(word=word):
+                self.assertIsNone(re.search(rf"\b{re.escape(word)}", code, re.I), word)
 
 
 if __name__ == "__main__":

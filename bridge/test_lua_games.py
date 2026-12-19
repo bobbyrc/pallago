@@ -22,8 +22,8 @@ from unittest import mock
 os.environ.setdefault("SKIP_REQUIREMENTS_UPDATE", "1")
 
 from ra_bizhawk_bridge import RetroArch, swap_words  # noqa: E402
-from ra_lua_host import READY, DirectConsole, LuaHost, RetroArchConsole  # noqa: E402
-from test_lua_host import FakeRetroArch, free_port, oot_rdram  # noqa: E402
+from ra_lua_host import DirectConsole, LuaHost, RetroArchConsole, is_ready  # noqa: E402
+from test_lua_host import FakeRetroArch, free_port, lua_host, oot_rdram  # noqa: E402
 
 AP_SRC = os.environ["AP_SRC"]
 LUA_DIR = os.path.join(AP_SRC, "data", "lua")
@@ -332,7 +332,7 @@ def run_oot(system: bool, torn: bool = False) -> dict:
         if torn:
             fake.tear = (STATE_MENU, b"\x01")
         console = CountingConsole(RetroArch("127.0.0.1", fake.port), "nintendo_64")
-        assert READY["connector_oot.lua"](console)
+        assert is_ready(lua_host("connector_oot.lua")["ready"], console)
         result = run_scenario("connector_oot.lua", console, port, OOT_PORT, "n64_streams", oot.OoTContext,
                               oot.n64_sync_task, setup, done, fake=fake)
         result["memory"] = swap_words(bytes(fake.core))
@@ -340,7 +340,7 @@ def run_oot(system: bool, torn: bool = False) -> dict:
         result["committed"] = console.committed
         result["fake"] = fake
     else:
-        assert READY["connector_oot.lua"](ref)
+        assert is_ready(lua_host("connector_oot.lua")["ready"], ref)
         after = lambda: oot_step(lambda a, n: ref.read("RDRAM", a, n),
                                  lambda a, d: ref.write("RDRAM", a, d), delivered)
         result = run_scenario("connector_oot.lua", ref, port, OOT_PORT, "n64_streams", oot.OoTContext,
@@ -376,14 +376,14 @@ def run_tloz(system: bool) -> dict:
         fake.core[0:0x800] = ram
         fake.step = lambda: tloz_step(fake.peek, fake.poke, delivered)
         console = CountingConsole(RetroArch("127.0.0.1", fake.port), "nes", rom)
-        assert READY["connector_tloz.lua"](console)
+        assert is_ready(lua_host("connector_tloz.lua")["ready"], console)
         result = run_scenario("connector_tloz.lua", console, port, TLOZ_PORT, "nes_streams", z.ZeldaContext,
                               z.nes_sync_task, setup, done, fake=fake)
         result["ram"], result["wram"] = bytes(fake.core[0:0x800]), bytes(fake.core[0x6000:0x8000])
         result["pauses"] = fake.log.count("PAUSE_TOGGLE")
         result["committed"] = console.committed
     else:
-        assert READY["connector_tloz.lua"](ref)
+        assert is_ready(lua_host("connector_tloz.lua")["ready"], ref)
         after = lambda: tloz_step(lambda a, n: ref.read("RAM", a, n),
                                   lambda a, d: ref.write("RAM", a, d), delivered)
         result = run_scenario("connector_tloz.lua", ref, port, TLOZ_PORT, "nes_streams", z.ZeldaContext,
