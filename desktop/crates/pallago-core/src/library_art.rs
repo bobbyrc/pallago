@@ -462,10 +462,11 @@ mod tests {
         assert_eq!(Covers::load(&dir).url("Anything"), None);
         fs::write(dir.join(COVERS_FILE), br#"{"Hades": "abc"}"#).unwrap();
         assert_eq!(Covers::load(&dir).url("Hades"), igdb_cover_url("abc"));
+        let bundled = Covers::load(&temp_dir("covers-bundled")).url("Hades");
         fs::write(dir.join(COVERS_FILE), b"not json").unwrap();
         assert_eq!(
             Covers::load(&dir).url("Hades"),
-            None,
+            bundled,
             "a bad copy falls back to the bundled one"
         );
         fs::remove_dir_all(&dir).unwrap();
