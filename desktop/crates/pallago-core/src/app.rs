@@ -2744,7 +2744,9 @@ fn native_client(os: Os, data_dir: &Path, game: &str, play: &HelperConfig) -> Op
         ready_line,
         // A packaged app always bundles the client; only a dev checkout can be missing it.
         missing_hint: cfg!(debug_assertions).then(|| {
-            "The Secret of Evermore client isn't built in this dev checkout. Run `mise run setup`, then play again.".to_string()
+            format!(
+                "The {game} client isn't built in this dev checkout. Run `mise run setup`, then play again."
+            )
         }),
     })
 }
@@ -2871,7 +2873,14 @@ mod tests {
         );
         assert_eq!(client.program.working_directory, data.join("soeclient"));
         assert_eq!(client.ready_line, "pallago: the game is running");
-        assert_eq!(client.missing_hint.is_some(), cfg!(debug_assertions));
+        assert_eq!(
+            client.missing_hint.is_some(),
+            cfg!(debug_assertions),
+            "debug builds only"
+        );
+        if let Some(hint) = &client.missing_hint {
+            assert!(hint.starts_with("The Secret of Evermore client"), "{hint}");
+        }
 
         // A dev checkout has no runtime beside helper/, so the client built into helper/.dev is used.
         let helper = dir.join("checkout").join("helper");
