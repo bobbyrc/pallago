@@ -62,6 +62,9 @@ pub struct NativeClient {
     pub program: HelperConfig,
     /// The start of the line it prints once it has read the game.
     pub ready_line: String,
+    /// What to tell the player when the program isn't there. Only a dev checkout sets it: a packaged app
+    /// always bundles the client, so it keeps the plain launch error.
+    pub missing_hint: Option<String>,
 }
 
 /// The four steps of a Play press, in the order they run.
@@ -352,11 +355,15 @@ impl PlaySupervisor {
             }
         });
         if let Err(error) = started {
-            return self.fail(
-                LaunchStep::Link,
-                format!("Couldn't start the game link: {error}"),
-                mine,
-            );
+            let hint = plan
+                .native_client
+                .as_ref()
+                .and_then(|n| n.missing_hint.clone());
+            let message = match hint {
+                Some(hint) if error.kind() == io::ErrorKind::NotFound => hint,
+                _ => format!("Couldn't start the game link: {error}"),
+            };
+            return self.fail(LaunchStep::Link, message, mine);
         }
         let weak = Arc::downgrade(self);
         let timeout = self.link_timeout;
@@ -731,6 +738,7 @@ mod tests {
             native_client: Some(NativeClient {
                 program: config("/rt/soeclient/soeclient", &[]),
                 ready_line: "pallago: the game is running".into(),
+                missing_hint: Some("hint".into()),
             }),
             ..plan(Os::Linux)
         }
@@ -1774,6 +1782,27 @@ mod tests {
         );
         assert_eq!(launcher.launches(), 2);
         drop(listener);
+    }
+
+    // evermore: a dev checkout that never built the client is told how to build it.
+    #[tokio::test]
+    async fn a_missing_native_client_gives_its_hint_only_when_it_has_one() {
+        for (hint, expected) in [
+            (Some("hint"), "hint"),
+            (None, "Couldn't start the game link"),
+        ] {
+            let launcher = patching_launcher();
+            launcher.missing_on(3); // patch, RetroArch, SNI, then the client
+            let quits = Arc::new(AtomicUsize::new(0));
+            let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
+            let mut plan = native_plan();
+            plan.native_client.as_mut().unwrap().missing_hint = hint.map(String::from);
+            assert!(!supervisor.play(plan, joins(None)).await);
+            let StepState::Failed { message } = &supervisor.steps()[2] else {
+                panic!("the link step fails");
+            };
+            assert!(message.starts_with(expected), "{message}");
+        }
     }
 
     // evermore:

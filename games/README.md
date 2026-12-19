@@ -31,7 +31,7 @@ Optional keys, only where a game needs them:
   that talks to the game through SNI (Secret of Evermore). `client` then names the program in the
   runtime (`<runtime>/<client>/<client>`, `.exe` on Windows); the app starts it beside pallago's SNI,
   in its own folder under pallago's data folder, and sends it `/connect`. In a dev checkout,
-  `packaging/build_runtime.py --soeclient-only` builds it into `helper/.dev/soeclient`.
+  `mise run setup` builds it into `helper/.dev/soeclient` (it runs `packaging/build_runtime.py --soeclient-only`).
 - `parts`, for a game whose base ROM Archipelago builds from several ROMs (SMZ3):
   `{ "module": "worlds.smz3.Rom", "roms": [ { "label", "options", "md5_constant" }, ... ] }`.
   Per ROM: the name a player understands, the Archipelago settings group whose `rom_file` it fills,

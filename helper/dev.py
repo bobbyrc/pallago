@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Dev tooling for helper/, on macOS, Linux and Windows. Standard library only.
 
-  dev.py setup              build helper/.dev (Archipelago, Universal Tracker, Python venv)
+  dev.py setup [--no-native-client]  build helper/.dev (Archipelago, Universal Tracker, Python venv, and the
+                            Secret of Evermore client; the flag, or CI set, skips the client)
   dev.py test [args...]     run the helper unittest suite
   dev.py bridge-test [args] run the bridge tests (bridge/test_*.py, needs AP_SRC, set here from setup)
 
@@ -113,7 +114,41 @@ def install_universal_tracker(pins: dict[str, str], tracker: Path) -> None:
         (tracker / ".ut-commit").write_text(pins["UT_COMMIT"] + "\n", encoding="utf-8")
 
 
-def setup() -> int:
+SOECLIENT_DIR = DEV / "soeclient"
+# Everything build_soeclient reads from pins.env: each source's commit and checksum, and OpenSSL.
+SOECLIENT_PINS = [f"{k}_{s}" for k in ("SOECLIENT", "APCLIENTPP", "WSWRAP") for s in ("COMMIT", "SHA256")] + [
+    "OPENSSL_VERSION", "OPENSSL_SHA256"]
+SOECLIENT_PATCH = REPO / "packaging" / "soeclient.patch"
+
+
+def soeclient_stamp(pins: dict[str, str]) -> str:
+    patch = hashlib.sha256(SOECLIENT_PATCH.read_bytes()).hexdigest()
+    return "".join(f"{k}={pins[k]}\n" for k in SOECLIENT_PINS) + f"patch={patch}\n"
+
+
+def build_native_client(pins: dict[str, str], skip: bool, run=subprocess.run) -> None:
+    """evermore: builds helper/.dev/soeclient, which a dev checkout needs only for Secret of Evermore. It never
+    fails setup: a failed build is a warning, and the stamp is written only after a good one."""
+    if skip or os.environ.get("CI"):
+        print("Secret of Evermore client: skipped (" + ("--no-native-client" if skip else "CI is set") + ")")
+        return
+    exe = SOECLIENT_DIR / ("soeclient.exe" if os.name == "nt" else "soeclient")
+    stamp_file, stamp = SOECLIENT_DIR / ".built", soeclient_stamp(pins)
+    if exe.exists() and stamp_file.exists() and stamp_file.read_text(encoding="utf-8") == stamp:
+        print("Secret of Evermore client: up to date")
+        return
+    print("Secret of Evermore client: building (a few minutes; it compiles OpenSSL)", flush=True)
+    try:
+        run([sys.executable, str(REPO / "packaging" / "build_runtime.py"), "--soeclient-only"], check=True)
+        stamp_file.write_text(stamp, encoding="utf-8")
+    except (subprocess.CalledProcessError, OSError) as error:
+        windows = " On Windows it needs MSYS2 with mingw-w64-ucrt-x86_64-gcc, zlib, make and perl in C:\\msys64." \
+            if os.name == "nt" else ""
+        print(f"warning: the Secret of Evermore client did not build ({error}). Only Secret of Evermore is "
+              f"affected; the rest of setup is done.{windows} To try again, run `mise run setup`.", file=sys.stderr)
+
+
+def setup(native_client: bool = True) -> int:
     pins = read_pins(HELPER / "pins.env")
     DEV.mkdir(parents=True, exist_ok=True)
 
@@ -150,6 +185,7 @@ def setup() -> int:
 
     print(f"Archipelago: {AP}")
     print(f"Python:      {py}")
+    build_native_client(pins, skip=not native_client)
     return 0
 
 
@@ -174,7 +210,7 @@ def main(argv: list[str]) -> int:
     cmd, extra = argv[0], argv[1:]
     try:
         if cmd == "setup":
-            return setup()
+            return setup(native_client="--no-native-client" not in extra)
         if cmd == "test":
             return run_tests(extra)
         return run_bridge_tests(extra)
