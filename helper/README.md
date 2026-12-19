@@ -1,6 +1,6 @@
 # helper/
 
-Python that Pallago bundles: `availability_helper.py`, `catalog.py`, `host.py`, `play.py`.
+Python that pallago bundles: `availability_helper.py`, `catalog.py`, `host.py`, `play.py`.
 They run on macOS, Windows and Linux. You need `uv` and `git`.
 
 | What | macOS / Linux | Windows (PowerShell) |

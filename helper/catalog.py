@@ -242,7 +242,7 @@ def write(request: dict) -> dict:
     requires: dict = {"version": __version__}
     if (world_version := world.world_version.as_simple_string()) != "0.0.0":
         requires["game"] = {game: world_version}
-    data = {"name": name, "description": f"{game} settings for {name}, made with Pallago",
+    data = {"name": name, "description": f"{game} settings for {name}, made with pallago",
             "game": game, "requires": requires, game: values}
     text = ("# Archipelago player settings. Send this file to whoever is hosting the game.\n"
             + yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
