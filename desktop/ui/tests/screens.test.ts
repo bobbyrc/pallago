@@ -5,6 +5,7 @@ import KeysOption from "../src/lib/KeysOption.svelte";
 import { Fake } from "../src/lib/fake/fake";
 // runfix-progress:
 import Starting from "../src/screens/Starting.svelte";
+import PlayAlone from "../src/screens/PlayAlone.svelte";
 import type { Backend, PallagoEvent, SavedGame, Shell, StartView, StepState } from "../src/lib/api";
 
 // polish: "reduce motion" on, as the screenshots run.
@@ -915,7 +916,7 @@ describe("Play with friends", () => {
 describe("Starting set-up progress", () => {
   const stepView = (setUp: StepState["kind"]): StartView => ({
     gameId: "g1", game: "Stardew Valley", running: true, done: false, ask: null, details: null, inGame: null,
-    invite: null, friendFiles: [], ready: false, setup: null,
+    invite: null, friendFiles: [], ready: false, setup: null, site: null,
     steps: [{ step: "setUp", title: "Setting up Stardew Valley", detail: "", state: { kind: setUp } as StepState, fix: null }],
   });
   function mount() {
@@ -1077,5 +1078,82 @@ describe("Library community games", () => {
     await fireEvent.click(screen.getByRole("button", { name: /Game Boy Advance/ }));
     await fireEvent.click(screen.getByRole("menuitemradio", { name: /Other games/ }));
     expect(screen.getByRole("button", { name: /^A Hat in Time/ })).toBeTruthy();
+  });
+});
+
+// finished-rom: a ROM game the player makes on a website, from the drawer to the settings files and the checklist.
+describe("Finished ROM games", () => {
+  it("never says Ready, since the player still makes the ROM on the website, and stays pickable", async () => {
+    start("libraryFinishedRom");
+    const card = await button(/^Final Fantasy(?! Mystic)/);
+    expect(within(card).getByText("Needs ROM")).toBeTruthy();
+    expect(within(card).queryByText("Ready")).toBeNull();
+    cleanup();
+    const solo = new Fake({ scenario: "libraryFinishedRom", delayMs: 0, now: () => 0 });
+    fakes.push(solo);
+    render(PlayAlone, { backend: solo.backend, shell: solo.shell, onDone: () => {}, onStarted: () => {}, onLibrary: () => {} });
+    expect(await screen.findByText("Its ROM comes from finalfantasyrandomizer.com · plays in RetroArch")).toBeTruthy();
+    expect(screen.queryByText(/Final Fantasy.*Needs its ROM/)).toBeNull();
+  });
+
+  it("making a file for a friend: a settings-first game points to the website's file and offers no save", async () => {
+    const fake = new Fake({ scenario: "libraryFinishedRom", delayMs: 0, now: () => 0 });
+    fakes.push(fake);
+    render(PlayAlone, { backend: fake.backend, shell: fake.shell, forFriend: true, onDone: () => {}, onStarted: () => {}, onLibrary: () => {} });
+    await fireEvent.click(await screen.findByText("Final Fantasy", { exact: true }));
+    await fireEvent.click(await button("Next"));
+    expect(await screen.findByText("Send your friend the settings file (.yaml) the website gave you, then wait for their link.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open finalfantasyrandomizer.com" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Make the file" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Choose the two files…" })).toBeNull();
+    expect(fake.calls.some((c) => c.method === "savePlayerFile")).toBe(false);
+  });
+
+  it("shows the website in the drawer and opens it only on the button", async () => {
+    const fake = start("libraryFinishedRom");
+    await fireEvent.click(await button(/^Final Fantasy(?! Mystic)/));
+    expect(fake.opened).toEqual([]);
+    await fireEvent.click(await button("Open finalfantasyrandomizer.com"));
+    expect(fake.opened).toEqual(["https://finalfantasyrandomizer.com/"]);
+    expect(screen.getByRole("button", { name: "Play by myself" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Play with friends" })).toBeTruthy();
+    expect(screen.queryByText("Other ways to play")).toBeNull();
+  });
+
+  it("takes the name from the settings file, and starts only once the two files are chosen", async () => {
+    const fake = start("libraryFinishedRom");
+    await fireEvent.click(await button(/^Final Fantasy(?! Mystic)/));
+    await fireEvent.click(await button("Play by myself"));
+    expect(((await button("Start playing")) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByLabelText("Your name in the game")).toBeNull();
+    await fireEvent.click(await button("Choose the two files…"));
+    expect(await screen.findByText("Name: Ash")).toBeTruthy();
+    expect(screen.getByText("Game: Ash.nes")).toBeTruthy();
+    expect(screen.getByText("Settings: Ash.yaml")).toBeTruthy();
+    expect(((await button("Start playing")) as HTMLButtonElement).disabled).toBe(false);
+    await fireEvent.click(await button("Start playing"));
+    await waitFor(() => expect(fake.calls.some((c) => c.method === "gameNewFromSite")).toBe(true));
+    expect(fake.calls.find((c) => c.method === "gameNewFromSite")?.args).toEqual([
+      "Final Fantasy", "/home/player/Downloads/Ash.nes", "/home/player/Downloads/Ash.yaml", false, "",
+    ]);
+  });
+
+  it("keeps Start off, with the reason, when the website's files are the wrong pair", async () => {
+    start("libraryFinishedRomWrong");
+    await fireEvent.click(await button(/^Final Fantasy(?! Mystic)/));
+    await fireEvent.click(await button("Play by myself"));
+    await fireEvent.click(await button("Choose the two files…"));
+    expect((await screen.findByRole("alert")).textContent).toContain("That settings file is for another game.");
+    expect(((await button("Start playing")) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("opens the website from the checklist, at the game file's own address", async () => {
+    const fake = new Fake({ scenario: "", delayMs: 0, now: () => 0 });
+    fakes.push(fake);
+    const saved = await fake.backend.gameNew("Final Fantasy Mystic Quest", null, "Ash", {}, "");
+    render(Starting, { backend: fake.backend, shell: fake.shell, id: saved.id, fromSolo: true, onDone: () => {}, onTracker: () => {} });
+    await fireEvent.click(await button("Open ap.ffmqrando.net"));
+    expect(fake.opened).toEqual(["https://ap.ffmqrando.net/Archipelago"]);
+    expect(await button("Show the game's file")).toBeTruthy();
   });
 });

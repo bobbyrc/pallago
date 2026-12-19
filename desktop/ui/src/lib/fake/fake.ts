@@ -21,6 +21,8 @@ import type {
   ItemKind,
   // flows:
   SavedGame, StartAsk, StartFix, StartStep, StartStepView, StartView, StepState,
+  // finished-rom:
+  SiteFiles, SiteStep,
 } from "../api";
 import { FAKE_OVERLAY_CHANNEL } from "../../overlay/fakeFeed";
 import { emeraldActivity, emeraldChat, emeraldHints, emeraldItems, emeraldRegions, filterRegions } from "./sample";
@@ -78,6 +80,8 @@ export class Fake {
   private spent = new Set<string>();
   // invited: joined games whose friend's file pallago keeps, and the passwords given.
   private friendFiles = new Set<string>();
+  // finished-rom: the games whose ROM came from the two files the website gave, by id.
+  private siteRoms = new Set<string>();
   private passwords = new Map<string, string>();
   private timers = new Set<ReturnType<typeof setTimeout>>();
   readonly scenario: string;
@@ -105,7 +109,7 @@ export class Fake {
     // community-library: Archipelago loads installed community games with the rest, so the helper lists them too.
     for (const w of this.communityView.installed) {
       if (this.scenario.startsWith("library") && !this.libraryView.games.some((g) => g.name === w.game)) {
-        this.libraryView.games.push({ name: w.game, title: w.game, description: "", checkable: false, rom: null, playReady: false, patch: null, patchFileEndings: [], playSupported: false, platform: "other", parts: [] });
+        this.libraryView.games.push({ name: w.game, title: w.game, description: "", checkable: false, rom: null, playReady: false, patch: null, patchFileEndings: [], playSupported: false, platform: "other", parts: [], finishedRom: null });
       }
     }
     this.overlayView = initialOverlay(this.scenario);
@@ -450,6 +454,12 @@ export class Fake {
         fake.record("playChooseRom", [path]);
         fake.updateRow("rom", false, "Checking…");
         await fake.wait(1, "rom");
+        // finished-rom: Mystic Quest's ROM must be the one the website made from this game's file.
+        if (fake.playView && siteFor(fake.playView.patch.game)?.madeFrom === "patch" && path.includes("wrong")) {
+          const message = "That ROM was made from a different game's file. Make it again from this game's file.";
+          fake.updateRow("rom", false, message);
+          throw new Error(message);
+        }
         if (s === "wrongRom") {
           fake.updateRow("rom", false, "Your own copy of the game. pallago asks once and remembers it.");
           throw new Error("That isn't the Pokemon Emerald ROM this patch needs. Choose the USA/Europe version.");
@@ -865,7 +875,9 @@ export class Fake {
         const room = /^(?:https?:\/\/)?([^/\s]+)\/room\/([^/\s]+)\/?$/i.exec(text);
         if (room) {
           if (room[2].toLowerCase().includes("missing")) throw new Error(`This game is gone from ${room[1]}. Check the link with your friend.`);
-          const players = [{ name: "Bridge", game: "Stardew Valley" }, { name: "Mara", game: "Pokemon Emerald" }];
+          const players = fake.scenario === "inviteFinalFantasy"
+          ? [{ name: "Bridge", game: "Final Fantasy" }]
+          : [{ name: "Bridge", game: "Stardew Valley" }, { name: "Mara", game: "Pokemon Emerald" }];
           return { target: `https://${room[1]}/room/${room[2]}`, address: `${room[1]}:38281`, players } satisfies RoomLookup;
         }
         if (/^[^\s/:]+:\d+$/.test(text)) return { target: text, address: text, players: null };
@@ -897,8 +909,42 @@ export class Fake {
       },
       async gameAddFile(id, path) {
         fake.record("gameAddFile", [id, path]);
+        // finished-rom: a ROM made for another player's file is refused where the game stopped.
+        const saved = fake.savedGames.find((g) => g.id === id);
+        if (saved && siteFor(saved.game) && path.toLowerCase().includes("ash")) {
+          fake.failStep("setUp", `That ROM was made for Ash, but you're ${saved.name} in this game.`, "chooseFile");
+          return;
+        }
         fake.friendFiles.add(id);
         await this.gameStart(id);
+      },
+      // finished-rom: the two files the website gave the player; the ROM and the settings file are checked by name.
+      async siteFiles(game, paths) {
+        fake.record("siteFiles", [game, paths]);
+        const rom = paths.find((p) => p.endsWith(".nes"));
+        const settings = paths.find((p) => p.endsWith(".yaml"));
+        if (paths.length !== 2 || !rom || !settings) {
+          throw new Error("Choose both files the website gave you: the game (.nes) and your settings file (.yaml).");
+        }
+        if (paths.some((p) => p.includes("wrong"))) {
+          throw new Error("That settings file is for another game. Choose the one finalfantasyrandomizer.com gave you.");
+        }
+        return { name: "Ash", rom, settings } satisfies SiteFiles;
+      },
+      async gameNewFromSite(game, rom, settings, friends, title) {
+        fake.record("gameNewFromSite", [game, rom, settings, friends, title]);
+        const runTitle = fake.runTitle(title);
+        if (!friends && fake.startView?.running) throw new Error("pallago is already starting a game.");
+        fake.gameCount += 1;
+        const saved: SavedGame = {
+          id: `g${fake.gameCount}`, game, start: { kind: "rom" }, name: "Ash", title: runTitle,
+          createdMs: fake.now(), playedMs: null, done: 0, total: 0, starting: false, joined: false,
+          friends: friends ? [] : null, collecting: friends, website: false,
+        };
+        fake.siteRoms.add(saved.id);
+        fake.savedGames = [...fake.savedGames, saved];
+        if (!friends) fake.startGame(saved);
+        return fake.savedCopy(saved);
       },
       // friends:
       async friendsNew(game, recipe, name, values, title) {
@@ -976,6 +1022,14 @@ export class Fake {
       async pickFiles(title, extensions, multiple) {
         fake.record("pickFiles", [title, extensions, multiple]);
         if (s === "cancel") return null;
+        // finished-rom: the two files the website gave the player; the wrong pair in libraryFinishedRomWrong.
+        if (title.startsWith("Choose the two files")) {
+          return s === "libraryFinishedRomWrong"
+            ? ["/home/player/Downloads/Ash.nes", "/home/player/Downloads/wrong.yaml"]
+            : ["/home/player/Downloads/Ash.nes", "/home/player/Downloads/Ash.yaml"];
+        }
+        if (title.includes("ROM from")) return [s === "inviteFinalFantasy" ? "/home/player/Downloads/Ash.nes" : "/home/player/Downloads/Bridge.nes"];
+        if (s === "libraryFinishedRomWrong" && title === "Choose your ROM") return ["/home/player/ROMs/wrong-game.sfc"];
         // community:
         if (extensions.includes("apworld")) return ["/home/player/Downloads/sburbelago.apworld"];
         if (extensions.includes("yaml")) {
@@ -1207,6 +1261,7 @@ export class Fake {
     const title = game.game;
     const player = game.name;
     const recipe = game.start.kind === "recipe";
+    const site = siteFor(title);
 
     if (!game.joined && this.firstTime("startReplace")) {
       const yes = await this.ask({ kind: "replace", message: "Pokemon Emerald's game is running on this computer. Stop it and start this one?" });
@@ -1279,6 +1334,14 @@ export class Fake {
         await this.wait(1, "setUp");
         if (!live()) return;
       }
+    } else if (site?.madeFrom === "settings" && !this.siteRoms.has(id) && !this.friendFiles.has(id)) {
+      // finished-rom: a website game needs the ROM the website made with the player's settings file.
+      return this.failStep("setUp", `Choose your ${title} ROM from ${site.siteName}: the .nes file the website gave you with your settings file.`, "chooseFile");
+    } else if (site?.madeFrom === "patch") {
+      // finished-rom: Mystic Quest's last step is the website's, so the checklist asks for the ROM it made.
+      this.playView = sitePlay(title, site, player);
+      this.emit({ kind: "play", value: this.playView });
+      return this.failStep("setUp", `${title} needs one more thing before it can start.`, "checklist");
     } else if (game.joined && !this.friendFiles.has(id)) {
       // invited:
       return this.failStep("setUp", `${title} needs the file your friend's game made for you. Ask them for it, then choose it.`, "chooseFile");
@@ -1403,7 +1466,28 @@ function initialPlay(scenario: string, path: string): PlayView {
       { row: "core", done: ready, title: "mGBA for RetroArch", detail: ready ? "Installed" : "The part of RetroArch that plays Game Boy Advance games." },
       { row: "rom", done: ready, title: `Your ${patch.game} ROM`, detail: ready ? "Pokemon - Emerald Version (USA, Europe).gba" : "Your own copy of the game. pallago asks once and remembers it." },
     ];
-  return { patch, checklist, canPlay: checklist.every((i) => i.done), steps: [], running: false, retroarchClosed: false };
+  return { patch, checklist, canPlay: checklist.every((i) => i.done), steps: [], running: false, retroarchClosed: false, site: siteFor(patch.game) };
+}
+
+// finished-rom: the games whose ROM the player makes on a website, from their games/ files. Called, not a
+// constant, for the same reason as romGames.
+function siteFor(game: string): SiteStep | null {
+  const files = import.meta.glob<{ game: string; finished_rom?: { site: string; made_from: "settings" | "patch"; about: string } }>(
+    "../../../../../games/*.json", { eager: true, import: "default" });
+  const finished = Object.values(files).find((g) => g.game === game)?.finished_rom;
+  return finished ? { site: finished.site, siteName: new URL(finished.site).host, madeFrom: finished.made_from, about: finished.about } : null;
+}
+
+/** finished-rom: Mystic Quest's Play view at its ROM step: the ROM is the player's own, made on the website. */
+function sitePlay(game: string, site: SiteStep, player: string): PlayView {
+  return {
+    patch: { path: `/home/player/.local/share/pallago/games/AP_48213207_P1_${player}.apmq`, game, playerName: player, server: "127.0.0.1:38281" },
+    checklist: [{
+      row: "rom", done: false, title: `Your ${game} ROM from ${site.siteName}`,
+      detail: "On the website, choose your own ROM and this game's file, then Generate. Choose the ROM it gives you here.",
+    }],
+    canPlay: false, steps: [], running: false, retroarchClosed: false, site,
+  };
 }
 
 const GAMES = [
@@ -1505,6 +1589,7 @@ const GAME_INFO: Record<string, { title?: string; description: string }> = {
 
 // library-frontend: the console each game runs on, by the ROM's ending; any other name is "other".
 const PLATFORM_OF: Record<string, Platform> = {
+  "Final Fantasy": "nes", "Final Fantasy Mystic Quest": "snes",
   "A Link to the Past": "snes", "Castlevania - Circle of the Moon": "gba", "Castlevania 64": "n64",
   "EarthBound": "snes", "Gauntlet Legends": "n64", "Kirby's Dream Land 3": "snes",
   "Links Awakening DX": "gbc", "Lufia II Ancient Cave": "snes", "Mario & Luigi Superstar Saga": "gba",
@@ -1561,7 +1646,7 @@ function longGames(): LibraryGame[] {
     const rom: LibraryFile | null = n % 7 === 0 ? { path: `/home/player/ROMs/Long/${name}.rom`, entry: null, note: null } : null;
     return {
       name, title: name, description: "", checkable: true, rom, playReady: rom !== null, patch: null, patchFileEndings: [`.ap${platforms[i % platforms.length]}`],
-      playSupported: n % 7 === 0 || n % 5 === 0, platform: platforms[i % platforms.length], parts: [],
+      playSupported: n % 7 === 0 || n % 5 === 0, platform: platforms[i % platforms.length], parts: [], finishedRom: null,
     };
   });
 }
@@ -1575,16 +1660,21 @@ function romGames(): Set<string> {
 // snes-sni: the scenarios whose SNES start (Super Metroid) asks to download SNI; romNoRetroArchNoSni also asks for RetroArch.
 const SNI_SCENARIOS = ["romNoSni", "romSniDownloadFails", "romNoRetroArchNoSni"];
 
+// finished-rom: the two games made on a website, listed only by the libraryFinishedRom scenarios.
+const FINISHED_ROM_GAMES: [string, string][] = [["Final Fantasy", ""], ["Final Fantasy Mystic Quest", ".apmq"]];
+
 /** Scenarios: none (no folders), `libraryMixed`, `libraryPlay` (Emerald's patch remembered), `libraryUnrecognised`,
  *  `libraryOnePart` (libraryMixed without A Link to the Past's ROM, so SMZ3 has one of its two ROMs),
  *  `libraryArtFail` (libraryMixed, with no cover art), `libraryLong` (libraryMixed plus 379 more games, 400 in all). */
 function initialLibrary(scenario: string): LibraryView {
-  const games: LibraryGame[] = LIBRARY_GAMES.map(([name, ending]) => ({
+  const listed = scenario.startsWith("libraryFinishedRom") ? [...LIBRARY_GAMES, ...FINISHED_ROM_GAMES] : LIBRARY_GAMES;
+  const games: LibraryGame[] = listed.map(([name, ending]) => ({
     name, title: GAME_INFO[name]?.title ?? name, description: GAME_INFO[name]?.description ?? "",
     checkable: ending !== "", rom: null, playReady: false, patch: null, patchFileEndings: ending ? [ending] : [],
     playSupported: false,
     platform: PLATFORM_OF[name] ?? "other",   // library-frontend
     parts: [],
+    finishedRom: siteFor(name),
   }));
   // rom-onboarding: the games in games/ can start, so none says "Not in pallago yet".
   const romGameNames = romGames();
@@ -1604,6 +1694,9 @@ function initialLibrary(scenario: string): LibraryView {
     game.playReady = game.name === "Pokemon Emerald";
     if (game.playReady && scenario === "libraryPlay") game.patch = "/home/player/Downloads/AP_12345_P1_Bridge.apemerald";
   }
+  // finished-rom: a website game is ready without a ROM here; its ROM is the one the player makes on the website.
+  // finished-rom: startable, but never Ready: the player makes the ROM on the website.
+  for (const g of games) if (g.finishedRom) Object.assign(g, { playSupported: true, playReady: false });
   // smz3: built from the two ROMs above; ready, with pallago's built ROM, once both are found.
   const smz3 = games.find((g) => g.name === "SMZ3")!;
   smz3.parts = [
@@ -2016,5 +2109,5 @@ function freshStart(game: SavedGame): StartView {
   ];
   // invited: a joined game has no shuffle, and its first step joins the friend's game.
   if (game.joined) steps.splice(0, 2, step("room", "Joining your friend's game", `pallago connects you as ${game.name}.`));
-  return { gameId: game.id, game: game.game, running: true, done: false, ask: null, details: null, inGame: null, steps, invite: null, friendFiles: [], ready: false, setup: null }; // rom-onboarding: setup
+  return { gameId: game.id, game: game.game, running: true, done: false, ask: null, details: null, inGame: null, steps, invite: null, friendFiles: [], ready: false, setup: null, site: siteFor(game.game) }; // rom-onboarding: setup
 }

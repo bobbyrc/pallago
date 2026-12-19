@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import type { Backend, JsonValue, LibraryGame, OptionsLayout, RecipeGame, Shell } from "../lib/api";
+  import type { Backend, JsonValue, LibraryGame, OptionsLayout, RecipeGame, Shell, SiteFiles } from "../lib/api";
   import FlowSteps from "../lib/FlowSteps.svelte";
   import Icon from "../lib/Icon.svelte";
   import OptionsEditor from "../lib/OptionsEditor.svelte";
   import Spinner from "../lib/Spinner.svelte";
   import Tile from "../lib/Tile.svelte";
   import { valuesOf } from "../lib/options";
+  import { fileName } from "../lib/platforms";
   // friends:
   import { FRIENDS_STEPS, type Pick } from "../lib/routing";
 
@@ -41,6 +42,11 @@
   let prefilled = false;
   let busy = $state(false);
   let startError = $state("");
+  // finished-rom: a game the player makes on a website; its settings come from the website's two files.
+  let siteFiles = $state<SiteFiles | null>(null);
+  let siteError = $state("");
+  const siteOf = $derived((library ?? []).find((g) => g.name === picked?.game)?.finishedRom ?? null);
+  const settingsSite = $derived(siteOf?.madeFrom === "settings" ? siteOf : null);
   // invited: step 3 of the friend's file
   let savedPath = $state("");
   const savedFolder = $derived(savedPath.replace(/[\\/][^\\/]*$/, ""));
@@ -59,9 +65,11 @@
   // Each playable choice has a key for its radio: "rom:<name>" or "recipe:<id>".
   const playable = $derived([
     ...(library ?? []).filter((g) => g.playReady).map((g) => ({ key: `rom:${g.name}`, game: g.name, recipe: null as string | null, note: "ROM found · plays in RetroArch", pair: "pair-join" })),
+    // finished-rom: never Ready (the ROM comes from the website), but startable: step 2 asks for the website's files.
+    ...(library ?? []).filter((g) => g.finishedRom && g.playSupported).map((g) => ({ key: `rom:${g.name}`, game: g.name, recipe: null as string | null, note: `Its ROM comes from ${g.finishedRom!.siteName} · plays in RetroArch`, pair: "pair-join" })),
     ...(recipes ?? []).filter((r) => READY.includes(r.status.kind)).map((r) => ({ key: `recipe:${r.id}`, game: r.game, recipe: r.id, note: "Found on this computer", pair: "pair-player-file" })),
   ]);
-  const needsRom = $derived((library ?? []).filter((g) => g.playSupported && !g.playReady));
+  const needsRom = $derived((library ?? []).filter((g) => g.playSupported && !g.playReady && !g.finishedRom));
   const needsInstall = $derived((recipes ?? []).filter((r) => r.status.kind === "notFound"));
   const loading = $derived(library === null || recipes === null);
   const chosen = $derived(playable.find((p) => p.key === selected) ?? null);
@@ -83,6 +91,20 @@
     } catch (e) { folderError[r.id] = (e as Error).message; }
   }
 
+  // finished-rom: the two files the website gave the player. A wrong pair leaves none chosen.
+  async function chooseSiteFiles() {
+    if (!picked || !settingsSite) return;
+    const paths = await shell.pickFiles(`Choose the two files from ${settingsSite.siteName}`, [], true);
+    if (!paths) return;
+    siteError = "";
+    try {
+      siteFiles = await backend.siteFiles(picked.game, paths);
+    } catch (e) {
+      siteFiles = null;
+      siteError = (e as Error).message;
+    }
+  }
+
   // library-home: opens step 2 for a game; used by Next and by a pick from the Library.
   function open(p: Pick) {
     picked = { game: p.game, recipe: p.recipe };
@@ -91,6 +113,8 @@
     layoutError = "";
     changes = {};
     startError = "";
+    siteFiles = null;
+    siteError = "";
     if (!prefilled) void prefill(p.game);
     step = 2;
   }
@@ -127,13 +151,15 @@
       (e: Error) => { if (asked === name) nameProblem = e.message; });
   });
 
-  const canStart = $derived(!busy && name.trim() !== "" && nameProblem === null && (mode === "recommended" || layout !== null));
+  const canStart = $derived(!busy && (settingsSite
+    ? siteFiles !== null
+    : name.trim() !== "" && nameProblem === null && (mode === "recommended" || layout !== null)));
 
   const chosenValues = () => (mode === "choose" && layout ? valuesOf(layout, changes) : {});
 
   // invited: writes the file for the friend, in Documents unless the player picks another folder.
   async function makeFile() {
-    if (!picked) return;
+    if (!picked || settingsSite) return;  // finished-rom: the website's own settings file is the one to send
     busy = true;
     startError = "";
     try {
@@ -159,9 +185,12 @@
     try {
       const values = chosenValues();
       // friends: a game with friends is remembered, not started, and goes on to Invite.
-      const saved = withFriends
-        ? await backend.friendsNew(picked.game, picked.recipe, name.trim(), values, runTitle)
-        : await backend.gameNew(picked.game, picked.recipe, name.trim(), values, runTitle);
+      // finished-rom: a game from the website's files takes its name from the settings file.
+      const saved = settingsSite && siteFiles
+        ? await backend.gameNewFromSite(picked.game, siteFiles.rom, siteFiles.settings, withFriends, runTitle)
+        : withFriends
+          ? await backend.friendsNew(picked.game, picked.recipe, name.trim(), values, runTitle)
+          : await backend.gameNew(picked.game, picked.recipe, name.trim(), values, runTitle);
       onStarted(saved.id);
     } catch (e) {
       startError = (e as Error).message;
@@ -243,6 +272,31 @@
     </div>
   {:else if step === 2 && picked}
     <h1 class="rounded">How do you want to play {picked.game}?</h1>
+
+    {#if settingsSite}
+      {@const site = settingsSite}
+      <!-- finished-rom: the settings come from the website, so there is no options choice or name to type. -->
+      <div class="card site">
+        <p class="small">{site.about}</p>
+        <div class="actions">
+          <button class="second" onclick={() => void shell.openLink(site.site)}>Open {site.siteName}</button>
+          {#if forFriend}
+            <!-- finished-rom: the file to send the friend is the website's own settings file. -->
+          {:else if siteFiles}
+            <button class="second" onclick={chooseSiteFiles}>Choose other files…</button>
+          {:else}
+            <button class="accent-button" onclick={chooseSiteFiles}>Choose the two files…</button>
+          {/if}
+        </div>
+        {#if forFriend}<p class="small">Send your friend the settings file (.yaml) the website gave you, then wait for their link.</p>{/if}
+        {#if siteFiles}
+          <p class="small">Name: {siteFiles.name}</p>
+          <p class="small">Game: {fileName(siteFiles.rom)}</p>
+          <p class="small">Settings: {fileName(siteFiles.settings)}</p>
+        {/if}
+        {#if siteError}<p class="hint" role="alert">{siteError}</p>{/if}
+      </div>
+    {:else}
     <p class="sub muted">You can't break anything here. The recommended settings make a good first run.</p>
 
     <div role="radiogroup" aria-label="Settings" class="options">
@@ -276,6 +330,7 @@
       <input id="solo-name" class="field" autocomplete="off" spellcheck="false" bind:value={name} style="max-width: 220px" />
     </div>
     {#if name && nameProblem}<p class="small hint">{nameProblem}</p>{/if}
+    {/if}
     {#if !forFriend}
       <div class="card name-row" style="margin-top: 8px">
         <label for="solo-title" class="small muted">Name this run (optional)</label>
@@ -287,7 +342,9 @@
     {#if startError}<p class="small hint" role="alert">{startError}</p>{/if}
     <div class="foot">
       <button class="plain back" onclick={() => (pick ? onDone() : (step = 1))}><Icon name="chevronLeft" size={12} /> Back</button>
-      <button class="accent-button" disabled={!canStart} onclick={start}>{forFriend ? "Make the file" : withFriends ? "Next" : "Start playing"}</button>
+      {#if !(forFriend && settingsSite)}
+        <button class="accent-button" disabled={!canStart} onclick={start}>{forFriend ? "Make the file" : withFriends ? "Next" : "Start playing"}</button>
+      {/if}
     </div>
   {:else if step === 3 && picked}
     <!-- invited: the file is made; the friend setting up the game needs it. -->
@@ -373,4 +430,6 @@
   .sent b { font-size: 13px; }
   .sent .actions { display: flex; align-items: center; gap: 12px; flex: none; }
   .back { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+  .card.site { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 16px; margin-top: 14px; }
+  .site .actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 </style>

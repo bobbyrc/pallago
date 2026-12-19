@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "game": "Final Fantasy Mystic Quest",
+  "console": "Super Nintendo",
+  "core": "bsnes_mercury_performance",
+  "link": "sni",
+  "finished_rom": {
+    "site": "https://ap.ffmqrando.net/Archipelago",
+    "made_from": "patch",
+    "about": "pallago shuffles Final Fantasy Mystic Quest like any game. The last step happens on ap.ffmqrando.net: you give it your ROM and the file pallago makes, and it gives you the game to play. pallago doesn't send the website anything.",
+    "rom": {
+      "extension": ".sfc",
+      "skip": 0,
+      "title_at": 32704,
+      "title": "MQ",
+      "name_at": 32704,
+      "name_length": 21,
+      "original_sizes": [524288, 524800],
+      "patch_name": ["setup.yaml", "romname"]
+    }
+  }
+}

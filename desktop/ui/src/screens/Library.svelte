@@ -425,7 +425,7 @@
       <!-- library-home: -->
       {@const key = openEntry.key}
       <GameDetail entry={openEntry} {load} onplay={play} onchoosepatch={choosePatch} onaddfolder={addFolder} onrecipe={onRecipe}
-        onsolo={onSolo} onfriends={onFriends} oninvited={onInvited} onchoosefolder={chooseInstallFolder}
+        onsolo={onSolo} onfriends={onFriends} oninvited={onInvited} onchoosefolder={chooseInstallFolder} onopensite={(url) => void shell.openLink(url)}
         folderError={openEntry.recipe ? (folderError[openEntry.recipe.id] ?? "") : ""}
         oninstall={(c) => askInstall(key, c)} onremove={(w) => remove(key, w)} busy={community.busy}
         removing={removing !== null && removing === openEntry.community?.installed?.path} problem={problems[key] ?? ""} />

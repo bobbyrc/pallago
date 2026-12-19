@@ -39,6 +39,8 @@
   const failed = $derived(steps.some((s) => s.state.kind === "failed"));
   const anyRunning = $derived(steps.some((s) => s.state.kind === "running"));
   const address = $derived(view?.patch.server || roomAddress.trim());
+  // finished-rom: the website that makes this game's ROM, for the ROM row's Open button.
+  const site = $derived(view?.site ?? null);
 
   function stepDetail(index: number, state: StepState) {
     if (state.kind === "failed") return state.message;
@@ -173,6 +175,7 @@
                   {:else if item.row === "rom"}
                     {#if checkingRom}<Spinner label="Checking" />
                     {:else}<button class="accent-button" onclick={chooseRom}>Choose file…</button>{/if}
+                    {#if site}<button class="plain muted tiny" onclick={() => shell.openLink(site.site)}>Open {site.siteName}</button>{/if}
                   {/if}
                 </div>
               {/if}

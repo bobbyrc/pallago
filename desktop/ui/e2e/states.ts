@@ -587,6 +587,16 @@ export const states: State[] = [
       await expect(p.getByRole("button", { name: "Open the tracker" })).toBeEnabled();
     } },
   { name: "no-link-pick", query: "screen=noLink" },
+  // finished-rom: the game list names where each website game's ROM comes from.
+  { name: "no-link-pick-site", query: "screen=noLink&scenario=libraryFinishedRom",
+    reach: (p) => expect(p.getByText("Its ROM comes from finalfantasyrandomizer.com · plays in RetroArch")).toBeVisible() },
+  // finished-rom: a game made on its website: the file to send is the website's settings file, so no save.
+  { name: "no-link-site-settings", query: "screen=noLink&scenario=libraryFinishedRom",
+    reach: async (p) => {
+      await p.locator("label.game", { hasText: "Its ROM comes from finalfantasyrandomizer.com" }).click();
+      await p.getByRole("button", { name: "Next" }).click();
+      await expect(p.getByText("Send your friend the settings file (.yaml) the website gave you, then wait for their link.")).toBeVisible();
+    } },
   { name: "no-link-sent", query: "screen=noLink",
     reach: async (p) => {
       await p.locator("label.game", { hasText: "Stardew Valley" }).click();
@@ -802,6 +812,65 @@ export const states: State[] = [
       await p.getByRole("button", { name: /Yu-Gi-Oh! Ultimate/ }).click();
       await p.getByLabel("Player name").fill("WWWWWWWWWWWWWWWW");
       await expect(p.getByText("What you need to do to finish.")).toBeVisible();
+    } },
+
+  // finished-rom: games whose ROM the player makes on a website, reached the way a player reaches them.
+  { name: "home-drawer-site-first", query: "screen=home&scenario=libraryFinishedRom",
+    reach: async (p) => {
+      await p.getByRole("button", { name: /^Final Fantasy(?! Mystic)/ }).click();
+      await expect(p.getByRole("button", { name: "Open finalfantasyrandomizer.com" })).toBeVisible();
+    } },
+  { name: "home-drawer-site-last", query: "screen=home&scenario=libraryFinishedRom",
+    reach: async (p) => {
+      await p.getByRole("button", { name: /^Final Fantasy Mystic Quest/ }).click();
+      await expect(p.getByRole("button", { name: "Open ap.ffmqrando.net" })).toBeVisible();
+    } },
+  { name: "solo-site-files", query: "screen=home&scenario=libraryFinishedRom",
+    reach: async (p) => {
+      await p.getByRole("button", { name: /^Final Fantasy(?! Mystic)/ }).click();
+      await p.getByRole("button", { name: "Play by myself" }).click();
+      await expect(p.getByRole("button", { name: "Choose the two files…" })).toBeVisible();
+    } },
+  { name: "solo-site-files-chosen", query: "screen=home&scenario=libraryFinishedRom",
+    reach: async (p) => {
+      await p.getByRole("button", { name: /^Final Fantasy(?! Mystic)/ }).click();
+      await p.getByRole("button", { name: "Play by myself" }).click();
+      await p.getByRole("button", { name: "Choose the two files…" }).click();
+      await expect(p.getByText("Name: Ash")).toBeVisible();
+    } },
+  { name: "solo-site-files-wrong", query: "screen=home&scenario=libraryFinishedRomWrong",
+    reach: async (p) => {
+      await p.getByRole("button", { name: /^Final Fantasy(?! Mystic)/ }).click();
+      await p.getByRole("button", { name: "Play by myself" }).click();
+      await p.getByRole("button", { name: "Choose the two files…" }).click();
+      await expect(p.getByRole("alert")).toContainText("That settings file is for another game.");
+    } },
+  { name: "starting-site-rom", query: "screen=home&scenario=libraryFinishedRom",
+    reach: async (p) => {
+      await soloStart(p, "Final Fantasy Mystic Quest");
+      await expect(p.getByRole("button", { name: "Choose file…" })).toBeVisible();
+      await expect(p.getByRole("button", { name: "Show the game's file" })).toBeVisible();
+    } },
+  { name: "starting-site-rom-wrong", query: "screen=home&scenario=libraryFinishedRomWrong",
+    reach: async (p) => {
+      await soloStart(p, "Final Fantasy Mystic Quest");
+      await p.getByRole("button", { name: "Choose file…" }).click();
+      await expect(p.getByText("That ROM was made from a different game's file. Make it again from this game's file.")).toBeVisible();
+    } },
+  { name: "invited-site-rom", query: "screen=invited&scenario=inviteFinalFantasy",
+    reach: async (p) => {
+      await invitePaste(p);
+      await p.getByRole("radio", { name: /Bridge/ }).check();
+      await p.getByRole("button", { name: "Join" }).click();
+      await expect(p.getByRole("button", { name: "Open finalfantasyrandomizer.com" })).toBeVisible();
+    } },
+  { name: "invited-site-rom-other-player", query: "screen=invited&scenario=inviteFinalFantasy",
+    reach: async (p) => {
+      await invitePaste(p);
+      await p.getByRole("radio", { name: /Bridge/ }).check();
+      await p.getByRole("button", { name: "Join" }).click();
+      await p.getByRole("button", { name: "Choose file…" }).click();
+      await expect(p.getByText("That ROM was made for Ash, but you're Bridge in this game.")).toBeVisible();
     } },
 
   // polish-room: the room with the longest names, for the geometry and contrast checks.

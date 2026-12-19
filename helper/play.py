@@ -7,6 +7,9 @@ CLI, one subcommand per call:
   play.py rom <patch> <rom>             checks the ROM is the one the patch needs; prints {"ok": true}
   play.py patch <patch> <rom> <output>  writes the patched game to <output> with Archipelago's own patch code (Ocarina of
                                         Time: pallago's own, since Archipelago has no handler for it); prints {"ok": true}
+  play.py site-files <game> <path> <path>
+                                        checks the ROM and the settings file the website gave the player for a game
+                                        whose ROM is made there (Final Fantasy); prints {"name", "rom", "settings"}
 
 A <rom> is the game file itself or a .zip holding exactly one game file.
   play.py client <address>              runs Archipelago's BizHawk Client headless against the room at <address>,
@@ -38,12 +41,20 @@ import time
 import urllib.parse
 import zipfile
 
+import yaml
+
 SNI_ADDRESS = "ws://127.0.0.1:23074"  # pallago's own SNI, started bound to loopback
 
 # rom-games: one JSON file per ROM game, beside helper/ in the repository and in the packaged runtime (games/README.md).
 GAMES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "games")
 GAME_KEYS = {"format", "game", "console", "core", "link"}
-OPTIONAL_KEYS = {"client", "ready_line", "parts", "base", "core_options", "needs_sni", "patch", "connector"}
+OPTIONAL_KEYS = {"client", "ready_line", "parts", "base", "core_options", "needs_sni", "patch", "connector", "finished_rom"}
+FINISHED_KEYS = {"site", "made_from", "about", "rom"}
+ROM_KEYS = {"extension", "skip", "title_at", "title", "name_at", "name_length", "original_sizes"}
+ROM_LIMIT = 16 * 1024 * 1024
+ANY_ROM_LIMIT = 64 * 1024 * 1024  # read_rom serves every game: GBA ROMs reach 32 MiB, N64 64 MiB
+PATCH_ENTRY_LIMIT = 64 * 1024  # a patch's small YAML entry, such as Mystic Quest's setup.yaml
+SETTINGS_LIMIT = 1024 * 1024  # the website's settings file is untrusted input; real ones are far smaller
 
 
 class PlayError(Exception):
@@ -91,6 +102,34 @@ def game_file_problem(game) -> str | None:
             return 'connector must be a file name ending in ".lua"'
         if game["link"] != "own":
             return 'connector goes with link "own", and only with it'
+    if "finished_rom" in game:
+        return finished_problem(game["finished_rom"])
+    return None
+
+
+def finished_problem(finished) -> str | None:
+    """What is wrong with a game file's finished_rom key, or None. Only its shape: check_finished reads the ROM."""
+    if not isinstance(finished, dict) or set(finished) != FINISHED_KEYS:
+        return f"finished_rom must have exactly the keys {sorted(FINISHED_KEYS)}"
+    if not isinstance(finished["site"], str) or not finished["site"].startswith("https://"):
+        return "finished_rom site must start with https://"
+    if finished["made_from"] not in ("settings", "patch"):
+        return f"unknown made_from {finished['made_from']!r}"
+    if not isinstance(finished["about"], str):
+        return "finished_rom about must be a sentence"
+    rom = finished["rom"]
+    if not isinstance(rom, dict) or not ROM_KEYS <= set(rom) <= ROM_KEYS | {"patch_name"}:
+        return f"finished_rom rom must have the keys {sorted(ROM_KEYS)}, and optionally patch_name"
+    if "patch_name" in rom and (finished["made_from"] != "patch" or not (
+            isinstance(rom["patch_name"], list) and len(rom["patch_name"]) == 2
+            and all(isinstance(part, str) for part in rom["patch_name"]))):
+        return 'patch_name goes only with made_from "patch", as [entry, key]'
+    numbers = [rom[key] for key in ("skip", "title_at", "name_at", "name_length")]
+    if not isinstance(rom["original_sizes"], list) or not all(
+            type(n) is int for n in numbers + rom["original_sizes"]):
+        return "finished_rom rom takes whole numbers, and original_sizes is a list of them"
+    if not isinstance(rom["extension"], str) or not isinstance(rom["title"], str) or not rom["title"].isascii():
+        return "finished_rom rom extension must be text, and title ASCII text"
     return None
 
 
@@ -117,7 +156,78 @@ def parts() -> dict[str, tuple[str, list[tuple[str, str, str]]]]:
             for name, game in rom_games().items() if "parts" in game}
 
 
+def site_name(game: str) -> str:
+    """The host of the website a finished ROM is made on, for the messages: finalfantasyrandomizer.com."""
+    return urllib.parse.urlsplit(rom_games()[game]["finished_rom"]["site"]).hostname
+
+
+def patch_value(patch_file: str, entry: str, key: str):
+    """One key of a patch zip's YAML entry; None when the zip, the entry or the key is missing."""
+    try:
+        with zipfile.ZipFile(patch_file) as z:
+            if z.getinfo(entry).file_size > PATCH_ENTRY_LIMIT:
+                return None
+            with z.open(entry) as f:
+                raw = f.read(PATCH_ENTRY_LIMIT + 1)  # the declared size can lie
+            doc = None if len(raw) > PATCH_ENTRY_LIMIT else yaml.safe_load(raw)
+    except (OSError, KeyError, zipfile.BadZipFile, yaml.YAMLError, RecursionError):
+        return None
+    return doc.get(key) if isinstance(doc, dict) else None
+
+
+def check_finished(game: str, data: bytes, patch_file: str | None) -> str:
+    """The player's name in a finished ROM of game, or the PlayError saying why it isn't one."""
+    finished = rom_games()[game]["finished_rom"]
+    rom = finished["rom"]
+    title = rom["title"].encode("ascii")
+    title_at = rom["skip"] + rom["title_at"]
+    has_title = data[title_at:title_at + len(title)] == title
+    if not has_title and len(data) in rom["original_sizes"]:
+        raise PlayError(f"That's your original {game} ROM. Choose the one the website made.")
+    name_at = rom["skip"] + rom["name_at"]
+    name = data[name_at:name_at + rom["name_length"]].replace(b"\0", b"").decode("utf-8", "replace").strip()
+    if not has_title or not name:
+        raise PlayError(f"That isn't a {game} ROM from {site_name(game)}.")
+    if finished["made_from"] == "patch" and "patch_name" in rom and patch_file is not None:
+        entry, key = rom["patch_name"]
+        if patch_value(patch_file, entry, key) != name:
+            raise PlayError("That ROM was made from a different game's file. Make it again from this game's file.")
+    return name
+
+
+def check_file(game: str, path: str, patch_file: str | None = None) -> str:
+    """check_finished on the file at path; a file over ROM_LIMIT is no ROM of the game."""
+    with open(path, "rb") as f:
+        data = f.read(ROM_LIMIT + 1)
+    if len(data) > ROM_LIMIT:
+        raise PlayError(f"That isn't a {game} ROM from {site_name(game)}.")
+    return check_finished(game, data, patch_file)
+
+
+def settings_manifest(path: str) -> dict | None:
+    """The manifest of a ROM from a game that starts from the website's settings file, or None if the file is no such ROM."""
+    games = {name: game for name, game in rom_games().items() if game.get("finished_rom", {}).get("made_from") == "settings"}
+    extension = os.path.splitext(path)[1].lower()
+    failures = {}
+    for game, spec in games.items():
+        try:
+            name = check_file(game, path)
+        except PlayError as e:
+            failures[game] = e
+            continue
+        except OSError:
+            return None
+        return {"game": game, "player_name": name, "server": "", "base_checksum": "", "base_checksums": [],
+                "result_file_ending": spec["finished_rom"]["rom"]["extension"]}
+    same_ending = [game for game in games if games[game]["finished_rom"]["rom"]["extension"] == extension]
+    if len(same_ending) == 1 and same_ending[0] in failures:
+        raise failures[same_ending[0]]  # the file says what game it is, so say why it isn't a ROM of it
+    return None
+
+
 def read_manifest(patch: str) -> dict:
+    if not zipfile.is_zipfile(patch) and (manifest := settings_manifest(patch)):
+        return manifest
     try:
         with zipfile.ZipFile(patch) as z:
             manifest = json.loads(z.read("archipelago.json"))
@@ -171,22 +281,35 @@ def use_user_dir() -> None:
         Utils.user_path.cached_path = Utils.home_path.cached_path = user_dir
 
 
-def read_rom(manifest: dict, rom: str) -> bytes:
-    """The ROM's bytes, from the file or from the one game file inside a zip, checked against the patch."""
+def read_rom(manifest: dict, rom: str, patch_file: str | None = None) -> bytes:
+    """The ROM's bytes, from the file or from the one game file inside a zip, checked against the patch,
+    or for a finished ROM by the game's own check."""
     game = manifest["game"]
+    finished = rom_games().get(game, {}).get("finished_rom")
+    ending = (finished["rom"]["extension"] if finished else manifest["result_file_ending"]).lower()
+    too_big = f"That file is too big to be a {game} ROM."
     try:
         if zipfile.is_zipfile(rom):
             with zipfile.ZipFile(rom) as z:
-                ending = manifest["result_file_ending"].lower()
                 names = [n for n in z.namelist() if not n.startswith("__MACOSX/") and n.lower().endswith(ending)]
                 if len(names) != 1:
                     raise PlayError(f"That zip should hold exactly one {game} ROM ({ending} file).")
-                data = z.read(names[0])
+                if z.getinfo(names[0]).file_size > ANY_ROM_LIMIT:
+                    raise PlayError(too_big)
+                with z.open(names[0]) as f:
+                    data = f.read(ANY_ROM_LIMIT + 1)  # the declared size can lie
         else:
             with open(rom, "rb") as f:
-                data = f.read()
+                data = f.read(ANY_ROM_LIMIT + 1)
     except (OSError, zipfile.BadZipFile) as e:
         raise PlayError(f"Couldn't read that ROM: {e}") from e
+    if len(data) > ANY_ROM_LIMIT:
+        raise PlayError(too_big)
+    if finished:
+        name = check_finished(game, data, patch_file)
+        if finished["made_from"] == "settings" and name != manifest["player_name"]:
+            raise PlayError(f"That ROM was made for {name}, but you're {manifest['player_name']} in this game.")
+        return data
     if manifest["base_checksums"] and hashlib.md5(data).hexdigest() not in manifest["base_checksums"]:
         if game in (built := parts()):
             labels = " and ".join(label for label, _, _ in built[game][1])
@@ -272,7 +395,7 @@ PATCHERS = {"oot": patch_oot}
 
 def patch(patch_file: str, rom: str, output: str) -> None:
     manifest = read_manifest(patch_file)
-    rom_bytes = read_rom(manifest, rom)
+    rom_bytes = read_rom(manifest, rom, patch_file)
     use_user_dir()
     if patcher := rom_games().get(manifest["game"], {}).get("patch"):
         PATCHERS[patcher["handler"]](manifest["game"], patch_file, rom_bytes, output)
@@ -345,6 +468,46 @@ def build_base(game: str, roms: list[str], output: str) -> None:
     with open(temp, "wb") as f:
         f.write(data)
     os.replace(temp, output)
+
+
+def site_files(game: str, paths: list[str]) -> dict:
+    """Checks the ROM and the settings file the website gave the player for a settings-first game, and says which is which."""
+    finished = rom_games().get(game, {}).get("finished_rom")
+    if not finished or finished["made_from"] != "settings":
+        raise PlayError(f"pallago doesn't take website files for {game}.")
+    extension = finished["rom"]["extension"]
+    site = site_name(game)
+    roms = [p for p in paths if p.lower().endswith(extension.lower())]
+    settings = [p for p in paths if p.lower().endswith((".yaml", ".yml"))]
+    if len(paths) != 2 or len(roms) != 1 or len(settings) != 1:
+        raise PlayError(f"Choose both files the website gave you: the game ({extension}) and your settings file (.yaml).")
+    not_settings = f"That isn't a settings file from {site}."
+    try:
+        with open(settings[0], "rb") as f:
+            raw = f.read(SETTINGS_LIMIT + 1)
+        if len(raw) > SETTINGS_LIMIT:
+            raise PlayError(not_settings)
+        documents = [doc for doc in yaml.safe_load_all(raw.decode("utf-8")) if doc is not None]
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, RecursionError) as e:  # RecursionError: deeply nested YAML
+        raise PlayError(not_settings) from e
+    if not documents or not all(isinstance(doc, dict) for doc in documents):
+        raise PlayError(not_settings)
+    if len(documents) > 1:
+        raise PlayError("That settings file holds more than one player. Choose the one the website gave you.")
+    doc = documents[0]
+    if doc.get("game") != game:
+        raise PlayError(f"That settings file is for another game. Choose the one {site} gave you.")
+    name = doc.get("name")
+    if not isinstance(name, str) or not name or not isinstance(doc.get(game), dict):
+        raise PlayError(not_settings)
+    try:
+        rom_name = check_file(game, roms[0])
+    except OSError as e:
+        raise PlayError(f"Couldn't read that ROM: {e}") from e
+    if rom_name != name:
+        raise PlayError("The ROM and the settings file come from different runs on the website. "
+                        "Choose the two from the same run.")
+    return {"name": name, "rom": os.path.abspath(roms[0]), "settings": os.path.abspath(settings[0])}
 
 
 def client_args(address: str, environ: dict[str, str]) -> list[str]:
@@ -647,11 +810,13 @@ def main(argv: list[str]) -> int:
             case ["info", patch_file]:
                 print(json.dumps(read_manifest(patch_file)))
             case ["rom", patch_file, rom]:
-                read_rom(read_manifest(patch_file), rom)
+                read_rom(read_manifest(patch_file), rom, patch_file)
                 print(json.dumps({"ok": True}))
             case ["patch", patch_file, rom, output]:
                 patch(patch_file, rom, output)
                 print(json.dumps({"ok": True}))
+            case ["site-files", game, *paths]:
+                print(json.dumps(site_files(game, paths)))
             case ["client", address]:
                 client(address)
             case ["own", game, address, player, rom]:
@@ -662,7 +827,7 @@ def main(argv: list[str]) -> int:
                 build_base(game, rest[:-1], rest[-1])
                 print(json.dumps({"ok": True}))
             case _:
-                raise PlayError("usage: play.py info|rom|patch|client|own|sni-client|base ...")
+                raise PlayError("usage: play.py info|rom|patch|site-files|client|own|sni-client|base ...")
     except PlayError as e:
         print(json.dumps({"error": str(e)}), flush=True)
         return 1

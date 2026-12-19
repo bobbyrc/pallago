@@ -6,11 +6,12 @@ use super::{App, Inner, JOIN_POLL, lock, now_ms};
 use crate::api::{
     ChecklistRow, ConnectionStatus, Event, FriendFile, GameDetails, GameStart, HostPhase,
     HostPlayer, HostRoute, HostedGame, InGameStep, RecipeProgress, RecipeStatus, RoomLookup,
-    SavedGame, StartAsk, StartFix, StartStep, StartStepView, StartView, StepState,
+    SavedGame, SiteFiles, StartAsk, StartFix, StartStep, StartStepView, StartView, StepState,
 };
 use crate::catalog;
+use crate::game_files::{self, MadeFrom};
 use crate::games::{self, FriendRecord, GameRecord};
-use crate::play_checklist::supported_game;
+use crate::play_checklist::{play_script_error, supported_game};
 use crate::run_titles;
 // snes-sni:
 use crate::api::RetroArchOffer;
@@ -234,6 +235,16 @@ fn step(which: StartStep, title: String, detail: &str) -> StartStepView {
     }
 }
 
+// finished-rom: a game its website makes with the player's settings file: the ROM is the file the
+// player gives back, and it is remembered under this key.
+fn settings_made(game: &str) -> bool {
+    game_files::site_step(game).is_some_and(|site| site.made_from == MadeFrom::Settings)
+}
+
+fn site_rom_key(game: &str, name: &str) -> String {
+    format!("finished.{game}.{name}")
+}
+
 fn new_view(record: &GameRecord) -> StartView {
     // invited: a game learnt from a bare address has no title until the tracker joins.
     let game = if record.game.is_empty() {
@@ -296,6 +307,8 @@ fn new_view(record: &GameRecord) -> StartView {
         ready: false,
         // rom-onboarding:
         setup: None,
+        // finished-rom:
+        site: game_files::site_step(&record.game),
     }
 }
 
@@ -514,15 +527,99 @@ impl App {
             return Err("pallago is already starting a game.".into());
         }
         let record = self
-            .flows_create(game, recipe, name, values, title, None)
+            .flows_create(game, recipe, name, values, title, None, None)
             .await?;
         let id = record.id.clone();
         self.flows_game_start(id).await?;
         Ok(record.view(true))
     }
 
+    // finished-rom: the two files the website gave back, checked by the helper.
+    pub(super) async fn flows_site_files(
+        &self,
+        game: String,
+        paths: Vec<String>,
+    ) -> Result<SiteFiles, String> {
+        let [rom, settings] = paths.as_slice() else {
+            return Err("Choose both files the website gave you.".into());
+        };
+        let Some(helper) = self.inner.helper.as_ref() else {
+            return Err(super::NO_HELPER_PATCH.to_string());
+        };
+        let mut config = helper.running("play.py");
+        config.arguments.extend([
+            "site-files".to_string(),
+            game,
+            rom.clone(),
+            settings.clone(),
+        ]);
+        let lines = self.inner.supervisor.run_script(config).await;
+        if let Some(files) = lines
+            .last()
+            .and_then(|line| serde_json::from_str::<SiteFiles>(line).ok())
+        {
+            return Ok(files);
+        }
+        Err(play_script_error(&lines).unwrap_or_else(|| super::GENERIC_PLAY_ERROR.to_string()))
+    }
+
+    /// Remembers and starts (unless `friends`) a game made on its website: the ROM the player
+    /// chose is kept as it is, and the settings file is the game's own.
+    pub(super) async fn flows_game_new_from_site(
+        &self,
+        game: String,
+        rom: String,
+        settings: String,
+        friends: bool,
+        title: Option<String>,
+    ) -> Result<SavedGame, String> {
+        if !friends {
+            self.flows_not_starting()?;
+        }
+        let site = game_files::site_step(&game)
+            .ok_or_else(|| format!("pallago can't make {game} on a website."))?;
+        let files = self
+            .flows_site_files(game.clone(), vec![rom, settings])
+            .await?;
+        // The file is untrusted: read it only up to 1 MiB, which a settings file never comes near.
+        let too_big = fs::metadata(&files.settings).map_or(true, |m| m.len() > 1 << 20);
+        let text = if too_big {
+            None
+        } else {
+            fs::read_to_string(&files.settings).ok()
+        };
+        let Some(text) = text else {
+            return Err(format!(
+                "That isn't a settings file from {}.",
+                site.site_name
+            ));
+        };
+        let record = self
+            .flows_create(
+                game.clone(),
+                None,
+                files.name.clone(),
+                Map::new(),
+                title,
+                friends.then(Vec::new),
+                Some(text),
+            )
+            .await?;
+        self.inner.update_settings(|s| {
+            s.roms
+                .insert(site_rom_key(&game, &record.name), files.rom.clone());
+        });
+        if friends {
+            return Ok(record.view(false));
+        }
+        self.flows_game_start(record.id.clone()).await?;
+        Ok(record.view(true))
+    }
+
     /// Makes a new game's folder and its settings file, and remembers the game (not started).
-    /// `friends` is `Some` for a game set up for friends.
+    /// `friends` is `Some` for a game set up for friends. `yaml`, when `Some`, is the settings file
+    /// as it is; otherwise it is rendered from `values`.
+    #[allow(clippy::too_many_arguments)] // finished-rom: the start's own arguments, plus the settings file.
     async fn flows_create(
         &self,
         game: String,
@@ -531,13 +628,22 @@ impl App {
         values: Map<String, Value>,
         title: Option<String>,
         friends: Option<Vec<FriendRecord>>,
+        yaml: Option<String>,
     ) -> Result<GameRecord, String> {
         if let Some(problem) = catalog::player_name_problem(&name) {
             return Err(problem);
         }
         let title = self.inner.run_title(title.as_deref())?;
         let id = new_id();
-        let (yaml, _) = self.inner.render_player_file(&game, &name, &values).await?;
+        let yaml = match yaml {
+            Some(yaml) => yaml,
+            None => {
+                self.inner
+                    .render_player_file(&game, &name, &values)
+                    .await?
+                    .0
+            }
+        };
         let folder = games::folder(&self.inner.data_dir, &id)?;
         fs::create_dir_all(&folder)
             .and_then(|_| fs::write(folder.join("player.yaml"), yaml))
@@ -821,6 +927,19 @@ impl App {
     }
 
     pub(super) async fn flows_game_add_file(&self, id: String, path: String) -> Result<(), String> {
+        // finished-rom: a settings game's file is the ROM the website made; it is kept as it is.
+        let settings = self
+            .inner
+            .load_games()
+            .into_iter()
+            .find(|g| g.id == id && settings_made(&g.game));
+        if let Some(record) = settings {
+            let key = site_rom_key(&record.game, &record.name);
+            self.inner.update_settings(|settings| {
+                settings.roms.insert(key, path);
+            });
+            return self.flows_game_start(id).await;
+        }
         self.flows_joined_game(&id)?;
         let folder = games::folder(&self.inner.data_dir, &id)?;
         games::keep_patch(Path::new(&path), &folder)?;
@@ -922,7 +1041,7 @@ impl App {
         title: Option<String>,
     ) -> Result<SavedGame, String> {
         let record = self
-            .flows_create(game, recipe, name, values, title, Some(Vec::new()))
+            .flows_create(game, recipe, name, values, title, Some(Vec::new()), None)
             .await?;
         Ok(record.view(false))
     }
@@ -1725,14 +1844,31 @@ impl App {
         address: &str,
         password: &str,
     ) -> Result<(), Halt> {
+        // finished-rom: for a settings game, the file is the ROM, so a bad one is fixed by choosing again.
+        let settings = settings_made(&record.game);
         let opened = self
             .inner
             .play_open(patch.to_string_lossy().into_owned())
             .await;
-        if let Err(message) = opened {
-            return Err(self.flows_fail(mine, StartStep::SetUp, message, StartFix::Retry));
-        }
+        let view = match opened {
+            Ok(view) => view,
+            Err(message) => {
+                let fix = if settings {
+                    StartFix::ChooseFile
+                } else {
+                    StartFix::Retry
+                };
+                return Err(self.flows_fail(mine, StartStep::SetUp, message, fix));
+            }
+        };
         self.inner.flows_live(mine)?;
+        if settings && view.patch.player_name != record.name {
+            let message = format!(
+                "That ROM was made for {}, but you're {} in this game.",
+                view.patch.player_name, record.name
+            );
+            return Err(self.flows_fail(mine, StartStep::SetUp, message, StartFix::ChooseFile));
+        }
         self.inner.set_room_address(address.to_string());
         let password = password.to_string();
         self.inner
@@ -1923,6 +2059,41 @@ impl App {
     /// hosts it, else the file the friend sent (`game_add_file`).
     fn flows_patch(&self, mine: u64, record: &GameRecord, folder: &Path) -> Result<PathBuf, Halt> {
         let fail = |message: String, fix| self.flows_fail(mine, StartStep::SetUp, message, fix);
+        // finished-rom: the ROM the player chose from the website is the game's file; no patch.
+        if settings_made(&record.game) {
+            let remembered = lock(&self.inner.settings)
+                .roms
+                .get(&site_rom_key(&record.game, &record.name))
+                .cloned()
+                .filter(|rom| Path::new(rom).exists());
+            let site_name =
+                game_files::site_step(&record.game).map_or_else(String::new, |s| s.site_name);
+            let extension = game_files::find(&record.game)
+                .and_then(|f| f.finished_rom.as_ref())
+                .map_or("", |f| f.rom.extension.as_str());
+            let Some(rom) = remembered.map(PathBuf::from) else {
+                let message = format!(
+                    "Choose your {} ROM from {site_name}: the {extension} file the website gave you with your settings file.",
+                    record.game,
+                );
+                return Err(fail(message, StartFix::ChooseFile));
+            };
+            // Any file can be chosen; only the website's own kind is read, so a zip or another file
+            // gets these words, not the patch reader's.
+            let ending = rom
+                .extension()
+                .map(|e| format!(".{}", e.to_string_lossy().to_lowercase()))
+                .unwrap_or_default();
+            if ending == ".zip" {
+                let message = format!("Unzip it first, then choose the {extension} file inside.");
+                return Err(fail(message, StartFix::ChooseFile));
+            }
+            if ending != extension.to_lowercase() {
+                let message = format!("That isn't a {} ROM from {site_name}.", record.game);
+                return Err(fail(message, StartFix::ChooseFile));
+            }
+            return Ok(rom);
+        }
         // invited:
         if record.joined.is_some() {
             if supported_game(&record.game, self.inner.os).is_none() {

@@ -40,6 +40,9 @@
   const ready = $derived(view?.ready ?? false);
   const failed = $derived(view?.steps.some((s) => s.state.kind === "failed") ?? false);
   const fixByChecklist = $derived(view?.steps.some((s) => s.fix === "checklist") ?? false);
+  // finished-rom: the website that makes this game's ROM; a settings game's ROM is one of the website's two files.
+  const site = $derived(view?.site ?? null);
+  const siteRom = $derived(site?.madeFrom === "settings" ? site : null);
   // The address is filled in by the start itself, so only the game's own checks are shown.
   const checks = $derived(
     (playView?.checklist ?? []).filter((c: ChecklistItem) => !c.done && c.row !== "roomAddress" && c.row !== "unsupported"));
@@ -108,7 +111,8 @@
 
   async function chooseFriendsFile() {
     error = "";
-    const picked = await shell.pickFiles(`Choose the file your friend sent for ${game}`, [], false);
+    const picked = await shell.pickFiles(
+      siteRom ? `Choose your ${game} ROM from ${siteRom.siteName}` : `Choose the file your friend sent for ${game}`, [], false);
     if (!picked?.[0]) return;
     try { await backend.gameAddFile(id, picked[0]); } catch (e) { error = (e as Error).message; }
   }
@@ -226,7 +230,8 @@
                     <button class="accent-button" type="submit" disabled={!password}>Join</button>
                   </form>
                 {:else if step.fix === "chooseFile"}
-                  <button class="accent-button" onclick={chooseFriendsFile}>Choose the file…</button>
+                  <button class="accent-button" onclick={chooseFriendsFile}>{siteRom ? "Choose file…" : "Choose the file…"}</button>
+                  {#if siteRom}<button class="plain muted tiny" onclick={() => shell.openLink(siteRom.site)}>Open {siteRom.siteName}</button>{/if}
                 <!-- friends: -->
                 {:else if step.fix === "invite" && onInvite}
                   <button class="accent-button" onclick={() => onInvite(id)}>Back to your friends</button>
@@ -290,6 +295,12 @@
               {:else}<button class="accent-button" onclick={installCore}>Install</button>{/if}
             {:else if item.row === "rom"}
               <button class="accent-button" onclick={chooseRom}>Choose file…</button>
+              {#if site}
+                <button class="plain muted tiny" onclick={() => shell.openLink(site.site)}>Open {site.siteName}</button>
+                {#if site.madeFrom === "patch"}
+                  <button class="plain muted tiny" onclick={() => playView && shell.showInFolder(playView.patch.path)}>Show the game's file</button>
+                {/if}
+              {/if}
             {/if}
           </div>
         </div>

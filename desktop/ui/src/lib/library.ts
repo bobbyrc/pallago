@@ -13,6 +13,8 @@ export const SECTIONS: { id: Section; label: string }[] = [
 
 const romStatus = (g: LibraryGame): Status =>
   g.playReady ? { kind: "ready", text: "Ready" }
+  // finished-rom: the player still makes the ROM on its website; the drawer says where.
+  : g.finishedRom && g.playSupported ? { kind: "needs", text: "Needs ROM" }
   : !g.playSupported ? { kind: "off", text: "Not supported" }
   : !g.checkable ? { kind: "off", text: "ROM can't be checked" }
   : { kind: "needs", text: "Needs ROM" };

@@ -6,6 +6,7 @@
 //! name in wave 2) and render the snapshots that arrive as `Event`s. Every `Err(String)` is one
 //! plain sentence, fit to show the player as is.
 
+use crate::game_files::MadeFrom;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -417,6 +418,35 @@ pub struct PlayView {
     // play:
     /// The player closed RetroArch after the game was linked; Pallago stopped the link.
     pub retroarch_closed: bool,
+    // finished-rom:
+    /// The game's website, when the game is finished there.
+    pub site: Option<SiteStep>,
+}
+
+// finished-rom:
+/// A game finished on its own website: what the checklist and Setup say about it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SiteStep {
+    /// The address the button opens, https only.
+    pub site: String,
+    /// The host, like "finalfantasyrandomizer.com".
+    pub site_name: String,
+    pub made_from: MadeFrom,
+    pub about: String,
+}
+
+// finished-rom:
+/// The two files the website gave back, as `helper/play.py site-files` names them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SiteFiles {
+    /// The player's name in the game, read from the settings file.
+    pub name: String,
+    /// The ROM file's path, as given.
+    pub rom: String,
+    /// The settings file's path, as given.
+    pub settings: String,
 }
 
 // library:
@@ -459,6 +489,9 @@ pub struct LibraryGame {
     // library-frontend:
     /// The console, from the ROM's file ending.
     pub platform: Platform,
+    // finished-rom:
+    /// The game's website, when the game is finished there (then it needs no ROM in the player's folders).
+    pub finished_rom: Option<SiteStep>,
     // smz3:
     /// The ROMs pallago builds this game's ROM from, each found or not; empty for a one-ROM game.
     pub parts: Vec<LibraryPart>,
@@ -757,6 +790,13 @@ pub trait Backend {
     async fn game_set_password(&self, id: String, password: String) -> Result<(), String>;
     /// Keeps a copy of the friend's file for a joined ROM game, then starts it again (`StartFix::ChooseFile`).
     async fn game_add_file(&self, id: String, path: String) -> Result<(), String>;
+    // finished-rom:
+    /// Checks the two files the website gave back for `game` (the ROM and the settings file, in
+    /// either order); refusals in plain words.
+    async fn site_files(&self, game: String, paths: Vec<String>) -> Result<SiteFiles, String>;
+    /// Remembers and starts a game made on its website: the ROM is used as it is, the settings file
+    /// becomes the player's file. `friends` sets it up to play with friends, without starting it.
+    async fn game_new_from_site(&self, game: String, rom: String, settings: String, friends: bool, title: Option<String>) -> Result<SavedGame, String>;
     // friends: a game set up here for friends. State also arrives as `Event::Start` once it starts.
     /// Remembers a new game to play with friends, without starting it. Arguments as `game_new`.
     async fn friends_new(&self, game: String, recipe: Option<String>, name: String, values: Map<String, Value>, title: Option<String>) -> Result<SavedGame, String>;
@@ -1137,6 +1177,9 @@ pub struct StartView {
     // runfix-flow:
     /// Online, set up and the tracker is in the game: `game_launch` starts it. Stays true after launch.
     pub ready: bool,
+    // finished-rom:
+    /// The game's website, when the game is finished there.
+    pub site: Option<SiteStep>,
     // rom-onboarding:
     /// The ROM game's set-up stage while the set-up step runs, else None.
     pub setup: Option<RecipeProgress>,
@@ -1225,6 +1268,7 @@ mod tests {
             friend_files: Vec::new(),
             ready: false,
             setup: None,
+            site: None,
         };
         let value = serde_json::to_value(&view).unwrap();
         assert_eq!(value["setup"], Value::Null);

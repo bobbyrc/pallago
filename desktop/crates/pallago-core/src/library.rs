@@ -5,6 +5,7 @@
 
 use crate::api::{LibraryFile, LibraryGame, LibraryPart, LibraryView, Platform};
 use crate::catalog::{CatalogError, CatalogRun};
+use crate::game_files;
 use crate::play_checklist::supported_game;
 use crate::seams::Os;
 use md5::{Digest, Md5};
@@ -923,14 +924,18 @@ pub fn view(
                 })
                 .collect();
             let play_supported = supported_game(&game.game, os).is_some();
+            // finished-rom: the player makes the ROM on the website, so the game is never Ready here; the
+            // screens start it from `finished_rom` instead.
+            let finished_rom = game_files::site_step(&game.game);
             LibraryGame {
                 name: game.game.clone(),
                 title,
                 description,
                 checkable: !game.hashes.is_empty(),
-                play_ready: rom.is_some() && play_supported,
+                play_ready: play_supported && finished_rom.is_none() && rom.is_some(),
                 play_supported,
                 rom,
+                finished_rom,
                 patch: patches.get(&game.game).filter(|p| exists(p)).cloned(),
                 patch_file_endings: game.patch_file_endings.clone(),
                 // library-frontend:
@@ -1564,6 +1569,33 @@ mod tests {
         assert_eq!(view.unrecognised.len(), UNRECOGNISED_LIMIT);
         assert_eq!(view.unrecognised_count, 150);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_finished_rom_game_is_never_ready_since_its_rom_comes_from_a_website() {
+        let state = LibraryState {
+            games: Some(vec![game("Final Fantasy", ".nes", &[])]),
+            ..Default::default()
+        };
+        let view = view(
+            &state,
+            &BTreeSet::new(),
+            &[],
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            Os::MacOs,
+        );
+        let [fantasy] = &view.games[..] else {
+            panic!("{view:?}")
+        };
+        // finished-rom: the player still makes the ROM on the website, so the Library must not say Ready.
+        assert!(fantasy.play_supported && !fantasy.play_ready);
+        assert_eq!(fantasy.rom, None);
+        assert_eq!(
+            fantasy.finished_rom.as_ref().map(|s| s.site_name.as_str()),
+            Some("finalfantasyrandomizer.com")
+        );
     }
 
     #[test]

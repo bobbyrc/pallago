@@ -2,7 +2,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { invitePaste, soloStart, states } from "./states";
 
-const BANNED = /\b(player files?|yaml|rooms?|slots?|seeds?|patch(es)?|hosts?|hosting)\b/i;
+// finished-rom: ".yaml" as a file extension is allowed: the player looks for that file in their file manager.
+const BANNED = /\b(player files?|(?<!\.)yaml|rooms?|slots?|seeds?|patch(es)?|hosts?|hosting)\b/i;
 
 /**
  * The visible words of the screen: main with every details (open or closed) and menu removed. The Let me choose

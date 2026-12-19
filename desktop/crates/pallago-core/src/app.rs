@@ -12,6 +12,7 @@ use crate::api::{
 use crate::api::RecipeProgress;
 use crate::availability::{AvailabilityService, HelperLaunch, REPLY_DEADLINE};
 use crate::catalog::{self, Catalog, CatalogError, CatalogRun, GameOptions};
+use crate::game_files::{self, MadeFrom};
 use crate::helper::Availability;
 use crate::host::{HostLaunch, HostService};
 use crate::library::{self, LibraryState};
@@ -505,6 +506,20 @@ fn rom_key(info: &OpenPatch) -> String {
     format!("rom.{base}")
 }
 
+// finished-rom: a finished game's checked ROM is remembered under its patch's path.
+fn finished_key(patch: &Path) -> String {
+    format!("finished.{}", patch.to_string_lossy())
+}
+
+/// The key a checked ROM is remembered under: a finished game's own, else `rom_key`.
+fn rom_memory_key(patch: &Path, info: &OpenPatch) -> String {
+    if game_files::site_step(&info.game).is_some() {
+        finished_key(patch)
+    } else {
+        rom_key(info)
+    }
+}
+
 // flows: already in this room as this player (connected or reconnecting), so joining again would only reconnect.
 pub(super) fn in_room_as(store: &Store, address: &str, name: &str) -> bool {
     let state = lock(store);
@@ -754,6 +769,8 @@ impl Inner {
         };
         let checklist = play_checklist(&info, &setup, self.os);
         let can = can_play(&checklist);
+        // finished-rom:
+        let site = game_files::site_step(&info.game);
         Some(PlayView {
             patch: api::PatchInfo {
                 path: path.to_string_lossy().into_owned(),
@@ -766,6 +783,7 @@ impl Inner {
             steps: self.supervisor.step_views(),
             running: self.supervisor.is_running(),
             retroarch_closed: self.supervisor.retroarch_closed(),
+            site,
         })
     }
 
@@ -812,11 +830,17 @@ impl Inner {
         // rom-onboarding: the Library remembers a found ROM under each base MD5 the patch accepts.
         let remembered = {
             let settings = lock(&self.settings);
-            info.base_checksums
-                .iter()
-                .find_map(|md5| settings.roms.get(&format!("rom.{md5}")))
-                .or_else(|| settings.roms.get(&rom_key(&info)))
-                .cloned()
+            match game_files::site_step(&info.game) {
+                // finished-rom: a settings game's file is the ROM itself, which is checked as it is.
+                Some(site) if site.made_from == MadeFrom::Settings => Some(path.clone()),
+                Some(_) => settings.roms.get(&finished_key(Path::new(&path))).cloned(),
+                None => info
+                    .base_checksums
+                    .iter()
+                    .find_map(|md5| settings.roms.get(&format!("rom.{md5}")))
+                    .or_else(|| settings.roms.get(&rom_key(&info)))
+                    .cloned(),
+            }
         };
         // library: the Library's Play button reopens the last patch per game.
         self.update_settings(|settings| {
@@ -944,7 +968,7 @@ impl Inner {
         let (patch, key) = {
             let open = lock(&self.open_patch);
             let Some(open) = open.as_ref() else { return };
-            (open.path.clone(), rom_key(&open.info))
+            (open.path.clone(), rom_memory_key(&open.path, &open.info))
         };
         self.edit_play(|open| open.setup.rom = RomCheck::Checking);
         let mut config = helper.running("play.py");
@@ -1000,6 +1024,12 @@ impl Inner {
     // rom-onboarding:
     /// Where the open patch's patched ROM goes: `Games/<patch name>` in the data folder.
     fn play_output(&self, open: &PlayOpen) -> PathBuf {
+        // finished-rom: the website made the ROM, so the game runs the checked file itself.
+        if game_files::site_step(&open.info.game).is_some()
+            && let RomCheck::Ok(rom) = &open.setup.rom
+        {
+            return rom.clone();
+        }
         let stem = open
             .path
             .file_stem()
@@ -1021,6 +1051,15 @@ impl Inner {
     // rom-onboarding:
     /// Patches the checked ROM into the open patch's output, the same run the supervisor's Patch step makes.
     async fn rom_patch(&self) -> Result<(), String> {
+        // finished-rom: the website made the ROM, so there is nothing to patch.
+        let finished = lock(&self.open_patch)
+            .as_ref()
+            .filter(|open| game_files::site_step(&open.info.game).is_some())
+            .map(|open| open.path.clone());
+        if let Some(patch) = finished {
+            self.edit_open_patch(&patch, |open| open.patched = true);
+            return Ok(());
+        }
         let Some(helper) = self.helper.as_ref() else {
             return Err(NO_HELPER_PATCH.to_string());
         };
@@ -1159,7 +1198,8 @@ impl Inner {
                 password: open.setup.password.clone(),
                 // rom-onboarding:
                 config: None,
-                patched: open.patched,
+                // finished-rom: a finished game's ROM was never patched by pallago.
+                patched: open.patched || game_files::site_step(&open.info.game).is_some(),
                 // own-clients:
                 own_game: supported_game(&open.info.game, self.os)
                     .filter(|g| g.link == Link::Own)
@@ -1725,6 +1765,21 @@ impl Backend for App {
     }
     async fn game_add_file(&self, id: String, path: String) -> Result<(), String> {
         self.flows_game_add_file(id, path).await
+    }
+    // finished-rom:
+    async fn site_files(&self, game: String, paths: Vec<String>) -> Result<api::SiteFiles, String> {
+        self.flows_site_files(game, paths).await
+    }
+    async fn game_new_from_site(
+        &self,
+        game: String,
+        rom: String,
+        settings: String,
+        friends: bool,
+        title: Option<String>,
+    ) -> Result<api::SavedGame, String> {
+        self.flows_game_new_from_site(game, rom, settings, friends, title)
+            .await
     }
     // friends:
     async fn friends_new(
@@ -3316,13 +3371,20 @@ mod tests {
                             (base, json!([base]))
                         };
                         // snes-sni: a .apsm patch is a Super Metroid patch, the rest Pokemon Emerald.
-                        let (game, ending) = if path.ends_with(".apsm") {
-                            ("Super Metroid", ".sfc")
+                        // finished-rom: a .nes file is a Final Fantasy ROM (for "Ash" when its path
+                        // says so), and a .apmq patch is Mystic Quest.
+                        let (game, ending, player) = if path.ends_with(".apsm") {
+                            ("Super Metroid", ".sfc", "Bridge")
+                        } else if path.ends_with(".nes") {
+                            let player = if path.contains("ash") { "Ash" } else { "Bridge" };
+                            ("Final Fantasy", ".nes", player)
+                        } else if path.ends_with(".apmq") {
+                            ("Final Fantasy Mystic Quest", ".sfc", "Bridge")
                         } else {
-                            ("Pokemon Emerald", ".gba")
+                            ("Pokemon Emerald", ".gba", "Bridge")
                         };
                         Some(vec![json!({
-                            "game": game, "player_name": "Bridge", "server": server,
+                            "game": game, "player_name": player, "server": server,
                             "base_checksum": base, "base_checksums": checksums, "result_file_ending": ending,
                         })
                         .to_string()])
@@ -3336,8 +3398,13 @@ mod tests {
                         Some(vec![json!({"ok": true}).to_string()])
                     }
                     // snes-sni: a good SNES ROM is good too.
-                    "rom" if arg(3).ends_with("good.gba") || arg(3).ends_with("good.sfc") => Some(vec![json!({"ok": true}).to_string()]),
+                    "rom" if arg(3).ends_with("good.gba") || arg(3).ends_with("good.sfc") || arg(3).ends_with("good.nes") => Some(vec![json!({"ok": true}).to_string()]),
                     "rom" => Some(vec![json!({"ok": false, "error": "That isn't the right ROM for this patch."}).to_string()]),
+                    // finished-rom: the website's two files, in the order they were given.
+                    "site-files" if [arg(3), arg(4)].iter().any(|p| Path::new(p).file_name().is_some_and(|f| f.to_string_lossy().contains("bad"))) => {
+                        Some(vec![json!({"error": "That isn't a settings file from finalfantasyrandomizer.com."}).to_string()])
+                    }
+                    "site-files" => Some(vec![json!({"ok": true, "name": "Bridge", "rom": arg(3), "settings": arg(4)}).to_string()]),
                     // The game client prints the line that means it linked to the room.
                     "client" => Some(vec!["Running handler for Pokemon Emerald".to_string()]),
                     // snes-sni: the SNI client prints the same line once it has linked.

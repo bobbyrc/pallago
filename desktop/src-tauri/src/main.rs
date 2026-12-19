@@ -627,6 +627,30 @@ async fn game_add_file(app: State<'_, App>, id: String, path: String) -> Result<
     app.game_add_file(id, path).await
 }
 
+// finished-rom: the two files a website made, checked by the helper.
+#[tauri::command]
+async fn site_files(
+    app: State<'_, App>,
+    game: String,
+    paths: Vec<String>,
+) -> Result<pallago_core::api::SiteFiles, String> {
+    app.site_files(game, paths).await
+}
+
+// finished-rom: a game made on its website, from the ROM and the settings file it gave back.
+#[tauri::command]
+async fn game_new_from_site(
+    app: State<'_, App>,
+    game: String,
+    rom: String,
+    settings: String,
+    friends: bool,
+    title: Option<String>,
+) -> Result<SavedGame, String> {
+    app.game_new_from_site(game, rom, settings, friends, title)
+        .await
+}
+
 // friends: a game set up here for friends.
 #[tauri::command]
 async fn friends_new(
@@ -826,6 +850,9 @@ fn main() {
             game_rename,
             game_set_password,
             game_add_file,
+            // finished-rom:
+            site_files,
+            game_new_from_site,
             // runfix-flow:
             game_launch,
             // friends:

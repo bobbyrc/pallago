@@ -2,7 +2,7 @@
 //! `PlayChecklist`): what the game needs, and whether each piece is in place.
 
 use crate::api::{ChecklistItem, ChecklistRow};
-use crate::game_files;
+use crate::game_files::{self, MadeFrom};
 use crate::platform;
 use crate::seams::Os;
 use serde::Deserialize;
@@ -125,10 +125,19 @@ pub fn play_checklist(patch: &PatchInfo, setup: &PlaySetup, os: Os) -> Vec<Check
             "Installed".into()
         },
     });
+    // finished-rom: a game finished on its website names that site, and the file to choose.
+    let finished = game_files::find(&patch.game).and_then(|f| f.finished_rom.as_ref());
     let (done, detail) = match &setup.rom {
         RomCheck::None => (
             false,
-            "Your own copy of the game. pallago asks once and remembers it.".to_string(),
+            match finished {
+                Some(f) if f.made_from == MadeFrom::Settings => format!(
+                    "The {} file the website gave you with your settings file.",
+                    f.rom.extension
+                ),
+                Some(_) => "On the website, choose your own ROM and this game's file, then Generate. Choose the ROM it gives you here.".to_string(),
+                None => "Your own copy of the game. pallago asks once and remembers it.".to_string(),
+            },
         ),
         RomCheck::Checking => (false, "Checking…".to_string()),
         RomCheck::Ok(path) => (
@@ -142,7 +151,10 @@ pub fn play_checklist(patch: &PatchInfo, setup: &PlaySetup, os: Os) -> Vec<Check
     items.push(ChecklistItem {
         row: ChecklistRow::Rom,
         done,
-        title: format!("Your {} ROM", patch.game),
+        title: match game_files::site_step(&patch.game) {
+            Some(site) => format!("Your {} ROM from {}", patch.game, site.site_name),
+            None => format!("Your {} ROM", patch.game),
+        },
         detail,
     });
     items
@@ -610,4 +622,41 @@ The Legend of Zelda | Linux | Some(PlayGame { core_file: "fceumm_libretro.so", c
  | Windows | None
  | Linux | None
 "#;
+
+    // finished-rom: a game finished on its website names the site and the file to choose.
+    #[test]
+    fn finished_rom_row_names_the_site() {
+        let mut patch = PatchInfo {
+            game: "Final Fantasy".into(),
+            player_name: "Bridge".into(),
+            server: "archipelago.gg:38281".into(),
+            base_checksum: String::new(),
+            base_checksums: vec![],
+            result_file_ending: ".nes".into(),
+        };
+        let rom_row = |patch: &PatchInfo| {
+            play_checklist(patch, &PlaySetup::default(), Os::MacOs)
+                .pop()
+                .unwrap()
+        };
+        let item = rom_row(&patch);
+        assert_eq!(
+            item.title,
+            "Your Final Fantasy ROM from finalfantasyrandomizer.com"
+        );
+        assert_eq!(
+            item.detail,
+            "The .nes file the website gave you with your settings file."
+        );
+        patch.game = "Final Fantasy Mystic Quest".into();
+        let item = rom_row(&patch);
+        assert_eq!(
+            item.title,
+            "Your Final Fantasy Mystic Quest ROM from ap.ffmqrando.net"
+        );
+        assert_eq!(
+            item.detail,
+            "On the website, choose your own ROM and this game's file, then Generate. Choose the ROM it gives you here."
+        );
+    }
 }
