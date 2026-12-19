@@ -110,7 +110,8 @@ Rust for the project. On Linux, also install the webkit2gtk and GTK development 
 [`.github/workflows/app.yml`](.github/workflows/app.yml).
 
 ```sh
-mise run setup     # once: clones Archipelago + Universal Tracker into helper/.dev, builds a venv
+mise run setup     # once: clones Archipelago + Universal Tracker into helper/.dev, builds a venv and the
+                   # Secret of Evermore client (the first run takes a few minutes longer: it compiles OpenSSL)
 mise run dev       # the app plus a fresh local Pokémon Emerald room
 mise run test      # everything CI runs
 ```
@@ -125,7 +126,7 @@ becomes the room's server console:
 
 | Task | What it does |
 |---|---|
-| `mise run setup` | Clones Archipelago and Universal Tracker into `helper/.dev` and builds a venv. Once per checkout |
+| `mise run setup` | Clones Archipelago and Universal Tracker into `helper/.dev`, builds a venv and the Secret of Evermore client (a few minutes longer the first time: it compiles OpenSSL). Once per checkout; skipped for the client when `CI` is set |
 | `mise run app` | The app in dev, with the dev helper |
 | `mise run dev` | The app plus a fresh local room on `127.0.0.1:38300` |
 | `mise run room [player]` | Only the local room, on `127.0.0.1:38300` |

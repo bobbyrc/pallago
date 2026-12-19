@@ -272,6 +272,16 @@ class Lupa(unittest.TestCase):
         self.assertEqual(cmds[0][cmds[0].index("--find-links") + 1], self.tmp)
 
 
+class SetupCall(unittest.TestCase):
+    def test_the_runtime_build_leaves_the_dev_client_to_its_own_soeclient_build(self):
+        class Stop(Exception):
+            pass
+        with mock.patch.object(build_runtime.dev, "check_uv"), \
+                mock.patch.object(build_runtime, "run", side_effect=Stop) as run, self.assertRaises(Stop):
+            build_runtime.main()
+        self.assertEqual(run.call_args.args[1:], (build_runtime.ROOT / "helper" / "dev.py", "setup", "--no-native-client"))
+
+
 class Pins(unittest.TestCase):
     def test_every_shipped_target_has_a_checksum(self):
         for os_name in ("darwin", "win32", "linux"):

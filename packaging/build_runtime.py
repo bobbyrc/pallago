@@ -438,7 +438,7 @@ def main() -> int:
         build_soeclient(pins, DEV / "soeclient", cacert)
         return 0
     dev.check_uv(pins)
-    run(sys.executable, ROOT / "helper" / "dev.py", "setup")
+    run(sys.executable, ROOT / "helper" / "dev.py", "setup", "--no-native-client")  # build_soeclient is below
     plan = targets()
 
     for path in [RT, B / "wheels", *(B / t["stage"] for t in plan)]:  # a failed run can leave any of these behind

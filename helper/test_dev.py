@@ -70,6 +70,79 @@ class RuntimeRequirements(unittest.TestCase):
         self.assertRegex(pins["LUPA_SDIST_SHA256"], r"^[0-9a-f]{64}$")
 
 
+class NativeClient(unittest.TestCase):
+    PINS = {k: f"v-{k}" for k in dev.SOECLIENT_PINS}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name) / "soeclient"
+        self.patch = Path(tmp.name) / "soeclient.patch"
+        self.patch.write_bytes(b"patch one")
+        for name, value in (("SOECLIENT_DIR", self.dir), ("SOECLIENT_PATCH", self.patch)):
+            p = mock.patch.object(dev, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("CI", None)
+        self.exe = self.dir / ("soeclient.exe" if os.name == "nt" else "soeclient")
+        self.calls = []
+
+    def fake_run(self, fail=False):
+        def run(cmd, check):
+            self.calls.append(cmd)
+            if fail:
+                raise subprocess.CalledProcessError(1, cmd)
+            self.dir.mkdir(parents=True, exist_ok=True)
+            self.exe.write_text("")
+        return run
+
+    def build(self, pins=None, skip=False, fail=False):
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(err):
+            dev.build_native_client(pins or self.PINS, skip, run=self.fake_run(fail))
+        return out.getvalue(), err.getvalue()
+
+    def test_builds_when_missing_then_skips_while_the_stamp_matches(self):
+        self.build()
+        self.assertEqual(len(self.calls), 1)
+        self.assertTrue(self.calls[0][1].endswith("build_runtime.py") and self.calls[0][2] == "--soeclient-only")
+        self.assertIn("up to date", self.build()[0])
+        self.assertEqual(len(self.calls), 1)
+
+    def test_rebuilds_when_a_pin_or_the_patch_changes_or_the_executable_is_gone(self):
+        self.build()
+        self.build({**self.PINS, "OPENSSL_VERSION": "new"})
+        self.assertEqual(len(self.calls), 2)
+        self.patch.write_bytes(b"patch two")
+        self.build({**self.PINS, "OPENSSL_VERSION": "new"})
+        self.assertEqual(len(self.calls), 3)
+        self.exe.unlink()
+        self.build({**self.PINS, "OPENSSL_VERSION": "new"})
+        self.assertEqual(len(self.calls), 4)
+
+    def test_a_failed_build_warns_leaves_no_stamp_and_does_not_raise(self):
+        _, err = self.build(fail=True)
+        self.assertIn("mise run setup", err)
+        self.assertIn("Only Secret of Evermore", err)
+        self.assertFalse((self.dir / ".built").exists())
+
+    def test_the_flag_and_ci_skip_it_with_a_line_saying_why(self):
+        out, _ = self.build(skip=True)
+        self.assertIn("--no-native-client", out)
+        os.environ["CI"] = "true"
+        out, _ = self.build()
+        self.assertIn("CI is set", out)
+        self.assertEqual(self.calls, [])
+
+    def test_an_empty_ci_does_not_skip(self):
+        os.environ["CI"] = ""
+        self.build()
+        self.assertEqual(len(self.calls), 1)
+
+
 class VenvPython(unittest.TestCase):
     def test_windows_layout(self):
         # PurePosixPath: a real Path would be built as WindowsPath while os.name is patched, and fail on macOS.
