@@ -130,8 +130,12 @@ class Overrides(unittest.TestCase):
         self.assertEqual(igdb.queries, [])
         self.assertEqual(stats.overridden, 1)
 
-    def test_the_bundled_overrides_file_starts_with_smz3_never(self):
-        self.assertEqual(covers.load_overrides(covers.OVERRIDES), {"SMZ3": None})
+    def test_the_bundled_overrides_file_is_smz3_never_and_game_ids(self):
+        overrides = covers.load_overrides(covers.OVERRIDES)
+        self.assertIsNone(overrides["SMZ3"])
+        for name, game_id in overrides.items():
+            if name != "SMZ3":
+                self.assertTrue(isinstance(game_id, int) and game_id > 0, name)
 
 
 class Requests(unittest.TestCase):
