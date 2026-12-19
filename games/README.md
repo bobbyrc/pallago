@@ -25,8 +25,8 @@ and the screens' fake reads them too (`desktop/ui/src/lib/fake/fake.ts`). There 
 Optional keys, only where a game needs them:
 
 - `client` and `ready_line`, both required with `"link": "own"` and allowed only with it.
-  `client` names the start function in `OWN_CLIENTS` in `helper/play.py`; `ready_line` is the start
-  of the line that client logs once it has reached the game.
+  `client` names the game hook `helper/hooks/<client>.py`, whose `start(argv, rom)` function starts the
+  game's own client; `ready_line` is the start of the line that client logs once it has reached the game.
 - `"needs_sni": true`, only with `"link": "own"`, for a game whose own client is a native program
   that talks to the game through SNI (Secret of Evermore). `client` then names the program in the
   runtime (`<runtime>/<client>/<client>`, `.exe` on Windows); the app starts it beside pallago's SNI,
@@ -45,9 +45,9 @@ Optional keys, only where a game needs them:
   player's RetroArch folders. Gauntlet Legends sets `mupen64plus-CountPerOp`, which its own client
   would otherwise set itself.
 - `patch`, for a game whose patch file Archipelago can't patch itself: `{ "handler", "patch_file_ending",
-  "base_checksums", "result_file_ending" }`. `handler` names pallago's patcher in `PATCHERS` in
-  `play.py` (`oot` for Ocarina of Time). The checksums are the base ROMs' MD5s, and the ending is the
-  patched game's.
+  "base_checksums", "result_file_ending" }`. `handler` names the game hook `helper/hooks/<handler>.py`,
+  whose `patch(game, patch_file, rom_bytes, output)` function is pallago's patcher (`oot` for Ocarina
+  of Time). The checksums are the base ROMs' MD5s, and the ending is the patched game's.
 - `connector`, the file name of the Archipelago Lua script (in Archipelago's `data/lua`) that pallago
   runs in its Lua host beside the game's own client. Only with `"link": "own"`.
 - `finished_rom`, for a game whose ROM the player makes on the randomizer's website, not by a patch
@@ -65,11 +65,28 @@ Optional keys, only where a game needs them:
 Both readers refuse an unknown key, an unknown `format`, `link`, `core` or `base`, and a broken
 `parts`.
 
+## Game hooks
+
+A game hook is one module in `helper/hooks/`, named by a game file's `client` or `patch.handler`. Its
+name matches `^[a-z][a-z0-9_]*$`. `helper/play.py` loads it with `play.hook(name)`. Every name is optional:
+
+- `start(argv, rom)`: starts the game's own client.
+- `patch(game, patch_file, rom_bytes, output)`: patches a game Archipelago has no patch handler for.
+- `address(player, address)`: the room address the client connects to, when it differs.
+- `EXTRA_ARGS`: extra arguments for the client.
+- `READY_LINE`: the ready line the hook logs itself; it must equal the file's `ready_line`.
+
+Shared code (`PlayError`, `run_client`, `wait_for_retroarch`, `RETROARCH_COMMANDS`, `SHIM_DIR`) is in
+`helper/hooks/__init__.py`. A hook never imports another hook or `play`, and it keeps its Archipelago
+imports inside its functions.
+
 ## Adding a game
 
 1. Add `games/<id>.json`.
 2. Add `<id>` to `BUNDLED` in `game_files.rs`. A test fails if a file here is missing from it.
-3. For a new core, add it to `CORES`. For `"link": "own"`, add its start function to `OWN_CLIENTS` (not for `needs_sni`).
+3. For a new core, add it to `CORES`. A game with its own client is one data file, one hook file
+   `helper/hooks/<client>.py`, and one line in `BUNDLED`. A test fails if a hook file is named by no
+   data file, or a name has no hook.
 4. Run `mise run test`. The helper tests check the files against the pinned Archipelago: every GBA,
    NES, N64 and SNI game it has must be here or left out with a reason in `helper/test_play.py`.
 

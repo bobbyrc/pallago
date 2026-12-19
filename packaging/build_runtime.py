@@ -4,6 +4,7 @@
   build/runtime/python/        python-build-standalone CPython (macOS universal2, Linux or Windows x86_64)
   build/runtime/Archipelago/   pinned source + worlds/tracker, _speedups built, bytecode precompiled
   build/runtime/helper/*.py    every non-test helper script
+  build/runtime/helper/hooks/*.py  one file per game hook (helper/hooks/)
   build/runtime/bridge/ra_bizhawk_bridge.py
   build/runtime/bridge/ra_mmbn3_shim.py
   build/runtime/bridge/ra_lua_host.py
@@ -420,6 +421,16 @@ def build_speedups(dest: Path) -> None:
             sys.exit("build_runtime: _speedups is not universal2")
 
 
+def copy_helper(root: Path, rt: Path) -> None:
+    """The helper scripts and the game hooks package, beside each other in rt/helper; tests stay out."""
+    (rt / "helper").mkdir()
+    for f in sorted((root / "helper").glob("*.py")):
+        if not f.name.startswith("test_"):
+            shutil.copy(f, rt / "helper")
+    shutil.copytree(root / "helper" / "hooks", rt / "helper" / "hooks",
+                    ignore=shutil.ignore_patterns("__pycache__", "test_*"))
+
+
 def main() -> int:
     pins = dev.read_pins(ROOT / "helper" / "pins.env")
     if sys.argv[1:] == ["--soeclient-only"]:  # evermore: for `mise run dev`, with the dev venv's certifi
@@ -475,10 +486,7 @@ def main() -> int:
     for f in ("_speedups.pyx", "_speedups.pyxbld"):
         remove(ap / f)
 
-    (RT / "helper").mkdir()
-    for f in sorted((ROOT / "helper").glob("*.py")):  # every helper script; tests stay out of the bundle
-        if not f.name.startswith("test_"):
-            shutil.copy(f, RT / "helper")
+    copy_helper(ROOT, RT)
     (RT / "bridge").mkdir()
     shutil.copy(ROOT / "bridge" / "ra_bizhawk_bridge.py", RT / "bridge")  # beside helper/, as HelperConfig expects
     shutil.copy(ROOT / "bridge" / "ra_mmbn3_shim.py", RT / "bridge")

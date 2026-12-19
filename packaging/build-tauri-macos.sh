@@ -10,7 +10,7 @@ cd "$ROOT"
 C=build/runtime/.complete
 rebuild=0
 [ -f "$C" ] || rebuild=1
-for f in helper/pins.env helper/setup-dev.sh helper/*.py bridge/ra_bizhawk_bridge.py bridge/ra_mmbn3_shim.py games/*.json packaging/build-runtime.sh packaging/build_runtime.py packaging/fuse.py packaging/soeclient.patch; do
+for f in helper/pins.env helper/setup-dev.sh helper/*.py helper/hooks/*.py bridge/ra_bizhawk_bridge.py bridge/ra_mmbn3_shim.py games/*.json packaging/build-runtime.sh packaging/build_runtime.py packaging/fuse.py packaging/soeclient.patch; do
   case "${f##*/}" in test_*) continue ;; esac
   [ "$f" -nt "$C" ] && rebuild=1
 done

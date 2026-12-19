@@ -389,5 +389,19 @@ class SoeclientSources(unittest.TestCase):
         self.assertRegex(PINS.get("OPENSSL_SHA256", ""), r"^[0-9a-f]{64}$")
 
 
+class CopyHelper(unittest.TestCase):
+    def test_the_helper_scripts_and_the_game_hooks_are_copied_without_tests_or_bytecode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, rt = Path(tmp) / "repo", Path(tmp) / "rt"
+            for rel in ("helper/play.py", "helper/test_play.py", "helper/hooks/__init__.py", "helper/hooks/oot.py",
+                        "helper/hooks/test_oot.py", "helper/hooks/__pycache__/oot.cpython-313.pyc"):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text("")
+            rt.mkdir()
+            build_runtime.copy_helper(root, rt)
+            got = sorted(str(p.relative_to(rt)).replace("\\", "/") for p in rt.rglob("*") if p.is_file())
+            self.assertEqual(got, ["helper/hooks/__init__.py", "helper/hooks/oot.py", "helper/play.py"])
+
+
 if __name__ == "__main__":
     unittest.main()
