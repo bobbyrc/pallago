@@ -169,8 +169,15 @@ pub struct LuaHost {
 #[serde(deny_unknown_fields)]
 pub struct Ready {
     pub domain: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub pointer: Option<Pointer>,
+}
+
+/// An optional key that, when present, must hold a value: `null` is refused, as `helper/play.py` does.
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
 }
 
 /// A 4-byte big-endian pointer at `at` must lie in `within` (low inclusive, high exclusive); each offset in
@@ -571,6 +578,11 @@ mod tests {
             .unwrap_err();
             assert!(err.contains(why), "{why}: {err}");
         }
+        // As play.py: a pointer is an object or absent, never null.
+        let err =
+            lua_sample(|h| h["ready"] = serde_json::json!({"domain": "RAM", "pointer": null}))
+                .unwrap_err();
+        assert!(err.contains("invalid type: null"), "{err}");
         let removed = lua_sample(|h| {
             h.as_object_mut().unwrap().remove("ready");
         });
