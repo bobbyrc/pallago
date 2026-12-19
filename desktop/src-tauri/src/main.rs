@@ -6,8 +6,8 @@
 )]
 
 use pallago_core::api::{
-    Backend, Event, EventSink, HostRoute, HostView, OptionsLayout, PlayView, PlayerFileDraft,
-    RecentRoom, RoomLookup, SessionView, TrackerFilter,
+    Backend, Cover, Event, EventSink, HostRoute, HostView, OptionsLayout, PlayView,
+    PlayerFileDraft, RecentRoom, RoomLookup, SessionView, TrackerFilter,
 };
 use pallago_core::seams::{HelperConfig, Os};
 // overlay:
@@ -327,7 +327,7 @@ async fn library_rescan(app: State<'_, App>) -> Result<(), String> {
 
 // library-frontend:
 #[tauri::command]
-async fn library_art(app: State<'_, App>, game: String) -> Result<Option<String>, String> {
+async fn library_art(app: State<'_, App>, game: String) -> Result<Option<Cover>, String> {
     Ok(app.library_art(game).await)
 }
 

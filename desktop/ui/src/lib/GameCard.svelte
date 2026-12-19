@@ -1,13 +1,13 @@
 <script lang="ts">
   // library-frontend: one game in the Library grid. Arrow keys move between cards in Library.svelte.
-  import type { Platform } from "./api";
+  import type { Cover, Platform } from "./api";
   import CoverArt from "./CoverArt.svelte";
   import Pill from "./Pill.svelte";
   import type { Status } from "./platforms";
 
   let { name, title, platform, status, load, tabindex, onopen, onkey, el = $bindable() }: {
     name: string; title: string; platform: Platform; status: Status;
-    load: (game: string) => Promise<string | null>;
+    load: (game: string) => Promise<Cover | null>;
     tabindex: number; onopen: () => void; onkey: (e: KeyboardEvent) => void;
     el?: HTMLButtonElement;
   } = $props();

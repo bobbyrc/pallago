@@ -1,7 +1,8 @@
 // library-frontend: covers load once per game per screen visit, and only when a card is on screen.
 import type { Action } from "svelte/action";
-export function artLoader(get: (game: string) => Promise<string | null>) {
-  const memo = new Map<string, Promise<string | null>>();
+import type { Cover } from "./api";
+export function artLoader(get: (game: string) => Promise<Cover | null>) {
+  const memo = new Map<string, Promise<Cover | null>>();
   return (game: string) => {
     let p = memo.get(game);
     if (!p) {

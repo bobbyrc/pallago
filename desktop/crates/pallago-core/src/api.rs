@@ -529,6 +529,17 @@ pub struct LibraryView {
 }
 
 // library-frontend:
+/// A cover and where it came from, for the detail view's credit.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Cover {
+    pub image: String, // a data: URL, as before
+    pub source: CoverSource,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CoverSource { Libretro, Steam, Igdb }
+
 /// The console a game runs on, or PC; picks the Library shelf, the art source and the fallback tile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -684,7 +695,7 @@ pub trait Backend {
     async fn library_rescan(&self);
     // library-frontend:
     /// The cover for a ROM or PC game in the Library, as a data: URL; None shows the fallback tile.
-    async fn library_art(&self, game: String) -> Option<String>;
+    async fn library_art(&self, game: String) -> Option<Cover>;
 
     // community: State also arrives as `Event::Community`.
     /// Starts loading the community list and checking the installed worlds when not done yet.

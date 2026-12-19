@@ -11,7 +11,7 @@ import type {
   // recipes:
   RecipeProgress, RecipeRemoval, RecipeRow, RecipeView,
   // library-frontend:
-  Platform,
+  Cover, CoverSource, Platform,
   // polish:
   Moment,
   // twitch:
@@ -553,11 +553,12 @@ export class Fake {
       // library-frontend: hold=art keeps a cover loading; libraryArtFail has none; other platforms (unless IGDB_COVERS lists them) and SMZ3 have none.
       async libraryArt(game) {
         fake.record("libraryArt", [game]);
-        if (fake.hold === "art") return new Promise<string | null>(() => {});
+        if (fake.hold === "art") return new Promise<Cover | null>(() => {});
         const platform = fake.libraryView.games.find((g) => g.name === game)?.platform ?? (game === "Stardew Valley" ? "pc" : "other");
         const style = ART[platform] ?? (IGDB_COVERS.has(game) ? IGDB_STYLE : undefined);
         if (fake.scenario === "libraryArtFail" || game === "SMZ3" || !style) return null;
-        return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(coverSvg(game, style));
+        const source: CoverSource = style === IGDB_STYLE ? "igdb" : platform === "pc" ? "steam" : "libretro";
+        return { image: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(coverSvg(game, style)), source };
       },
       // community: the list loads in one step (hold=list keeps it loading); an install takes one (hold=install).
       async community() {
