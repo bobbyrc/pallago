@@ -25,23 +25,23 @@ A <rom> is the game file itself or a .zip holding exactly one game file.
 Every failure prints {"error": "<plain words>"} as the last line of stdout and exits 1.
 """
 
-import asyncio
 import functools
 import glob
 import hashlib
+import importlib
 import json
 import logging
 import os
-import socket
 import re
 import sys
 import tempfile
 import threading
-import time
 import urllib.parse
 import zipfile
 
 import yaml
+
+from hooks import PlayError, SHIM_DIR
 
 SNI_ADDRESS = "ws://127.0.0.1:23074"  # pallago's own SNI, started bound to loopback
 
@@ -55,10 +55,6 @@ ROM_LIMIT = 16 * 1024 * 1024
 ANY_ROM_LIMIT = 64 * 1024 * 1024  # read_rom serves every game: GBA ROMs reach 32 MiB, N64 64 MiB
 PATCH_ENTRY_LIMIT = 64 * 1024  # a patch's small YAML entry, such as Mystic Quest's setup.yaml
 SETTINGS_LIMIT = 1024 * 1024  # the website's settings file is untrusted input; real ones are far smaller
-
-
-class PlayError(Exception):
-    """A failure the player can act on; its message is shown as is."""
 
 
 def game_file_problem(game) -> str | None:
@@ -88,7 +84,7 @@ def game_file_problem(game) -> str | None:
         patch = game["patch"]
         if not isinstance(patch, dict) or set(patch) != {"handler", "patch_file_ending", "base_checksums", "result_file_ending"}:
             return 'patch must be {"handler", "patch_file_ending", "base_checksums", "result_file_ending"}'
-        if patch["handler"] not in PATCHERS:
+        if not hasattr(hook(patch["handler"]), "patch"):
             return f"unknown patch handler {patch['handler']!r}"
         if not all(isinstance(patch[key], str) and patch[key].startswith(".")
                    for key in ("patch_file_ending", "result_file_ending")):
@@ -146,6 +142,21 @@ def rom_games(folder: str = GAMES_DIR) -> dict[str, dict]:
     if not games:
         raise ValueError(f"no game files in {folder}")
     return games
+
+
+HOOK_NAME = re.compile(r"[a-z][a-z0-9_]*")
+
+
+def hook(name):
+    """The module helper/hooks/<name>.py named by a games/ file's "client" or "patch.handler", or None if there is none."""
+    if not isinstance(name, str) or not HOOK_NAME.fullmatch(name):
+        return None
+    try:
+        return importlib.import_module("hooks." + name)
+    except ModuleNotFoundError as e:
+        if e.name != "hooks." + name:
+            raise  # a hook whose own import fails is a broken install, not a missing hook
+        return None
 
 
 def parts() -> dict[str, tuple[str, list[tuple[str, str, str]]]]:
@@ -360,45 +371,12 @@ def restore_rom_file(group, previous) -> None:
         vars(group)["rom_file"] = previous
 
 
-def patch_oot(game: str, patch_file: str, rom_bytes: bytes, output: str) -> None:
-    """Patches Ocarina of Time with Archipelago's own patch code. Archipelago registers no patch handler for its .apz5."""
-    import n64_decompress
-    from worlds.oot.N64Patch import apply_patch_file
-    from worlds.oot.Rom import Rom
-    try:
-        data = n64_decompress.decompress(rom_bytes)
-    except ValueError as e:
-        raise PlayError(f"That ROM isn't the version {game} needs.") from e
-    with zipfile.ZipFile(patch_file) as z:
-        members = [n for n in z.namelist() if n.endswith(".zpf")]
-    if not members:
-        raise PlayError(f"This patch file doesn't hold a {game} patch.")
-    # shortcut: the patched ROM stays decompressed (64 MiB); Archipelago recompresses with a native x86_64-only program. Upgrade if a core refuses it.
-    with tempfile.TemporaryDirectory(prefix="pallago-oot-") as tmp:
-        base = os.path.join(tmp, "base.z64")
-        with open(base, "wb") as f:
-            f.write(data)
-        # force_use: read exactly this file, not Archipelago's cached ZOOTDEC.z64 (the size is already 64 MiB, so no decompression).
-        rom = Rom(base, force_use=True)
-        apply_patch_file(rom, patch_file, sub_file=members[0])
-        os.makedirs(os.path.dirname(output) or ".", exist_ok=True)
-        try:
-            rom.write_to_file(output + ".tmp")
-            os.replace(output + ".tmp", output)
-        finally:
-            if os.path.exists(output + ".tmp"):
-                os.remove(output + ".tmp")
-
-
-PATCHERS = {"oot": patch_oot}
-
-
 def patch(patch_file: str, rom: str, output: str) -> None:
     manifest = read_manifest(patch_file)
     rom_bytes = read_rom(manifest, rom, patch_file)
     use_user_dir()
     if patcher := rom_games().get(manifest["game"], {}).get("patch"):
-        PATCHERS[patcher["handler"]](manifest["game"], patch_file, rom_bytes, output)
+        hook(patcher["handler"]).patch(manifest["game"], patch_file, rom_bytes, output)
         return
     import worlds  # registers every world's patch handler
     from worlds.Files import AutoPatchRegister
@@ -527,21 +505,12 @@ def client(address: str) -> None:
     launch(*client_args(address, dict(os.environ)))
 
 
-def gauntlet_address(player: str, address: str) -> str:
-    """The room address with the slot name in front of the host, where CommonClient reads it from a connect URL."""
-    name = urllib.parse.quote(player, safe="")
-    scheme, sep, rest = address.partition("://")
-    return f"{scheme}://{name}@{rest}" if sep else f"{name}@{address}"
-
-
 def own_args(game: str, address: str, player: str, environ: dict[str, str]) -> list[str]:
     """The arguments for the game's client launch(). The room's password comes from the environment, as in client_args."""
-    client = rom_games()[game]["client"]
-    if client == "gauntlet":
-        address = gauntlet_address(player, address)
-    args = ["--nogui", "--connect", address]
-    if client == "ladx":
-        args.append("--no-magpie")  # Magpie listens on every interface; pallago keeps listeners on 127.0.0.1
+    client = hook(rom_games()[game]["client"])
+    if hasattr(client, "address"):
+        address = client.address(player, address)
+    args = ["--nogui", "--connect", address, *getattr(client, "EXTRA_ARGS", [])]
     if password := environ.get("PALLAGO_ROOM_PASSWORD"):
         args += ["--password", password]
     return args
@@ -570,123 +539,6 @@ class LinkMarker(logging.Handler):
             print(f"Running handler for {self.game}", file=self.stream, flush=True)
 
 
-def start_ladx(argv: list[str], rom: str) -> None:
-    from worlds.ladx.LinksAwakeningClient import launch
-    launch(*argv)
-
-
-GAUNTLET_LINE = "pallago: the game is running in RetroArch"  # games/gauntlet-legends.json's ready_line
-
-
-def mark_gauntlet_running(socket_class) -> None:
-    # The client's own "Connected to Retroarch" also follows a CONTENTLESS reply, so mark the game being loaded instead.
-    status = socket_class.status
-    marked = False
-
-    async def tapped(self):
-        nonlocal marked
-        reply = await status(self)
-        if not marked and reply and ("GET_STATUS PLAYING" in reply or "GET_STATUS PAUSED" in reply):
-            marked = True
-            logging.getLogger("Client").info(GAUNTLET_LINE)
-        return reply
-
-    socket_class.status = tapped
-
-
-def start_gauntlet(argv: list[str], rom: str) -> None:
-    from worlds.gl.GauntletLegendsClient import RetroSocket, launch
-    mark_gauntlet_running(RetroSocket)
-    launch(*argv)
-
-
-SHIM_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bridge")
-
-
-def serve_shim(shim, rom: str) -> None:
-    try:
-        asyncio.run(shim.serve(rom))
-    except Exception as e:
-        print(json.dumps({"error": f"pallago couldn't start the link to MegaMan Battle Network 3: {e}"}), flush=True)
-        os._exit(1)  # the app sees the client stop, and the shim dies with it
-
-
-def start_mmbn3(argv: list[str], rom: str) -> None:
-    # Mirrors MMBN3Client.py's __main__, minus its base-ROM check and patching, which pallago already did.
-    sys.path.insert(0, SHIM_DIR)
-    import ra_mmbn3_shim
-    threading.Thread(target=serve_shim, args=(ra_mmbn3_shim, rom), daemon=True).start()
-    import Utils
-    Utils.init_logging("MMBN3Client")
-    from CommonClient import get_base_parser, server_loop
-    from MMBN3Client import MMBN3Context, gba_sync_task
-
-    async def main() -> None:
-        args = get_base_parser().parse_args(argv)
-        ctx = MMBN3Context(args.connect, args.password)
-        ctx.server_task = asyncio.create_task(server_loop(ctx), name="Server Loop")
-        ctx.run_cli()
-        ctx.gba_sync_task = asyncio.create_task(gba_sync_task(ctx), name="GBA Sync")
-        await ctx.exit_event.wait()
-        ctx.server_address = None
-        await ctx.shutdown()
-        if ctx.gba_sync_task:
-            await ctx.gba_sync_task
-
-    asyncio.run(main())
-
-
-RETROARCH_COMMANDS = ("127.0.0.1", 55355)  # pallago's RetroArch command port, NETWORK_CONFIG in play_supervisor.rs
-
-
-def wait_for_retroarch(address: tuple[str, int]) -> None:
-    """Returns once RetroArch answers on its command port. A plain socket on purpose: the Windows bug the Zillion
-    client waits out (python/cpython#91227) breaks asyncio's UDP transport, not this."""
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        s.settimeout(1)
-        while True:
-            try:
-                s.sendto(b"VERSION", address)
-                s.recvfrom(64)
-                return
-            except OSError:  # nothing listening yet (Windows reports that as a reset) or no answer in time
-                time.sleep(0.5)
-
-
-def send_sms(ctx, loop, address: tuple[str, int]) -> None:
-    """Types the Zillion client's /sms command for the player, once RetroArch answers."""
-    wait_for_retroarch(address)
-    loop.call_soon_threadsafe(ctx.command_processor(ctx), "/sms")
-
-
-def start_zillion(argv: list[str], rom: str) -> None:
-    # Mirrors worlds/zillion/client.py's main(), minus its patching (pallago already patched) and its print of the
-    # arguments, which hold the room's password.
-    import colorama
-    import Utils
-    Utils.init_logging("ZillionClient")
-    from CommonClient import get_base_parser, server_loop
-    from worlds.zillion.client import ZillionContext, zillion_sync_task
-
-    async def main() -> None:
-        args = get_base_parser().parse_args(argv)
-        ctx = ZillionContext(args.connect, args.password)
-        # The client waits for /sms only on Windows; every OS waits here, and pallago sends it once RetroArch answers.
-        ctx.look_for_retroarch.clear()
-        threading.Thread(target=send_sms, args=(ctx, asyncio.get_running_loop(), RETROARCH_COMMANDS),
-                         daemon=True).start()
-        ctx.server_task = asyncio.create_task(server_loop(ctx), name="ServerLoop")
-        ctx.run_cli()
-        sync_task = asyncio.create_task(zillion_sync_task(ctx))
-        await ctx.exit_event.wait()
-        ctx.server_address = None
-        await sync_task
-        await ctx.shutdown()
-
-    colorama.just_fix_windows_console()
-    asyncio.run(main())
-
-
 def serve_lua_host(host, game: str, connector: str, lua_dir: str, rom: str, listening) -> None:
     try:
         host.serve(connector, lua_dir, rom, listening=listening)
@@ -710,59 +562,16 @@ def start_lua_host(game: str, connector: str, rom: str) -> None:
     listening.wait()  # the client starts after this: its first refused connect would stop it for good
 
 
-def run_client(argv: list[str], log_name: str, module: str, context: str, sync: str) -> None:
-    # Mirrors the __main__ block of Archipelago's client module, minus its GUI and its patch and launch steps.
-    import importlib
-    import Utils
-    Utils.init_logging(log_name)
-    from CommonClient import get_base_parser, server_loop
-    client = importlib.import_module(module)
-
-    async def main() -> None:
-        args = get_base_parser().parse_args(argv)
-        ctx = getattr(client, context)(args.connect, args.password)
-        ctx.server_task = asyncio.create_task(server_loop(ctx), name="Server Loop")
-        ctx.run_cli()
-        sync_task = f"{sync}_sync_task"  # the client's own attribute name, as its __main__ block sets it
-        setattr(ctx, sync_task, asyncio.create_task(getattr(client, sync_task)(ctx), name="Sync"))
-        await ctx.exit_event.wait()
-        ctx.server_address = None
-        await ctx.shutdown()
-        if task := getattr(ctx, sync_task):
-            await task
-
-    asyncio.run(main())
-
-
-def start_oot(argv: list[str], rom: str) -> None:
-    run_client(argv, "OoTClient", "OoTClient", "OoTContext", "n64")
-
-
-def start_tloz(argv: list[str], rom: str) -> None:
-    import Zelda1Client
-    from settings import get_settings
-    Zelda1Client.DISPLAY_MSGS = get_settings()["tloz_options"]["display_msgs"]  # set in Zelda1Client's __main__ block
-    run_client(argv, "ZeldaClient", "Zelda1Client", "ZeldaContext", "nes")
-
-
-# own-clients: how to start each game's own client, by the "client" id in its games/ file.
-OWN_CLIENTS = {
-    "ladx": start_ladx,
-    "gauntlet": start_gauntlet,
-    "mmbn3": start_mmbn3,
-    "zillion": start_zillion,
-    "oot": start_oot,
-    "tloz": start_tloz,
-}
-
-
 def own(game: str, address: str, player: str, rom: str) -> None:
     spec = rom_games().get(game, {})
     if spec.get("link") != "own":
         raise PlayError(f"pallago can't start {game} yet.")
     if spec.get("needs_sni"):  # evermore: a native client the app starts itself, beside SNI
         raise PlayError(f"{game}'s client is started by the app, not by play.py.")
-    marker, start = spec["ready_line"], OWN_CLIENTS[spec["client"]]
+    client = hook(spec["client"])
+    if not hasattr(client, "start"):
+        raise PlayError(f"pallago can't start {game} yet.")
+    marker = spec["ready_line"]
     sys.argv = [sys.argv[0], "--nogui"]  # Utils reads --nogui from argv when first imported
     use_user_dir()
     # Archipelago's clients log to the "Client" logger. Utils.init_logging clears only the root handlers, so this one survives.
@@ -771,7 +580,7 @@ def own(game: str, address: str, player: str, rom: str) -> None:
     client_log.addHandler(LinkMarker(game, marker, sys.stdout))
     if connector := spec.get("connector"):
         start_lua_host(game, connector, rom)
-    start(own_args(game, address, player, dict(os.environ)), rom)
+    client.start(own_args(game, address, player, dict(os.environ)), rom)
 
 
 def announce_handlers() -> None:

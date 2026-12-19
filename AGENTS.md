@@ -50,6 +50,8 @@ re-litigate one.
   has the format and how to add one. `game_files.rs` bundles them (`BUNDLED`) and holds the cores
   (`CORES`); `helper/play.py` reads the same files from `games/` beside `helper/`, which
   `packaging/build_runtime.py` copies into the runtime; the screens' fake imports them too.
+  `helper/hooks/<name>.py` holds one game's own client start or patcher, loaded by `play.py` by the `client`
+  or `patch.handler` name in its `games/` file.
 
 ## Behaviour that is easy to break
 

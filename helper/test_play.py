@@ -1,3 +1,4 @@
+import ast
 import asyncio
 import contextlib
 import copy
@@ -18,6 +19,12 @@ import zipfile
 from unittest import mock
 
 import play
+import hooks
+import hooks.gauntlet
+import hooks.mmbn3
+import hooks.oot
+import hooks.tloz
+import hooks.zillion
 
 HELPER = os.path.dirname(os.path.abspath(__file__))
 ARCHIPELAGO = os.path.join(HELPER, ".dev", "Archipelago")  # made by `mise run setup`
@@ -630,16 +637,53 @@ class GameFilesTest(unittest.TestCase):
                     play.rom_games.__wrapped__(self.write(d, bad))
                 self.assertIn(problem, str(caught.exception))
 
-    def test_every_client_id_names_a_start_function(self):
-        # evermore: a needs_sni game's client is a native program the app starts, not a play.py function.
+    def test_every_client_and_patch_handler_names_a_hook_module(self):
+        # evermore: a needs_sni game's client is a native program the app starts, not a hook.
         clients = {game["client"] for game in play.rom_games().values() if "client" in game and not game.get("needs_sni")}
-        self.assertEqual(clients, set(play.OWN_CLIENTS))
-        for start in play.OWN_CLIENTS.values():
-            self.assertEqual(list(inspect.signature(start).parameters), ["argv", "rom"])
+        handlers = {game["patch"]["handler"] for game in play.rom_games().values() if "patch" in game}
+        for name in clients:
+            with self.subTest(client=name):
+                self.assertEqual(list(inspect.signature(play.hook(name).start).parameters), ["argv", "rom"])
+        for name in handlers:
+            with self.subTest(handler=name):
+                self.assertEqual(list(inspect.signature(play.hook(name).patch).parameters),
+                                 ["game", "patch_file", "rom_bytes", "output"])
+        modules = {f[:-3] for f in os.listdir(os.path.join(HELPER, "hooks")) if f.endswith(".py") and f != "__init__.py"}
+        self.assertEqual(modules, clients | handlers)
 
     def test_gauntlets_ready_line_is_the_one_play_py_logs(self):
-        (gauntlet,) = [g for g in play.rom_games().values() if g.get("client") == "gauntlet"]
-        self.assertEqual(gauntlet["ready_line"], play.GAUNTLET_LINE)
+        checked = []
+        for game in play.rom_games().values():
+            hook = play.hook(game.get("client"))
+            if hasattr(hook, "READY_LINE"):
+                checked.append(game["game"])
+                self.assertEqual(game["ready_line"], hook.READY_LINE)
+        self.assertTrue(checked)
+
+    def test_hook_refuses_a_bad_name_without_importing(self):
+        with mock.patch("play.importlib.import_module", side_effect=AssertionError("imported")):
+            for name in ["", "Oot", "../x", "os.path", "a-b", "_x", 3, None]:
+                with self.subTest(name=name):
+                    self.assertIsNone(play.hook(name))
+        self.assertIsNone(play.hook("nosuchhook"))
+
+    def test_play_py_names_no_hook_module(self):
+        # The games' own code lives in helper/hooks/ and play.py finds it by the name in games/, never by its own text.
+        hook_names = [f[:-3] for f in os.listdir(os.path.join(HELPER, "hooks")) if f.endswith(".py") and f != "__init__.py"]
+
+        def is_docstring(stmt) -> bool:
+            return isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str)
+
+        with open(os.path.join(HELPER, "play.py"), encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body \
+                    and is_docstring(node.body[0]):
+                node.body = node.body[1:]
+        code = ast.unparse(tree)  # comments are gone too
+        for name in hook_names:
+            with self.subTest(name=name):
+                self.assertIsNone(re.search(rf"\b{name}\b", code, re.I), name)
 
     def test_only_a_plain_file_name_names_the_temp_base(self):
         self.assertEqual(play.plain_file_name("Zillion (UE) [!].sms", ".sms"), "Zillion (UE) [!].sms")
@@ -723,7 +767,7 @@ class OcarinaPatchTest(unittest.TestCase):
         with mock.patch.dict(sys.modules, {"n64_decompress": fake}), \
                 mock.patch("worlds.oot.Rom.Rom", return_value=rom), mock.patch("worlds.oot.N64Patch.apply_patch_file"):
             with self.assertRaises(OSError):
-                play.patch_oot("Ocarina of Time", self.apz5(), b"rom", output)
+                hooks.oot.patch("Ocarina of Time", self.apz5(), b"rom", output)
         self.assertEqual(os.listdir(self.tmp.name), ["AP_1_P1_Bridge.apz5"])
 
     def test_games_file_patch_ending_is_the_one_archipelago_uses(self):
@@ -781,12 +825,19 @@ class OwnClientTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(json.loads(out.getvalue())["error"], "pallago can't start Pokemon Emerald yet.")
 
+    def test_a_game_whose_client_has_no_hook_is_refused(self):
+        out = io.StringIO()
+        with mock.patch("play.hook", return_value=None), contextlib.redirect_stdout(out):
+            code = play.main(["own", "Ocarina of Time", "host:38281", "Bridge", "rom.z64"])
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(out.getvalue())["error"], "pallago can't start Ocarina of Time yet.")
+
     def test_gauntlet_address_carries_the_slot_name(self):
-        self.assertEqual(play.gauntlet_address("Name", "host:38281"), "Name@host:38281")
-        self.assertEqual(play.gauntlet_address("Name", "wss://archipelago.gg:1234"), "wss://Name@archipelago.gg:1234")
+        self.assertEqual(hooks.gauntlet.address("Name", "host:38281"), "Name@host:38281")
+        self.assertEqual(hooks.gauntlet.address("Name", "wss://archipelago.gg:1234"), "wss://Name@archipelago.gg:1234")
 
     def test_gauntlet_address_quotes_the_slot_name(self):
-        self.assertEqual(play.gauntlet_address("Zoë Bob@x", "host:1"), "Zo%C3%AB%20Bob%40x@host:1")
+        self.assertEqual(hooks.gauntlet.address("Zoë Bob@x", "host:1"), "Zo%C3%AB%20Bob%40x@host:1")
 
     def test_ladx_args_take_the_password_from_the_environment(self):
         address = "archipelago.gg:38281"
@@ -834,7 +885,7 @@ class OwnClientTest(unittest.TestCase):
             def call_soon_threadsafe(self, callback, *args):
                 callback(*args)
 
-        play.send_sms(Context(), Loop(), retroarch.getsockname())
+        hooks.zillion.send_sms(Context(), Loop(), retroarch.getsockname())
         self.assertEqual(commands, [("/sms", [b"VERSION", b"VERSION"])])
 
     def test_zillion_start_waits_for_sms_on_every_os(self):
@@ -872,9 +923,9 @@ class OwnClientTest(unittest.TestCase):
         common = mock.Mock(server_loop=server_loop, get_base_parser=self.base_parser)
         modules = {"worlds": mock.Mock(), "worlds.zillion": mock.Mock(client=client), "worlds.zillion.client": client,
                    "CommonClient": common, "Utils": mock.Mock()}
-        with mock.patch.dict(sys.modules, modules), mock.patch("play.wait_for_retroarch") as wait:
-            play.start_zillion(["--nogui", "--connect", "host:1", "--password", "pw"], "game.sms")
-        wait.assert_called_once_with(play.RETROARCH_COMMANDS)
+        with mock.patch.dict(sys.modules, modules), mock.patch("hooks.zillion.wait_for_retroarch") as wait:
+            hooks.zillion.start(["--nogui", "--connect", "host:1", "--password", "pw"], "game.sms")
+        wait.assert_called_once_with(hooks.RETROARCH_COMMANDS)
         self.assertEqual(events, [("context", "host:1", "pw"), "cli", ("/sms", False), "looking", "shutdown"])
 
     @staticmethod
@@ -932,10 +983,10 @@ class OwnClientTest(unittest.TestCase):
         client_log.addHandler(handler)
         client_log.setLevel(logging.INFO)
         self.addCleanup(client_log.removeHandler, handler)
-        play.mark_gauntlet_running(Socket)
+        hooks.gauntlet.mark_gauntlet_running(Socket)
         for _ in range(3):
             asyncio.run(Socket().status())
-        self.assertEqual(events, ["GET_STATUS CONTENTLESS", "GET_STATUS PLAYING nintendo_64,x,crc32=1", play.GAUNTLET_LINE,
+        self.assertEqual(events, ["GET_STATUS CONTENTLESS", "GET_STATUS PLAYING nintendo_64,x,crc32=1", hooks.gauntlet.READY_LINE,
                                   "GET_STATUS PLAYING nintendo_64,x,crc32=1"])
 
     def test_a_connector_starts_the_lua_host_beside_the_client(self):
@@ -946,7 +997,7 @@ class OwnClientTest(unittest.TestCase):
         start = mock.Mock()
         lua_dir = os.path.join(os.path.dirname(os.path.abspath(Utils.__file__)), "data", "lua")
         with mock.patch.dict(sys.modules, {"ra_lua_host": host}), mock.patch("sys.path", list(sys.path)), \
-                mock.patch("sys.argv", list(sys.argv)), mock.patch.dict(play.OWN_CLIENTS, {"oot": start}), \
+                mock.patch("sys.argv", list(sys.argv)), mock.patch("hooks.oot.start", start), \
                 mock.patch("play.threading.Thread") as thread, mock.patch("play.threading.Event") as event, \
                 mock.patch.object(logging.getLogger("Client"), "handlers", []):
             event.return_value.wait.side_effect = lambda: start.assert_not_called()
@@ -973,8 +1024,8 @@ class OwnClientTest(unittest.TestCase):
         exit_.assert_called_once_with(1)
 
     def test_oot_and_tloz_have_their_own_clients(self):
-        self.assertIs(play.OWN_CLIENTS["oot"], play.start_oot)
-        self.assertIs(play.OWN_CLIENTS["tloz"], play.start_tloz)
+        self.assertIs(play.hook("oot").start, hooks.oot.start)
+        self.assertIs(play.hook("tloz").start, hooks.tloz.start)
 
     def test_shim_failure_prints_one_line_and_exits(self):
         class Shim:
@@ -983,8 +1034,8 @@ class OwnClientTest(unittest.TestCase):
                 raise OSError("port in use")
 
         out = io.StringIO()
-        with mock.patch("play.os._exit") as exit_, contextlib.redirect_stdout(out):
-            play.serve_shim(Shim, "rom.gba")
+        with mock.patch("hooks.mmbn3.os._exit") as exit_, contextlib.redirect_stdout(out):
+            hooks.mmbn3.serve_shim(Shim, "rom.gba")
         self.assertEqual(out.getvalue(),
                          json.dumps({"error": "pallago couldn't start the link to MegaMan Battle Network 3: port in use"}) + "\n")
         exit_.assert_called_once_with(1)

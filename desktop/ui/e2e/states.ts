@@ -280,6 +280,8 @@ export const states: State[] = [
       const dialog = p.getByRole("dialog", { name: "Hollow Knight" });
       await expect(dialog.getByText(/pallago can't set this game up yet/)).toBeVisible();
       await expect(dialog.getByRole("button", { name: "Play by myself" })).toHaveCount(0);
+      // libraryArt's source: Hollow Knight's cover comes from the IGDB list, so its credit says so.
+      await expect(dialog.getByText("Cover: IGDB")).toBeVisible();
     } },
   { name: "library-other-games", query: "screen=home&scenario=libraryMixed",
     reach: async (p) => {

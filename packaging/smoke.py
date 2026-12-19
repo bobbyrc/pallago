@@ -75,6 +75,29 @@ def main() -> None:
     if r.returncode or r.stdout.strip() != str(len(list((res / "games").glob("*.json")))):
         fail(f"play.py did not read the game files in {res / 'games'}: {r.stdout[:200]}", r.stderr)
 
+    # rom-games: every game's own client and patch handler has a hook module in helper/hooks/ that imports.
+    hook_check = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import play
+pairs = []
+for g in play.rom_games().values():
+    if g.get("link") == "own" and not g.get("needs_sni"):
+        pairs.append((g["client"], "start"))
+    if "patch" in g:
+        pairs.append((g["patch"]["handler"], "patch"))
+missing = sorted(f"{n}.{fn}" for n, fn in pairs if not hasattr(play.hook(n), fn))
+if missing:
+    print("missing: " + " ".join(missing))
+    sys.exit(1)
+print(len({n for n, _ in pairs}))
+"""
+    r = subprocess.run([*cmd, "-c", hook_check, str(res / "helper")], env=env, cwd=user_dir,
+                       capture_output=True, text=True)
+    if r.returncode:
+        fail(f"game hooks did not import: {r.stdout[:500]}", r.stderr)
+    print(f"game hooks: {r.stdout.strip()} hook modules import")
+
     r = subprocess.run([*cmd, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import ra_bizhawk_bridge",
                         str(res / "bridge")], env=env, cwd=user_dir, capture_output=True, text=True)
     if r.returncode:

@@ -1468,7 +1468,7 @@ impl Backend for App {
     }
 
     // library-frontend:
-    async fn library_art(&self, game: String) -> Option<String> {
+    async fn library_art(&self, game: String) -> Option<api::Cover> {
         // The IGDB list is tried after the game's own source, and a fresh copy is fetched in the
         // background, so a cover never waits for it.
         if self.inner.covers.first_refresh() {
@@ -1481,16 +1481,19 @@ impl Backend for App {
             });
         }
         let _permit = self.inner.art_slots.acquire().await.ok()?;
-        for url in [
+        for (url, source) in [
             self.inner.library_art_url(&game),
-            self.inner.covers.url(&game),
+            self.inner
+                .covers
+                .url(&game)
+                .map(|u| (u, api::CoverSource::Igdb)),
         ]
         .into_iter()
         .flatten()
         {
             let dir = self.inner.data_dir.join("art");
-            if let Some(cover) = crate::library_art::art(&*self.inner.art_fetch, &dir, &url).await {
-                return Some(cover);
+            if let Some(image) = crate::library_art::art(&*self.inner.art_fetch, &dir, &url).await {
+                return Some(api::Cover { image, source });
             }
         }
         None
@@ -2219,7 +2222,7 @@ impl Inner {
     // library-frontend:
     /// The cover's own source: a game in the scanned list is a ROM game; any other game comes from its
     /// bundled recipe's Steam app. A game with neither (a community game, say) has none here.
-    fn library_art_url(&self, game: &str) -> Option<String> {
+    fn library_art_url(&self, game: &str) -> Option<(String, api::CoverSource)> {
         let platform = lock(&self.library)
             .games
             .iter()
@@ -2227,14 +2230,22 @@ impl Inner {
             .find(|g| g.game == game)
             .map(|g| library::platform_of(&g.rom_file_ending));
         match platform {
-            Some(platform) => crate::library_art::rom_art_url(game, platform),
+            Some(platform) => {
+                let url = crate::library_art::rom_art_url(game, platform)?;
+                Some((url, api::CoverSource::Libretro))
+            }
             None => self
                 .recipe_texts
                 .iter()
                 .filter_map(|text| crate::recipe::parse(text, self.os).ok())
                 .find(|recipe| recipe.game == game)?
                 .steam_app
-                .map(crate::library_art::steam_art_url),
+                .map(|app| {
+                    (
+                        crate::library_art::steam_art_url(app),
+                        api::CoverSource::Steam,
+                    )
+                }),
         }
     }
 }
@@ -4550,7 +4561,8 @@ mod tests {
         let url = crate::library_art::igdb_cover_url("co1abc").unwrap();
         parts.fetch.answer(&url, 200, JPEG.to_vec());
         let cover = app.library_art("Hades II".into()).await.unwrap();
-        assert!(cover.starts_with("data:image/jpeg;base64,"));
+        assert!(cover.image.starts_with("data:image/jpeg;base64,"));
+        assert_eq!(cover.source, crate::api::CoverSource::Igdb);
         assert_eq!(parts.fetch.asked(), vec![url]);
         assert_eq!(app.library_art("Not Listed".into()).await, None);
         assert_eq!(
@@ -4570,7 +4582,8 @@ mod tests {
         let (dir, parts, app) = igdb_app("library-art-order-steam", Some(list));
         parts.fetch.answer(&steam, 200, JPEG.to_vec());
         parts.fetch.answer(&igdb, 200, JPEG.to_vec());
-        assert!(app.library_art("Stardew Valley".into()).await.is_some());
+        let cover = app.library_art("Stardew Valley".into()).await.unwrap();
+        assert_eq!(cover.source, crate::api::CoverSource::Steam);
         assert_eq!(
             parts.fetch.asked(),
             vec![steam.clone()],
@@ -4580,7 +4593,8 @@ mod tests {
 
         let (dir, parts, app) = igdb_app("library-art-order-igdb", Some(list));
         parts.fetch.answer(&igdb, 200, JPEG.to_vec());
-        assert!(app.library_art("Stardew Valley".into()).await.is_some());
+        let cover = app.library_art("Stardew Valley".into()).await.unwrap();
+        assert_eq!(cover.source, crate::api::CoverSource::Igdb);
         assert_eq!(
             parts.fetch.asked(),
             vec![steam, igdb],

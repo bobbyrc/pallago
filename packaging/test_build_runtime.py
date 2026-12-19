@@ -4,6 +4,7 @@ import re
 import tarfile
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -141,6 +142,70 @@ class PythonArchive(unittest.TestCase):
         build_runtime.check_download_url("https://files.pythonhosted.org/x", build_runtime.PYPI_HOSTS)
         with self.assertRaises(SystemExit):
             build_runtime.check_download_url("https://github.com/x", build_runtime.PYPI_HOSTS)
+
+
+class FakeResponse:
+    def __init__(self):
+        self.chunks = [b"data", b""]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self, size=-1):
+        return self.chunks.pop(0)
+
+
+class Download(unittest.TestCase):
+    URL = "https://github.com/x/archive.tar.gz"
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, self.tmp)
+        self.dest = self.tmp / "archive.part"
+
+    def run_download(self, *results):
+        opener = mock.Mock()
+        opener.open.side_effect = list(results)
+        sleeps = []
+        with mock.patch.object(build_runtime.urllib.request, "build_opener", return_value=opener) as build:
+            build_runtime.download(self.URL, self.dest, sleep=sleeps.append)
+        return opener, build, sleeps
+
+    def test_network_errors_are_retried_with_a_growing_pause(self):
+        opener, _, sleeps = self.run_download(urllib.error.URLError("handshake timed out"),
+                                              TimeoutError("timed out"), FakeResponse())
+        self.assertEqual(self.dest.read_bytes(), b"data")
+        self.assertEqual(opener.open.call_count, 3)
+        self.assertEqual(sleeps, [2, 4])
+
+    def test_gives_up_after_the_last_try_and_raises_the_error(self):
+        opener = mock.Mock()
+        opener.open.side_effect = TimeoutError("timed out")
+        sleeps = []
+        with mock.patch.object(build_runtime.urllib.request, "build_opener", return_value=opener), \
+                self.assertRaises(TimeoutError):
+            build_runtime.download(self.URL, self.dest, sleep=sleeps.append)
+        self.assertEqual(opener.open.call_count, build_runtime.DOWNLOAD_TRIES)
+        self.assertEqual(sleeps, [2, 4, 6])
+
+    def test_an_http_error_is_not_retried(self):
+        opener = mock.Mock()
+        opener.open.side_effect = [urllib.error.HTTPError(self.URL, 404, "Not Found", {}, None), FakeResponse()]
+        sleeps = []
+        with mock.patch.object(build_runtime.urllib.request, "build_opener", return_value=opener), \
+                self.assertRaises(urllib.error.HTTPError):
+            build_runtime.download(self.URL, self.dest, sleep=sleeps.append)
+        self.assertEqual(opener.open.call_count, 1)
+        self.assertEqual(sleeps, [])
+
+    def test_a_refused_host_stops_before_any_request(self):
+        with mock.patch.object(build_runtime.urllib.request, "build_opener") as build, \
+                self.assertRaises(SystemExit):
+            build_runtime.download("https://example.com/x.tar.gz", self.dest, sleep=lambda s: None)
+        build.assert_not_called()
 
 
 class Lupa(unittest.TestCase):
@@ -322,6 +387,20 @@ class SoeclientSources(unittest.TestCase):
             self.assertRegex(PINS.get(f"{key}_SHA256", ""), r"^[0-9a-f]{64}$", key)
         self.assertRegex(PINS.get("OPENSSL_VERSION", ""), r"^3\.\d+\.\d+$")
         self.assertRegex(PINS.get("OPENSSL_SHA256", ""), r"^[0-9a-f]{64}$")
+
+
+class CopyHelper(unittest.TestCase):
+    def test_the_helper_scripts_and_the_game_hooks_are_copied_without_tests_or_bytecode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, rt = Path(tmp) / "repo", Path(tmp) / "rt"
+            for rel in ("helper/play.py", "helper/test_play.py", "helper/hooks/__init__.py", "helper/hooks/oot.py",
+                        "helper/hooks/test_oot.py", "helper/hooks/__pycache__/oot.cpython-313.pyc"):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text("")
+            rt.mkdir()
+            build_runtime.copy_helper(root, rt)
+            got = sorted(str(p.relative_to(rt)).replace("\\", "/") for p in rt.rglob("*") if p.is_file())
+            self.assertEqual(got, ["helper/hooks/__init__.py", "helper/hooks/oot.py", "helper/play.py"])
 
 
 if __name__ == "__main__":

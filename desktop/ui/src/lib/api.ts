@@ -360,6 +360,10 @@ export interface LibraryPart {
   rom: LibraryFile | null;
 }
 
+/** Where a Library cover came from, for the detail view's credit. */
+export type CoverSource = "libretro" | "steam" | "igdb";
+export interface Cover { image: string; source: CoverSource }
+
 export interface LibraryView {
   /** The ROM folders the player added, in the order added. */
   folders: string[];
@@ -506,8 +510,8 @@ export interface Backend {
   /** Scans the folders again. Asked while a scan runs, it resolves at once and that scan runs once more. */
   libraryRescan(): Promise<void>;
   // library-frontend:
-  /** The cover for a ROM or PC game in the Library, as a data: URL; null shows the fallback tile. */
-  libraryArt(game: string): Promise<string | null>;
+  /** The cover for a game in the Library, as a data: URL and its source; null shows the fallback tile. */
+  libraryArt(game: string): Promise<Cover | null>;
 
   // community: State also arrives as the "community" event.
   /** Starts loading the community list and checking the installed worlds when not done yet. */

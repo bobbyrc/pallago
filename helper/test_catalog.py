@@ -244,6 +244,11 @@ class Write(unittest.TestCase):
         reply = catalog.write({"game": "Pokemon Emerald", "name": "Bridge", "options": {"goal": "nonsense"}})
         self.assertIn("goal", reply["error"])
 
+    def test_description_credits_pallago_in_lowercase(self):
+        reply = catalog.write({"game": "Pokemon Emerald", "name": "Bridge", "options": {}})
+        description = next(line for line in reply["yaml"].splitlines() if line.startswith("description:"))
+        self.assertTrue(description.endswith("made with pallago"), description)
+
     def test_rejects_unknown_set_keys_and_items(self):
         reply = catalog.write({"game": "Pokemon Emerald", "name": "Bridge", "options": {"remove_roadblocks": ["Nope"]}})
         self.assertIn("Nope", reply["error"])

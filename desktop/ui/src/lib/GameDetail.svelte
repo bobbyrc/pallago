@@ -1,6 +1,6 @@
 <script lang="ts">
   // library-frontend: the drawer's view of one game: its cover, what to do next, and the ROM file it matched.
-  import type { InstalledWorld, LibraryGame, RecipeGame } from "./api";
+  import type { Cover, CoverSource, InstalledWorld, LibraryGame, RecipeGame } from "./api";
   import CoverArt from "./CoverArt.svelte";
   import Pill from "./Pill.svelte";
   import Spinner from "./Spinner.svelte";
@@ -10,7 +10,7 @@
   let { entry, load, onplay, onchoosepatch, onaddfolder, onrecipe, onsolo, onfriends, oninvited, onchoosefolder, folderError,
     onopensite, oninstall, onremove, busy = null, removing = false, problem = "" }: {
     entry: Entry;
-    load: (game: string) => Promise<string | null>;
+    load: (game: string) => Promise<Cover | null>;
     onplay: (g: LibraryGame) => void;
     onchoosepatch: (g: LibraryGame) => void;
     onaddfolder: () => void;
@@ -32,6 +32,8 @@
     problem?: string;
   } = $props();
   let shown = $state(false);   // the cover is a real image, so its credit shows
+  let source = $state<CoverSource | null>(null);   // where that cover came from, for the credit
+  const credit: Record<CoverSource, string> = { libretro: "Box art: libretro-thumbnails", steam: "Art: Steam", igdb: "Cover: IGDB" };
   const g = $derived(entry.rom);
   const r = $derived(entry.recipe);
   const c = $derived(entry.community);
@@ -42,8 +44,8 @@
 </script>
 
 <div class="detail">
-  <div class="big"><CoverArt name={entry.name} title={entry.title} platform={entry.platform} {load} bind:shown /></div>
-  {#if shown}<p class="credit">{g ? "Box art: libretro-thumbnails" : "Art: Steam"}</p>{/if}
+  <div class="big"><CoverArt name={entry.name} title={entry.title} platform={entry.platform} {load} bind:shown bind:source /></div>
+  {#if shown && source}<p class="credit">{credit[source]}</p>{/if}
   <h2 class="rounded">{entry.title}</h2>
   {#if entry.description}<p class="description">{entry.description}</p>{/if}
   {#if c}

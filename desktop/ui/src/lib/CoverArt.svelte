@@ -1,19 +1,20 @@
 <script lang="ts">
   // library-frontend: a box cover when one loads, else a coloured tile with the console and the game's name.
-  import type { Platform } from "./api";
+  import type { Cover, CoverSource, Platform } from "./api";
   import { whenVisible } from "./art";
   import Icon from "./Icon.svelte";
   import { platformInfo } from "./platforms";
 
   // `name` finds the art; `title` (default: the name) is what the placeholder prints.
-  let { name, title = name, platform, load, dim = false, shown = $bindable(false) }: {
-    name: string; title?: string; platform: Platform; load: (game: string) => Promise<string | null>; dim?: boolean; shown?: boolean;
+  let { name, title = name, platform, load, dim = false, shown = $bindable(false), source = $bindable(null) }: {
+    name: string; title?: string; platform: Platform; load: (game: string) => Promise<Cover | null>; dim?: boolean; shown?: boolean;
+    source?: CoverSource | null;
   } = $props();
   let src = $state<string | null | undefined>(undefined);   // undefined while loading
   const info = $derived(platformInfo(platform));
 </script>
 
-<div class="cover" use:whenVisible={() => load(name).then((v) => (src = v))}>
+<div class="cover" use:whenVisible={() => load(name).then((v) => { src = v?.image ?? null; source = v?.source ?? null; })}>
   {#if typeof src === "string"}
     <img src={src} alt="" decoding="async" class:dim
       onerror={() => { src = null; shown = false; }} onload={() => (shown = true)} />
