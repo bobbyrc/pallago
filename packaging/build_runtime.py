@@ -25,6 +25,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -125,6 +127,7 @@ def strip(root: Path, patterns: list[str]) -> None:
 DOWNLOAD_HOSTS = {"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com",
                   "codeload.github.com"}
 MAX_ARCHIVE = 200_000_000  # each archive is 20 to 35 MB
+DOWNLOAD_TRIES = 4  # one TLS handshake timeout once failed a whole runtime build
 
 
 def sha_key(t: dict) -> str:
@@ -149,16 +152,26 @@ class OnlyHosts(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def download(url: str, dest: Path, hosts: set[str] = DOWNLOAD_HOSTS) -> None:
+def download(url: str, dest: Path, hosts: set[str] = DOWNLOAD_HOSTS, sleep=time.sleep) -> None:
     check_download_url(url, hosts)
-    print(f"Downloading {url}")
-    with urllib.request.build_opener(OnlyHosts(hosts)).open(url, timeout=60) as r, open(dest, "wb") as out:
-        size = 0
-        while chunk := r.read(1 << 20):
-            size += len(chunk)
-            if size > MAX_ARCHIVE:
-                sys.exit(f"build_runtime: {url} is larger than {MAX_ARCHIVE} bytes")
-            out.write(chunk)
+    for attempt in range(1, DOWNLOAD_TRIES + 1):
+        print(f"Downloading {url}")
+        try:
+            with urllib.request.build_opener(OnlyHosts(hosts)).open(url, timeout=60) as r, open(dest, "wb") as out:
+                size = 0
+                while chunk := r.read(1 << 20):
+                    size += len(chunk)
+                    if size > MAX_ARCHIVE:
+                        sys.exit(f"build_runtime: {url} is larger than {MAX_ARCHIVE} bytes")
+                    out.write(chunk)
+            return
+        except urllib.error.HTTPError:
+            raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            if attempt == DOWNLOAD_TRIES:
+                raise
+            print(f"build_runtime: {url} failed ({e}); trying again in {2 * attempt} s")
+            sleep(2 * attempt)
 
 
 def sha256(path: Path) -> str:

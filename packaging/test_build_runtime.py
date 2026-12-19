@@ -4,6 +4,7 @@ import re
 import tarfile
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -141,6 +142,70 @@ class PythonArchive(unittest.TestCase):
         build_runtime.check_download_url("https://files.pythonhosted.org/x", build_runtime.PYPI_HOSTS)
         with self.assertRaises(SystemExit):
             build_runtime.check_download_url("https://github.com/x", build_runtime.PYPI_HOSTS)
+
+
+class FakeResponse:
+    def __init__(self):
+        self.chunks = [b"data", b""]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self, size=-1):
+        return self.chunks.pop(0)
+
+
+class Download(unittest.TestCase):
+    URL = "https://github.com/x/archive.tar.gz"
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, self.tmp)
+        self.dest = self.tmp / "archive.part"
+
+    def run_download(self, *results):
+        opener = mock.Mock()
+        opener.open.side_effect = list(results)
+        sleeps = []
+        with mock.patch.object(build_runtime.urllib.request, "build_opener", return_value=opener) as build:
+            build_runtime.download(self.URL, self.dest, sleep=sleeps.append)
+        return opener, build, sleeps
+
+    def test_network_errors_are_retried_with_a_growing_pause(self):
+        opener, _, sleeps = self.run_download(urllib.error.URLError("handshake timed out"),
+                                              TimeoutError("timed out"), FakeResponse())
+        self.assertEqual(self.dest.read_bytes(), b"data")
+        self.assertEqual(opener.open.call_count, 3)
+        self.assertEqual(sleeps, [2, 4])
+
+    def test_gives_up_after_the_last_try_and_raises_the_error(self):
+        opener = mock.Mock()
+        opener.open.side_effect = TimeoutError("timed out")
+        sleeps = []
+        with mock.patch.object(build_runtime.urllib.request, "build_opener", return_value=opener), \
+                self.assertRaises(TimeoutError):
+            build_runtime.download(self.URL, self.dest, sleep=sleeps.append)
+        self.assertEqual(opener.open.call_count, build_runtime.DOWNLOAD_TRIES)
+        self.assertEqual(sleeps, [2, 4, 6])
+
+    def test_an_http_error_is_not_retried(self):
+        opener = mock.Mock()
+        opener.open.side_effect = [urllib.error.HTTPError(self.URL, 404, "Not Found", {}, None), FakeResponse()]
+        sleeps = []
+        with mock.patch.object(build_runtime.urllib.request, "build_opener", return_value=opener), \
+                self.assertRaises(urllib.error.HTTPError):
+            build_runtime.download(self.URL, self.dest, sleep=sleeps.append)
+        self.assertEqual(opener.open.call_count, 1)
+        self.assertEqual(sleeps, [])
+
+    def test_a_refused_host_stops_before_any_request(self):
+        with mock.patch.object(build_runtime.urllib.request, "build_opener") as build, \
+                self.assertRaises(SystemExit):
+            build_runtime.download("https://example.com/x.tar.gz", self.dest, sleep=lambda s: None)
+        build.assert_not_called()
 
 
 class Lupa(unittest.TestCase):
