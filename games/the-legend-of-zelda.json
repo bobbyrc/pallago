@@ -6,5 +6,6 @@
   "link": "own",
   "client": "tloz",
   "ready_line": "Successfully Connected to NES",
-  "connector": "connector_tloz.lua"
+  "connector": "connector_tloz.lua",
+  "lua_host": { "port": 52980, "ready": { "domain": "RAM" } }
 }

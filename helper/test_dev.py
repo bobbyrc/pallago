@@ -1,4 +1,7 @@
+import contextlib
+import io
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path, PurePosixPath
@@ -76,6 +79,48 @@ class VenvPython(unittest.TestCase):
     def test_current_os_layout(self):
         expected = ("venv", "Scripts", "python.exe") if os.name == "nt" else ("venv", "bin", "python")
         self.assertEqual(dev.venv_python(Path("d")).parts[-len(expected):], expected)
+
+
+class Git(unittest.TestCase):
+    """dev.py's network git commands: three CI runs failed on one GitHub connection timeout."""
+
+    def fake(self, *results):
+        calls, sleeps = [], []
+        replies = iter(results)
+
+        def run(cmd, **kwargs):
+            calls.append(cmd)
+            code, err = next(replies)
+            return subprocess.CompletedProcess(cmd, code, stderr=err)
+
+        return calls, sleeps, run
+
+    TIMEOUT = (128, "fatal: unable to access 'https://github.com/x/y.git/': Connection timed out\n")
+
+    def test_a_network_failure_is_retried_with_a_growing_pause(self):
+        calls, sleeps, run = self.fake(self.TIMEOUT, self.TIMEOUT, (0, ""))
+        with contextlib.redirect_stderr(io.StringIO()):
+            dev.git(["clone", "u", "d"], sleep=sleeps.append, run=run)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(sleeps, [5, 10])
+        self.assertEqual(calls[0], ["git", *dev.GIT_NETWORK, "clone", "u", "d"])
+
+    def test_it_gives_up_after_the_last_try(self):
+        calls, sleeps, run = self.fake(*[self.TIMEOUT] * dev.GIT_TRIES)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(subprocess.CalledProcessError):
+            dev.git(["clone", "u", "d"], sleep=sleeps.append, run=run)
+        self.assertEqual(len(calls), dev.GIT_TRIES)
+        self.assertEqual(sleeps, [5, 10, 15])
+
+    def test_any_other_failure_is_not_retried(self):
+        calls, sleeps, run = self.fake((128, "fatal: reference is not a tree: abc\n"))
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(subprocess.CalledProcessError):
+            dev.git(["checkout", "abc"], sleep=sleeps.append, run=run)
+        self.assertEqual((len(calls), sleeps), (1, []))
+
+    def test_a_stalled_transfer_fails_instead_of_hanging(self):
+        self.assertIn("http.lowSpeedLimit=1000", dev.GIT_NETWORK)
+        self.assertIn("http.lowSpeedTime=60", dev.GIT_NETWORK)
 
 
 if __name__ == "__main__":

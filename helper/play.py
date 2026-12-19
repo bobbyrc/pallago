@@ -48,7 +48,10 @@ SNI_ADDRESS = "ws://127.0.0.1:23074"  # pallago's own SNI, started bound to loop
 # rom-games: one JSON file per ROM game, beside helper/ in the repository and in the packaged runtime (games/README.md).
 GAMES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "games")
 GAME_KEYS = {"format", "game", "console", "core", "link"}
-OPTIONAL_KEYS = {"client", "ready_line", "parts", "base", "core_options", "needs_sni", "patch", "connector", "finished_rom"}
+OPTIONAL_KEYS = {"client", "ready_line", "parts", "base", "core_options", "needs_sni", "patch", "connector", "lua_host",
+                 "finished_rom"}
+# lua-host: a games/ file's console -> the RetroArch system id the Lua host has a memory map for.
+LUA_SYSTEMS = {"NES": "nes", "Nintendo 64": "nintendo_64"}
 FINISHED_KEYS = {"site", "made_from", "about", "rom"}
 ROM_KEYS = {"extension", "skip", "title_at", "title", "name_at", "name_length", "original_sizes"}
 ROM_LIMIT = 16 * 1024 * 1024
@@ -98,8 +101,42 @@ def game_file_problem(game) -> str | None:
             return 'connector must be a file name ending in ".lua"'
         if game["link"] != "own":
             return 'connector goes with link "own", and only with it'
+    if ("connector" in game) != ("lua_host" in game):
+        return "lua_host goes with connector, and only with it"
+    if "lua_host" in game:
+        if problem := lua_host_problem(game["lua_host"]):
+            return problem
+        if not isinstance(game["console"], str) or game["console"] not in LUA_SYSTEMS:
+            return f"the Lua host has no memory map for {game['console']!r}"
     if "finished_rom" in game:
         return finished_problem(game["finished_rom"])
+    return None
+
+
+def lua_host_problem(host) -> str | None:
+    """What is wrong with a game file's lua_host key, or None. games/README.md describes the ready check."""
+    shape = 'lua_host must be {"port", "ready": {"domain", optionally "pointer": {"at", "within", "then"}}}'
+    if not isinstance(host, dict) or set(host) != {"port", "ready"}:
+        return shape
+    ready = host["ready"]
+    if not isinstance(ready, dict) or set(ready) - {"pointer"} != {"domain"}:
+        return shape
+    if type(host["port"]) is not int or not 1024 <= host["port"] <= 65535:
+        return "lua_host port must be a whole number from 1024 to 65535"
+    if not isinstance(ready["domain"], str) or not ready["domain"]:
+        return "lua_host ready domain must be a memory domain's name"
+    if "pointer" in ready:
+        pointer = ready["pointer"]
+        if not isinstance(pointer, dict) or set(pointer) != {"at", "within", "then"}:
+            return shape
+
+        def addresses(values) -> bool:
+            return isinstance(values, list) and all(type(v) is int and v >= 0 for v in values)
+
+        within = pointer["within"]
+        if not (addresses([pointer["at"]]) and addresses(within) and len(within) == 2 and within[0] < within[1]
+                and addresses(pointer["then"])):
+            return "lua_host ready pointer takes an address at, within [low, high) with low below high, and offsets then"
     return None
 
 
@@ -539,9 +576,10 @@ class LinkMarker(logging.Handler):
             print(f"Running handler for {self.game}", file=self.stream, flush=True)
 
 
-def serve_lua_host(host, game: str, connector: str, lua_dir: str, rom: str, listening) -> None:
+def serve_lua_host(host, game: str, connector: str, lua_dir: str, rom: str, system: str, port: int, ready: dict,
+                   listening) -> None:
     try:
-        host.serve(connector, lua_dir, rom, listening=listening)
+        host.serve(connector, lua_dir, rom, system, port, ready, listening=listening)
     except host.HostError as e:
         print(json.dumps({"error": str(e)}), flush=True)
         os._exit(1)  # the app sees the client stop, and the host dies with it
@@ -556,8 +594,11 @@ def start_lua_host(game: str, connector: str, rom: str) -> None:
     import ra_lua_host
     import Utils  # after use_user_dir(), so its paths are the app's
     lua_dir = os.path.join(os.path.dirname(os.path.abspath(Utils.__file__)), "data", "lua")
+    spec = rom_games()[game]
+    system, port, ready = LUA_SYSTEMS[spec["console"]], spec["lua_host"]["port"], spec["lua_host"]["ready"]
     listening = threading.Event()
-    threading.Thread(target=serve_lua_host, args=(ra_lua_host, game, connector, lua_dir, rom, listening),
+    threading.Thread(target=serve_lua_host,
+                     args=(ra_lua_host, game, connector, lua_dir, rom, system, port, ready, listening),
                      daemon=True).start()
     listening.wait()  # the client starts after this: its first refused connect would stop it for good
 

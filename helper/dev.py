@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HELPER = Path(__file__).resolve().parent
@@ -32,6 +33,26 @@ AP_URL = "https://github.com/ArchipelagoMW/Archipelago.git"
 #   mpyq: StarCraft II replay reading for the sc2 client (worlds/_sc2common); it has no wheel for any target.
 SKIPPED_REQUIREMENTS = re.compile(
     rb"(?i)^(kivy|kivymd|pyshortcuts|pymem|pymemoryeditor|dolphin-memory-engine|mpyq)([^A-Za-z0-9_.-]|$)")
+# Network git commands are retried: one GitHub connection timeout failed whole CI runs. A transfer that stalls
+# under 1 KB/s for 60 s fails instead of hanging; git has no setting for its connect phase, which the OS bounds.
+GIT_TRIES = 4
+GIT_NETWORK = ("-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60")
+NETWORK_ERRORS = ("unable to access", "could not resolve host", "failed to connect", "connection timed out",
+                  "connection reset", "early eof", "rpc failed", "remote end hung up")
+
+
+def git(args: list[str], sleep=time.sleep, run=subprocess.run) -> None:
+    """Runs a git command that uses the network, retrying a network failure with a growing pause."""
+    for attempt in range(1, GIT_TRIES + 1):
+        result = run(["git", *GIT_NETWORK, *args], stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                     errors="replace")
+        sys.stderr.write(result.stderr)
+        if result.returncode == 0:
+            return
+        if attempt == GIT_TRIES or not any(e in result.stderr.lower() for e in NETWORK_ERRORS):
+            raise subprocess.CalledProcessError(result.returncode, result.args, stderr=result.stderr)
+        print(f"dev.py: git failed on the network; trying again in {5 * attempt} s", file=sys.stderr)
+        sleep(5 * attempt)
 
 
 def read_pins(path: Path) -> dict[str, str]:
@@ -81,7 +102,7 @@ def install_universal_tracker(pins: dict[str, str], tracker: Path) -> None:
     # TemporaryDirectory copes with git's read-only files on Windows; a plain rmtree does not.
     with tempfile.TemporaryDirectory() as tmp:
         ut = Path(tmp) / "ut"
-        subprocess.run(["git", "clone", "--depth", "1", "--branch", pins["UT_TAG"], UT_URL, str(ut)], check=True)
+        git(["clone", "--depth", "1", "--branch", pins["UT_TAG"], UT_URL, str(ut)])
         head = subprocess.run(["git", "-C", str(ut), "rev-parse", "HEAD"], check=True,
                               capture_output=True, text=True).stdout.strip()
         if head != pins["UT_COMMIT"]:
@@ -97,8 +118,8 @@ def setup() -> int:
     DEV.mkdir(parents=True, exist_ok=True)
 
     if not (AP / ".git").is_dir():
-        subprocess.run(["git", "clone", "--filter=blob:none", AP_URL, str(AP)], check=True)
-    subprocess.run(["git", "-C", str(AP), "checkout", "--quiet", pins["AP_COMMIT"]], check=True)
+        git(["clone", "--filter=blob:none", AP_URL, str(AP)])
+    git(["-C", str(AP), "checkout", "--quiet", pins["AP_COMMIT"]])  # a blob:none clone fetches the files here
 
     tracker = AP / "worlds" / "tracker"
     ut_marker = tracker / ".ut-commit"

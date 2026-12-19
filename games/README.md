@@ -49,7 +49,21 @@ Optional keys, only where a game needs them:
   whose `patch(game, patch_file, rom_bytes, output)` function is pallago's patcher (`oot` for Ocarina
   of Time). The checksums are the base ROMs' MD5s, and the ending is the patched game's.
 - `connector`, the file name of the Archipelago Lua script (in Archipelago's `data/lua`) that pallago
-  runs in its Lua host beside the game's own client. Only with `"link": "own"`.
+  runs in its Lua host beside the game's own client. Only with `"link": "own"`, and always with `lua_host`.
+- `lua_host`, how the Lua host (`bridge/ra_lua_host.py`) runs `connector`; required with it and allowed
+  only with it: `{ "port", "ready": { "domain", "pointer" } }`.
+  - `port`: the TCP port the script binds (`socket.bind`), 1024 to 65535. The host listens on it before
+    the game is ready, so the client's first connect is never refused.
+  - `ready`: how the host knows the game is running before it loads the script. `domain` is a BizHawk
+    memory domain. Without `pointer`, the game is running once one byte at address 0 of `domain` can be
+    read (The Legend of Zelda: `{ "domain": "RAM" }`). With `pointer` `{ "at", "within", "then" }`, the
+    4-byte big-endian value at `at` must lie in `within`, `[low, high)`; each offset in `then` reads the
+    next value at the last value minus `low` plus the offset, and checks it the same way. Ocarina of Time
+    follows its two context pointers: `at` 1868900 (0x1C6E90 + 0x15D4) in `RDRAM`, `within`
+    [2147483648, 2155872256] (0x80000000 to 0x80800000), `then` [0]. JSON has no hex, so the file
+    holds decimals.
+  - The host's memory map comes from `console`, through `LUA_SYSTEMS` in `helper/play.py` (`NES`,
+    `Nintendo 64`); a console without one is refused.
 - `finished_rom`, for a game whose ROM the player makes on the randomizer's website, not by a patch
   (Final Fantasy, Final Fantasy Mystic Quest). `made_from` is `settings` (the site makes the ROM and the
   player's settings file first; Final Fantasy) or `patch` (pallago shuffles first and the site makes the
@@ -86,7 +100,8 @@ imports inside its functions.
 2. Add `<id>` to `BUNDLED` in `game_files.rs`. A test fails if a file here is missing from it.
 3. For a new core, add it to `CORES`. A game with its own client is one data file, one hook file
    `helper/hooks/<client>.py`, and one line in `BUNDLED`. A test fails if a hook file is named by no
-   data file, or a name has no hook.
+   data file, or a name has no hook. A game whose Archipelago client talks to a Lua script needs
+   `connector` and `lua_host` in its file, and no change to the Lua host.
 4. Run `mise run test`. The helper tests check the files against the pinned Archipelago: every GBA,
    NES, N64 and SNI game it has must be here or left out with a reason in `helper/test_play.py`.
 

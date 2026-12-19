@@ -13,6 +13,10 @@
     "result_file_ending": ".z64"
   },
   "connector": "connector_oot.lua",
+  "lua_host": {
+    "port": 28921,
+    "ready": { "domain": "RDRAM", "pointer": { "at": 1868900, "within": [2147483648, 2155872256], "then": [0] } }
+  },
   "core_options": {
     "mupen64plus-ForceDisableExtraMem": "False"
   }
