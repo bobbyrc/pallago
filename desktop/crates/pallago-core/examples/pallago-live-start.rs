@@ -10,10 +10,13 @@
 //! folder (the owner's real RetroArch folders), and runs RetroArch as a direct child instead of
 //! through LaunchServices, so nothing it writes escapes the sandbox.
 //!
-//! Usage: `cargo run --example pallago-live-start -- --data <dir> --roms <dir> --patch <file> --room <host:port> --slot <name> --game <title> [--seconds N] [--protect <dir>]... [--password-file <file>]`
+//! Usage: `cargo run --example pallago-live-start -- --data <dir> --roms <dir> --patch <file> --room <host:port> --slot <name> --game <title> [--seconds N] [--protect <dir>]... [--password-file <file>] [--rom <file>]`
 //!
 //! `--password-file` names a file holding the room's password, given when the start asks for one,
 //! so the password itself is in no argument list; it is shown as `<redacted>` in the output.
+//!
+//! `--rom` names the ROM to choose when the start stops on its checklist, as the window's ROM row
+//! "Choose file…" then "Try again" do (a game whose ROM is made on its website, from pallago's patch).
 
 use pallago_core::api::{Backend, Event, EventSink, StartFix, StepState};
 use pallago_core::app::{App, AppOptions, Deps};
@@ -25,8 +28,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "usage: pallago-live-start --data <dir> --roms <dir> --patch <file> --room <host:port> --slot <name> --game <title> [--seconds N] [--protect <dir>]... [--password-file <file>]";
-const KEYS: [&str; 9] = [
+const USAGE: &str = "usage: pallago-live-start --data <dir> --roms <dir> --patch <file> --room <host:port> --slot <name> --game <title> [--seconds N] [--protect <dir>]... [--password-file <file>] [--rom <file>]";
+const KEYS: [&str; 10] = [
     "data",
     "roms",
     "patch",
@@ -36,6 +39,7 @@ const KEYS: [&str; 9] = [
     "seconds",
     "protect",
     "password-file",
+    "rom",
 ];
 /// The whole set-up (downloads, patch, RetroArch, link, join) must finish within this.
 const SETUP_LIMIT: Duration = Duration::from_secs(15 * 60);
@@ -437,6 +441,7 @@ async fn main() {
     let mut answered = HashSet::new();
     let mut file_added = false;
     let mut password_given = false;
+    let mut rom_chosen = false;
     let mut launched = false;
     let setup_started = Instant::now();
     loop {
@@ -478,6 +483,19 @@ async fn main() {
                 let password = std::fs::read_to_string(file).unwrap_or_default();
                 let password = password.trim_end_matches(['\r', '\n']).to_string();
                 if let Err(message) = app.game_set_password(id.clone(), password).await {
+                    eprintln!("pallago-live-start: {message}");
+                    stop_and_exit(&app, 1).await;
+                }
+                continue;
+            }
+            // The checklist's ROM row, given once from --rom, then the start is tried again.
+            if step.fix == Some(StartFix::Checklist)
+                && !rom_chosen
+                && let Some(rom) = map.get("rom")
+            {
+                rom_chosen = true;
+                app.play_choose_rom(rom.clone()).await;
+                if let Err(message) = app.game_start(id.clone()).await {
                     eprintln!("pallago-live-start: {message}");
                     stop_and_exit(&app, 1).await;
                 }
