@@ -486,6 +486,27 @@ class ScriptTests(unittest.TestCase):
                       "OoTClient is running and rerun connector_oot.lua; client connections accepted: 0); "
                       "reloading in 1 s", self.lines)
 
+    def test_run_listens_for_the_client_before_the_game_is_ready(self):
+        # The live run: OoTClient dialled before the script had bound its port, macOS refused both localhost
+        # addresses, asyncio raised a plain OSError the client does not retry, and it never connected again.
+        rdram = bytearray(8 << 20)  # no context pointers yet: the game is still booting
+        stop, listening = threading.Event(), threading.Event()
+        ports = {28921: free_port()}
+        t = threading.Thread(target=run, daemon=True, args=("connector_oot.lua", LUA_DIR,
+                                                            lambda: DirectConsole({"RDRAM": rdram}, "RDRAM")),
+                             kwargs=dict(fps=500, ready_timeout=30, ports=ports, stop=stop, listening=listening,
+                                         log=self.lines.append))
+        t.start()
+        try:
+            self.assertTrue(listening.wait(5))
+            with socket.create_connection(("127.0.0.1", ports[28921]), timeout=10) as s:
+                rdram[:] = oot_rdram()
+                s.sendall(json.dumps(OOT_PAYLOAD).encode() + b"\n")
+                self.assertIn(b'"scriptVersion"', s.makefile("rb").readline())
+        finally:
+            stop.set()
+            t.join(5)
+
     def test_run_raises_host_error_when_pointers_are_zero(self):
         console = DirectConsole({"RDRAM": bytearray(8 << 20)}, "RDRAM")
         with self.assertRaises(HostError) as cm:

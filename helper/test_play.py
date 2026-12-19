@@ -948,12 +948,17 @@ class OwnClientTest(unittest.TestCase):
         lua_dir = os.path.join(os.path.dirname(os.path.abspath(Utils.__file__)), "data", "lua")
         with mock.patch.dict(sys.modules, {"ra_lua_host": host}), mock.patch("sys.path", list(sys.path)), \
                 mock.patch("sys.argv", list(sys.argv)), mock.patch.dict(play.OWN_CLIENTS, {"oot": start}), \
-                mock.patch("play.threading.Thread") as thread, mock.patch.object(logging.getLogger("Client"), "handlers", []):
+                mock.patch("play.threading.Thread") as thread, mock.patch("play.threading.Event") as event, \
+                mock.patch.object(logging.getLogger("Client"), "handlers", []):
+            event.return_value.wait.side_effect = lambda: start.assert_not_called()
             play.own("Ocarina of Time", "host:38281", "Bridge", "rom.z64")
         kwargs = thread.call_args.kwargs
         self.assertIs(kwargs["target"], play.serve_lua_host)
-        self.assertEqual(kwargs["args"], (host, "Ocarina of Time", "connector_oot.lua", lua_dir, "rom.z64"))
+        self.assertEqual(kwargs["args"], (host, "Ocarina of Time", "connector_oot.lua", lua_dir, "rom.z64",
+                                          event.return_value))
         thread.return_value.start.assert_called_once()
+        # The client starts only once the host listens: its first refused connect would stop it for good.
+        event.return_value.wait.assert_called_once_with()
         start.assert_called_once_with(["--nogui", "--connect", "host:38281"], "rom.z64")
 
     def test_a_lua_host_error_prints_its_message_and_exits(self):
@@ -964,7 +969,7 @@ class OwnClientTest(unittest.TestCase):
                                      serve=mock.Mock(side_effect=HostError("the game never became ready")))
         out = io.StringIO()
         with mock.patch("play.os._exit") as exit_, contextlib.redirect_stdout(out):
-            play.serve_lua_host(host, "Ocarina of Time", "connector_oot.lua", "lua", "rom.z64")
+            play.serve_lua_host(host, "Ocarina of Time", "connector_oot.lua", "lua", "rom.z64", None)
         self.assertEqual(out.getvalue(), json.dumps({"error": "the game never became ready"}) + "\n")
         exit_.assert_called_once_with(1)
 

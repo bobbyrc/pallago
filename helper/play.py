@@ -524,9 +524,9 @@ def start_zillion(argv: list[str], rom: str) -> None:
     asyncio.run(main())
 
 
-def serve_lua_host(host, game: str, connector: str, lua_dir: str, rom: str) -> None:
+def serve_lua_host(host, game: str, connector: str, lua_dir: str, rom: str, listening) -> None:
     try:
-        host.serve(connector, lua_dir, rom)
+        host.serve(connector, lua_dir, rom, listening=listening)
     except host.HostError as e:
         print(json.dumps({"error": str(e)}), flush=True)
         os._exit(1)  # the app sees the client stop, and the host dies with it
@@ -541,7 +541,10 @@ def start_lua_host(game: str, connector: str, rom: str) -> None:
     import ra_lua_host
     import Utils  # after use_user_dir(), so its paths are the app's
     lua_dir = os.path.join(os.path.dirname(os.path.abspath(Utils.__file__)), "data", "lua")
-    threading.Thread(target=serve_lua_host, args=(ra_lua_host, game, connector, lua_dir, rom), daemon=True).start()
+    listening = threading.Event()
+    threading.Thread(target=serve_lua_host, args=(ra_lua_host, game, connector, lua_dir, rom, listening),
+                     daemon=True).start()
+    listening.wait()  # the client starts after this: its first refused connect would stop it for good
 
 
 def run_client(argv: list[str], log_name: str, module: str, context: str, sync: str) -> None:

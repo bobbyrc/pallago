@@ -40,6 +40,7 @@ MAX_LINE = 1 << 20  # bytes a client may send without a newline before the host 
 POLLS = 10  # status checks while waiting for a pause or a resume, as in ra_bizhawk_bridge
 PRG = "PRG ROM"
 SYSTEMS = {"connector_oot.lua": "nintendo_64", "connector_tloz.lua": "nes"}
+PORTS = {"connector_oot.lua": 28921, "connector_tloz.lua": 52980}  # each script's socket.bind port
 BIT_LUA = """{
   check = function(v, b) return ((v >> b) & 1) == 1 end,
   set = function(v, b) return v | (1 << b) end,
@@ -526,7 +527,8 @@ class LuaHost:
         self.said = " ".join(str(a) for a in args)
         self.log(self.said)
 
-    def _bind(self, host=None, port=None):
+    def listen(self, port: int) -> str | None:
+        """Opens the listener the script's socket.bind(port) gets, unless it is open; returns an error or None."""
         mapped = self.ports.get(port, port)
         if mapped not in self.listeners:  # a reloaded script gets the listener it already has
             try:
@@ -538,9 +540,14 @@ class LuaHost:
                 s.bind(("127.0.0.1", mapped))  # the script's 'localhost' is loopback only
                 s.listen()
             except OSError as exc:
-                return None, str(exc)
+                return str(exc)
             self.listeners[mapped] = _Endpoint(s)
-        return self._endpoint(self.listeners[mapped]), None
+        return None
+
+    def _bind(self, host=None, port=None):
+        if error := self.listen(port):
+            return None, error
+        return self._endpoint(self.listeners[self.ports.get(port, port)]), None
 
     def _endpoint(self, ep: _Endpoint):
         def accept(_):
@@ -633,11 +640,20 @@ class LuaHost:
 
 
 def run(connector: str, lua_dir: str, console_factory, *, fps: float = 60.0, ready_timeout: float = 120.0,
-        ports=None, stop: threading.Event | None = None, log=None) -> None:
+        ports=None, stop: threading.Event | None = None, log=None, listening: threading.Event | None = None) -> None:
     stop = stop or threading.Event()
     log = log or logging.getLogger("lua").info
-    console = console_factory()
-    host = LuaHost(connector, lua_dir, console, ports=ports)
+    try:
+        console = console_factory()
+        host = LuaHost(connector, lua_dir, console, ports=ports)
+        # Listen before the game is ready: the client's first connect must not be refused. A refusal from both
+        # localhost addresses raises a plain OSError that OoTClient and Zelda1Client never retry.
+        if host.listen(PORTS[connector]):
+            raise HostError(f"pallago couldn't listen on port {PORTS[connector]} for the game's client. "
+                            "Another program may be using it; quit it and try again.")
+    finally:
+        if listening:
+            listening.set()
     ready = READY[connector]
     period = 1.0 / fps
     first = True
@@ -676,8 +692,9 @@ def _ready(ready, console: Console) -> bool:
         return False
 
 
-def serve(connector: str, lua_dir: str, rom: str, retroarch_port: int = 55355) -> None:
+def serve(connector: str, lua_dir: str, rom: str, retroarch_port: int = 55355,
+          listening: threading.Event | None = None) -> None:
     with open(rom, "rb") as f:
         data = f.read()
     ra = RetroArch("127.0.0.1", retroarch_port)
-    run(connector, lua_dir, lambda: RetroArchConsole(ra, SYSTEMS[connector], data))
+    run(connector, lua_dir, lambda: RetroArchConsole(ra, SYSTEMS[connector], data), listening=listening)
