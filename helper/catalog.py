@@ -8,7 +8,8 @@ Run from the Archipelago directory (or with it on PYTHONPATH). Each command prin
           "world_versions": {"Stardew Valley": "7.4.25", ...}}: "installed" is every .apworld in Archipelago's
           user worlds folder, with why it didn't load ("game" is "" when unknown); "world_versions" is each listed
           game's world version ("0.0.0" when the world names none), and "descriptions" is each listed game's
-          docstring ("" when none).
+          docstring ("" when none); "builtin" is the package names of Archipelago's own worlds, which a user world
+          file of the same name can't replace.
   catalog.py roms
       -> {"version": "0.6.9", "games": [{"game", "hashes": [md5, ...], "patch_file_endings": [".aplttp"],
           "rom_file_ending": ".sfc", "description": "..."}, ...]}: every game Archipelago has loaded, except its
@@ -66,7 +67,14 @@ def list_games() -> dict:
     versions = {n: worlds[n].world_version.as_simple_string() for n in names}
     descriptions = {n: describe_world(worlds[n]) for n in names}
     return {"version": __version__, "games": names, "installed": installed_worlds(), "world_versions": versions,
-            "descriptions": descriptions}
+            "descriptions": descriptions, "builtin": builtin_packages()}
+
+
+def builtin_packages() -> list[str]:
+    """The world folders (and bundled .apworld stems) in Archipelago's own worlds folder. A user world file of the
+    same name is never used: the built-in one wins."""
+    import worlds
+    return sorted({os.path.splitext(s.path)[0] for s in worlds.world_sources if s.relative})
 
 
 def manifest_game(path: str) -> str:
@@ -93,9 +101,12 @@ def installed_worlds() -> list[dict]:
         game = next((g for f, g in loaded.items() if f.startswith(path + os.sep)), None)
         error = None
         if game is None:
-            game = manifest_game(path)
+            stem = name[:-len(".apworld")]
+            # A copy of a built-in world whose manifest names no game: name the built-in world's game.
+            builtin = os.path.normcase(os.path.abspath(os.path.join(worlds.local_folder, stem))) + os.sep
+            game = manifest_game(path) or next((g for f, g in loaded.items() if f.startswith(builtin)), "")
             # Import errors are keyed by the file's stem, version refusals by the game.
-            error = worlds.failed_world_loads.get(name[:-len(".apworld")]) or worlds.failed_world_loads.get(game)
+            error = worlds.failed_world_loads.get(stem) or worlds.failed_world_loads.get(game)
             if not error and game in load_worlds():
                 error = f"Archipelago already includes {game}, so this copy isn't used."
             error = error or "Archipelago didn't load this file."
@@ -289,11 +300,8 @@ if __name__ == "__main__":
     out = os.fdopen(os.dup(1), "w", encoding="utf-8", newline="\n")
     os.dup2(2, 1)
     sys.stdout = sys.stderr
-    if user_dir := os.environ.get("PALLAGO_AP_USER_DIR"):
-        # Archipelago caches these paths on first use, so set them before anything else reads them.
-        os.makedirs(user_dir + "/Players", exist_ok=True)
-        import Utils
-        Utils.user_path.cached_path = Utils.home_path.cached_path = user_dir
+    import play
+    play.use_user_dir()
     try:
         reply = run(sys.argv[1:], sys.stdin)
     except SystemExit:

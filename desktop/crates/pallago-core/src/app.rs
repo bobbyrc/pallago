@@ -2318,6 +2318,9 @@ struct CommunityState {
     index: Option<IndexState>,
     /// What Archipelago made of the installed worlds; None until checked.
     loads: Option<Vec<catalog::InstalledLoad>>,
+    /// Archipelago's own worlds' package names: the list leaves them out, since a file of the same
+    /// name is never used. Empty until the game list ran.
+    builtin: Vec<String>,
     checking: bool,
     busy: Option<String>,
     /// Bumped by every install and remove, so a check that started before one runs again.
@@ -2633,11 +2636,15 @@ impl Inner {
     async fn catalog_games(&self) -> Result<Vec<String>, String> {
         let reply = self
             .catalog()?
-            // recipes, game-info: a new name, so a list cached before it carried world versions or descriptions is asked again.
-            .games(self.catalog_cache("games-3.json").as_deref())
+            // recipes, game-info, community: a new name, so a list cached before it carried world versions,
+            // descriptions or built-in worlds is asked again.
+            .games(self.catalog_cache("games-4.json").as_deref())
             .await
             .map_err(|e| e.message())?;
-        lock(&self.community).loads = Some(reply.installed);
+        let mut community = lock(&self.community);
+        community.loads = Some(reply.installed);
+        community.builtin = reply.builtin;
+        drop(community);
         Ok(reply.games)
     }
 
@@ -2863,6 +2870,8 @@ impl Inner {
                     .iter()
                     .filter(|r| show_after_dark || !r.after_dark)
                     .filter(|r| !r.unready || listed_versions.contains_key(&r.id))
+                    // shortcut: the list's id stands in for the file's package name, which is known only after download.
+                    .filter(|r| !state.builtin.contains(&r.id))
                     .map(|r| api::ListedWorld {
                         id: r.id.clone(),
                         game: r.game.clone(),
@@ -5195,6 +5204,71 @@ mod tests {
         let view = app.community_remove(junk.path.clone()).await.unwrap();
         assert!(!disabled.exists());
         assert_eq!(view.installed.len(), 1);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn community_hides_built_in_worlds_and_installs_hyphenated_ones() {
+        let dir = temp_dir("app-community-builtin");
+        let worlds = dir.join("data").join("Archipelago").join("worlds");
+        let mut parts = Parts::new(&dir);
+        parts.catalog = Some(Arc::new(move |arguments: Vec<String>, _| {
+            let reply = match arguments[0].as_str() {
+                "games" => json!({"version": "0.6.9", "games": ["Tiny", "Pokemon Emerald"],
+                    "builtin": ["pokemon_emerald"], "installed": [
+                    {"file": "pokemon_emerald.apworld", "game": "Pokemon Emerald",
+                     "error": "Archipelago already includes Pokemon Emerald, so this copy isn't used."}]}),
+                _ => json!({"version": "0.6.9", "games": []}),
+            };
+            Box::pin(async move { Ok(reply.to_string().into_bytes()) })
+        }));
+        let dash = community_world("tiny-dash", "1.0.0");
+        let emerald = community_world("pokemon_emerald", "2.6.0");
+        let entry = |id: &str, bytes: &[u8]| {
+            json!({"world": format!("https://github.com/o/{id}/releases/download/v1/{id}.apworld"),
+                   "size": bytes.len(), "hash_sha256": crate::community::sha256_hex(bytes),
+                   "metadata": {"game": "", "id": id, "world_version": "1.0.0", "tag_version": "1",
+                                "created_at": "2026-12-01T00:00:00Z"}})
+        };
+        let index = json!({"index_version": 1,
+            "worlds": [entry("tiny-dash", &dash), entry("pokemon_emerald", &emerald)], "meta": {}});
+        parts
+            .fetch
+            .answer(crate::community::INDEX_URL, 200, index.to_string());
+        parts.fetch.answer(
+            "https://github.com/o/tiny-dash/releases/download/v1/tiny-dash.apworld",
+            200,
+            dash.clone(),
+        );
+        let app = new_app(
+            &dir.join("data"),
+            Some(community_helper(&dir)),
+            &Recorder::new(),
+            &parts,
+        );
+        app.catalog_games().await.unwrap();
+
+        // Archipelago's own pokemon_emerald would win over the listed file, so it isn't offered.
+        let list = ready_list(&app).await;
+        let ids: Vec<&str> = list.iter().map(|w| w.id.as_str()).collect();
+        assert_eq!(ids, vec!["tiny-dash"]);
+
+        // A hyphenated package installs under its own name.
+        app.community_install("tiny-dash".into()).await.unwrap();
+        assert_eq!(fs::read(worlds.join("tiny-dash.apworld")).unwrap(), dash);
+
+        // One installed by hand shows why it isn't used, and can be removed.
+        fs::write(worlds.join("pokemon_emerald.apworld"), &emerald).unwrap();
+        app.catalog_games().await.unwrap();
+        let view = app.community().await;
+        let copy = view
+            .installed
+            .iter()
+            .find(|w| w.path.ends_with("pokemon_emerald.apworld"))
+            .unwrap();
+        assert!(copy.error.as_deref().unwrap().contains("already includes"));
+        app.community_remove(copy.path.clone()).await.unwrap();
+        assert!(!worlds.join("pokemon_emerald.apworld").exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 
