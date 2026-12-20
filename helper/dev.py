@@ -32,12 +32,12 @@ AP_URL = "https://github.com/ArchipelagoMW/Archipelago.git"
 #   pymem, pymemoryeditor, dolphin-memory-engine: read and write a running game's memory, for a client only
 #     (kh2, jakanddaxter, tww's TWWClient.py).
 #   mpyq: StarCraft II replay reading for the sc2 client (worlds/_sc2common); it has no wheel for any target.
-#   portpicker, aiohttp, loguru, protobuf, nest-asyncio: only the sc2 client imports them (worlds/sc2/client.py and
-#     worlds/_sc2common/bot); with them go aiohttp's and portpicker's dependencies, psutil among them.
+#   portpicker, aiohttp, loguru, nest-asyncio: only the sc2 client imports them (worlds/sc2/client.py and
+#     worlds/_sc2common/bot), and no community world does when it loads. protobuf stays (see runtime_requirements).
 #   factorio-rcon-py: only the Factorio client (worlds/factorio/Client.py).
 SKIPPED_REQUIREMENTS = re.compile(
     rb"(?i)^(kivy|kivymd|pyshortcuts|pymem|pymemoryeditor|dolphin-memory-engine|mpyq|portpicker|aiohttp|loguru"
-    rb"|protobuf|nest-asyncio|factorio-rcon-py)([^A-Za-z0-9_.-]|$)")
+    rb"|nest-asyncio|factorio-rcon-py)([^A-Za-z0-9_.-]|$)")
 # Network git commands are retried: one GitHub connection timeout failed whole CI runs. A transfer that stalls
 # under 1 KB/s for 60 s fails instead of hanging; git has no setting for its connect phase, which the OS bounds.
 GIT_TRIES = 4
@@ -96,11 +96,13 @@ def filter_requirements(data: bytes) -> bytes:
 def runtime_requirements(ap: Path, pins: dict[str, str]) -> bytes:
     """What both runtimes install: Archipelago's requirements and every world's own requirements.txt, filtered,
     plus the pinned packages pallago adds itself (snes-sni: requests, which Archipelago gets only through the
-    skipped Kivy; lupa, the Lua games' runtime)."""
+    skipped Kivy; lupa, the Lua games' runtime; attrs and psutil, below)."""
     files = [ap / "requirements.txt", *sorted(ap.glob("worlds/*/requirements.txt"))]
     # A blank line after each file ends a trailing "\\" continuation (worlds/soe's file ends with one).
     data = b"".join(filter_requirements(f.read_bytes()).rstrip(b"\r\n") + b"\n\n" for f in files)
-    return data + f"requests=={pins['REQUESTS_VERSION']}\nlupa=={pins['LUPA_VERSION']}\n".encode()
+    # Community worlds import attrs, psutil and protobuf (worlds/_sc2common's pin) when they load; keep them.
+    return data + (f"requests=={pins['REQUESTS_VERSION']}\nlupa=={pins['LUPA_VERSION']}\n"
+                   f"attrs=={pins['ATTRS_VERSION']}\npsutil=={pins['PSUTIL_VERSION']}\n").encode()
 
 
 def install_universal_tracker(pins: dict[str, str], tracker: Path) -> None:
