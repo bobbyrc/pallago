@@ -62,10 +62,10 @@ jobs:
       - name: Pinned Python
         run: uv python install "$(grep '^PYTHON_VERSION=' helper/pins.env | cut -d= -f2)"
       # evermore: soeclient builds with MSYS2's UCRT64 gcc (packaging/build_runtime.py); MSYS2 is on the runner.
+      # The toolchain is the exact package files in packaging/msys2-packages.txt, checked by SHA-256.
       - name: MSYS2 toolchain for soeclient
         if: runner.os == 'Windows'
-        shell: pwsh
-        run: C:\msys64\usr\bin\bash.exe -lc "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-zlib make perl"
+        run: uv run --no-project --python 3.13 packaging/build_runtime.py --msys2-toolchain
       - name: Build runtime
         run: uv run --no-project --python 3.13 packaging/build_runtime.py
       - name: Smoke test the moved runtime

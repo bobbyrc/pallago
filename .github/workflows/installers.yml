@@ -50,9 +50,10 @@ jobs:
         run: rustup toolchain install
 
       # evermore: soeclient builds with MSYS2's UCRT64 gcc (packaging/build_runtime.py); MSYS2 is on the runner.
+      # The toolchain is the exact package files in packaging/msys2-packages.txt, checked by SHA-256.
       - name: MSYS2 toolchain for soeclient
         shell: pwsh
-        run: C:\msys64\usr\bin\bash.exe -lc "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-zlib make perl"
+        run: uv run --no-project --python 3.13 packaging/build_runtime.py --msys2-toolchain
       - name: Build the installer
         shell: pwsh
         run: packaging/build-tauri-windows.ps1
