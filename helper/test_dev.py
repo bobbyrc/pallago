@@ -21,7 +21,7 @@ class ReadPins(unittest.TestCase):
 class FilterRequirements(unittest.TestCase):
     def test_drops_skipped_packages_and_keeps_the_rest_byte_for_byte(self):
         data = (b"kivy>=2\nKivy==1\r\npymem; sys_platform=='win32'\nkivy-foo\n"
-                b"kivymd>=1\nwebsockets>=13\r\n")
+                b"kivymd>=1\nwebsockets>=13\r\nnest-asyncio >= 1.5.5\nfactorio-rcon-py==2.1.3\nprotobuf==6\n")
         self.assertEqual(dev.filter_requirements(data), b"kivy-foo\nwebsockets>=13\r\n")
 
 
@@ -49,12 +49,13 @@ class RuntimeRequirements(unittest.TestCase):
                 "worlds/soe/requirements.txt": b"pyevermizer==0.50.1 \\\n  --hash=sha256:aa \\\n",
                 "worlds/tww/requirements.txt": b"dolphin-memory-engine>=1.3.0\ncryptography>=45.0.7\n",
                 "worlds/jakanddaxter/requirements.txt": b"PyMemoryEditor>=2.0.1\n",
-                "worlds/_sc2common/requirements.txt": b"mpyq>=0.2.5\nportpicker>=1.5.2\n",
+                "worlds/_sc2common/requirements.txt": b"mpyq>=0.2.5\nportpicker>=1.5.2\naiohttp>=3.8.4\n"
+                                                      b"loguru>=0.7.0\nprotobuf==6.33.5\n",
                 "worlds/zillion/requirements.txt": b"zilliandomizer @ git+https://x/z@" + b"0" * 40 + b"#0.9.1\n",
             })
             self.assertEqual(dev.runtime_requirements(ap, self.PINS), (
                 b"websockets>=13\n\n"
-                b"portpicker>=1.5.2\n\n"
+                b"\n\n"  # _sc2common: all skipped
                 b"\n\n"  # jakanddaxter: all skipped
                 b"pyevermizer==0.50.1 \\\n  --hash=sha256:aa \\\n\n"  # the blank line ends the continuation
                 b"cryptography>=45.0.7\n\n"
