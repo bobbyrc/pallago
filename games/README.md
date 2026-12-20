@@ -131,3 +131,21 @@ imports inside its functions.
 - **Final Fantasy and Final Fantasy Mystic Quest are made on the randomizer's website.** Final Fantasy
   comes first there, with its settings file (`.yaml`) and ROM; Mystic Quest last, from the `.apmq` pallago
   makes. Their `finished_rom` key says how each is checked.
+
+## Games pallago can't support, and why
+
+A feasibility study of the Archipelago ROM games that normally need BizHawk found four that pallago can't
+run with RetroArch today (issue #88). The Library lists them as "Not supported".
+
+- **Super Mario Land 2** (Game Boy): its client patches game code in ROM banks on every tick, to grant items
+  such as the Mushroom. No RetroArch core exposes ROM to writes through the network commands, and the
+  patched ROM file can't be changed under a running core (`docs/superpowers/specs/2026-12-16-bridge-consoles.md`).
+- **Adventure** (Atari 2600): its Lua connector hooks single CPU instructions (`event.onmemoryexecute`) and
+  rewrites CPU registers in the middle of a frame. RetroArch has no command for either.
+- **Landstalker**: its client is a separate Windows-only program that builds the ROM itself and reads the
+  emulator's process memory.
+- **The Wind Waker**: needs the Dolphin emulator and `dolphin_memory_engine`, not RetroArch.
+
+What would change the answer: a RetroArch command for execution hooks or for raw ROM-bank access (the first
+two), a client that runs on every OS (Landstalker), or a decision to support a second emulator (The Wind
+Waker).
