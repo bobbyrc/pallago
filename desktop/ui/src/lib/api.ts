@@ -379,6 +379,9 @@ export interface LibraryView {
   unrecognised: LibraryFile[];
   /** All of them, counting those past the first 100. */
   unrecognisedCount: number;
+  // pc-installed:
+  /** Each PC game found installed in Steam, by Archipelago's name: the folder it is in. */
+  steam: Record<string, string>;
 }
 
 // community:

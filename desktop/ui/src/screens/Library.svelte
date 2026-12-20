@@ -41,7 +41,7 @@
     onHostFile: (path: string) => void; // "Host a game with this" for a dropped .yaml
   } = $props();
 
-  let view = $state<LibraryView>({ folders: [], scanning: false, scanDone: 0, scanTotal: 0, games: [], error: null, unrecognised: [], unrecognisedCount: 0 });
+  let view = $state<LibraryView>({ folders: [], scanning: false, scanDone: 0, scanTotal: 0, games: [], error: null, unrecognised: [], unrecognisedCount: 0, steam: {} });
   let seen = false;   // a snapshot event arrived, so the first library() reply is older
   // recipes: every PC game with a recipe, and how far each is set up.
   let recipes = $state<RecipeGame[]>([]);
@@ -182,7 +182,7 @@
   const play = (game: LibraryGame) => (game.patch ? onPlay(game.patch) : choosePatch(game));
 
   // community-library: official and community games in one list; each appears once.
-  const entries: Entry[] = $derived(libraryEntries(view.games, recipes, community));
+  const entries: Entry[] = $derived(libraryEntries(view.games, recipes, community, view.steam));
 
   // Filters: the sidebar's section, the status segment, the console menu and the search box.
   let section = $state<Section>("all");

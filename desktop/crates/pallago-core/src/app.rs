@@ -191,6 +191,8 @@ struct Inner {
     // library:
     library_run: Option<CatalogRun>,
     library: Mutex<LibraryState>,
+    // pc-installed: the PC games found in Steam, from the last Library scan.
+    steam: Mutex<std::collections::BTreeMap<String, String>>,
     // library-frontend:
     /// Caps the cover downloads running at once.
     art_slots: tokio::sync::Semaphore,
@@ -417,6 +419,7 @@ impl App {
                 supervisor,
                 library_run,
                 library: Mutex::new(LibraryState::default()),
+                steam: Mutex::default(),
                 // library-frontend:
                 art_slots: tokio::sync::Semaphore::new(4),
                 covers,
@@ -2092,7 +2095,7 @@ impl Inner {
                 settings.recent_patches.clone(),
             )
         };
-        library::view(
+        let mut view = library::view(
             &lock(&self.library),
             &self.recipe_game_names(),
             &folders,
@@ -2100,7 +2103,9 @@ impl Inner {
             &copies,
             &patches,
             self.os,
-        )
+        );
+        view.steam = lock(&self.steam).clone();
+        view
     }
 
     fn emit_library(&self) {
@@ -2115,6 +2120,19 @@ impl Inner {
         }
         self.emit_library();
         loop {
+            // pc-installed: Steam's own records of what it installed, read again on every scan.
+            let paths = &self.retroarch;
+            let (os, home, env) = (paths.os, paths.home.clone(), paths.env.clone());
+            let steam = tokio::task::spawn_blocking(move || {
+                let games = crate::recipe::steam_games();
+                crate::recipe::installed_in_steam(
+                    &games,
+                    &crate::recipe::steam_apps(os, &home, &env),
+                )
+            })
+            .await
+            .unwrap_or_default();
+            *lock(&self.steam) = steam;
             let games = lock(&self.library).games.clone();
             let games = match games {
                 Some(games) => Ok(games),
@@ -4800,6 +4818,35 @@ mod tests {
         let view = sink.last_library().unwrap();
         assert_eq!(view.error.as_deref(), Some(library::NO_HELPER));
         assert!(view.games.is_empty() && !view.scanning);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // pc-installed:
+    #[tokio::test]
+    async fn library_refresh_finds_pc_games_installed_in_steam() {
+        let dir = temp_dir("library-steam");
+        let sink = Recorder::new();
+        let app = new_app(&dir, None, &sink, &Parts::new(&dir));
+        let apps = dir.join(".local/share/Steam/steamapps");
+        fs::create_dir_all(&apps).unwrap();
+        fs::write(
+            apps.join("appmanifest_367520.acf"),
+            "\"AppState\"\n{\n\t\"installdir\"\t\t\"Hollow Knight\"\n}\n",
+        )
+        .unwrap();
+        app.library_rescan().await;
+        let folder = apps
+            .join("common/Hollow Knight")
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(
+            app.library().await.steam,
+            std::collections::BTreeMap::from([("Hollow Knight".to_string(), folder)])
+        );
+        // Uninstalled in Steam: the next refresh drops it.
+        fs::remove_file(apps.join("appmanifest_367520.acf")).unwrap();
+        app.library_rescan().await;
+        assert!(sink.last_library().unwrap().steam.is_empty());
         fs::remove_dir_all(&dir).unwrap();
     }
 

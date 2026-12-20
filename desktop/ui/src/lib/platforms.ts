@@ -20,7 +20,9 @@ export type Status = { kind: "ready" | "needs" | "off" | "quiet"; text: string }
 /** A community game: on the community list, installed, or both. */
 export type CommunityGame = { listed: ListedWorld | null; installed: InstalledWorld | null };
 /** One card: a ROM game (`rom`), a PC game (`recipe`) or a community game (`community`). */
-export type Entry = { key: string; name: string; title: string; description: string; platform: Platform; status: Status; rom?: LibraryGame; recipe?: RecipeGame; community?: CommunityGame };
+export type Entry = { key: string; name: string; title: string; description: string; platform: Platform; status: Status; rom?: LibraryGame; recipe?: RecipeGame; community?: CommunityGame;
+  /** pc-installed: the folder Steam installed the game in, when it is found there. */
+  steam?: string };
 
 export const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 /** The ROM's own name, then what to add: "in SNES.zip · header removed". */

@@ -9,6 +9,7 @@ use crate::seams::Os;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -980,44 +981,117 @@ fn vdf_value(text: &str, key: &str) -> Option<String> {
         })
 }
 
-/// Where Steam installed this app, in each library that lists it: read from
-/// `libraryfolders.vdf` and the app's `appmanifest_<id>.acf`. Only reads.
+/// The largest Steam file read; real manifests and library lists are a few KB.
+const STEAM_FILE_LIMIT: u64 = 1024 * 1024;
+
+/// A Steam file's text, when it is a plain file (not a link) of at most `STEAM_FILE_LIMIT`.
+fn read_steam_file(path: &Path) -> Option<String> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > STEAM_FILE_LIMIT {
+        return None;
+    }
+    let mut text = String::new();
+    fs::File::open(path)
+        .ok()?
+        .take(STEAM_FILE_LIMIT)
+        .read_to_string(&mut text)
+        .ok()?;
+    Some(text)
+}
+
+/// pc-installed: every app Steam has installed, in every library, with its folders: one pass over
+/// `libraryfolders.vdf` and the `appmanifest_<id>.acf` files, and nothing else. Only reads; an
+/// unreadable, linked, huge or malformed file is skipped.
+pub fn steam_apps(
+    os: Os,
+    home: &Path,
+    env: &BTreeMap<String, String>,
+) -> BTreeMap<u32, Vec<PathBuf>> {
+    let mut libraries = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut add = |path: PathBuf| {
+        // ~/.steam/steam is usually a link to another Steam folder: read each library once.
+        if seen.insert(fs::canonicalize(&path).unwrap_or_else(|_| path.clone())) {
+            libraries.push(path);
+        }
+    };
+    for root in steam_roots(os, home, env) {
+        let list = read_steam_file(&root.join("steamapps").join("libraryfolders.vdf"));
+        add(root);
+        for line in list.iter().flat_map(|text| text.lines()) {
+            if let [k, v] = vdf_strings(line).as_slice()
+                && k.eq_ignore_ascii_case("path")
+            {
+                add(PathBuf::from(v));
+            }
+        }
+    }
+    let mut found: BTreeMap<u32, Vec<PathBuf>> = BTreeMap::new();
+    for library in libraries {
+        let apps = library.join("steamapps");
+        let Ok(entries) = fs::read_dir(&apps) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(app) = name
+                .to_str()
+                .and_then(|n| n.strip_prefix("appmanifest_")?.strip_suffix(".acf"))
+                .and_then(|id| id.parse::<u32>().ok())
+            else {
+                continue;
+            };
+            let Some(manifest) = read_steam_file(&entry.path()) else {
+                continue;
+            };
+            // Bit 4 is "fully installed"; a first download in progress lacks it.
+            let downloading = vdf_value(&manifest, "StateFlags")
+                .and_then(|f| f.parse::<u32>().ok())
+                .is_some_and(|f| f & 4 == 0);
+            let Some(dir) = vdf_value(&manifest, "installdir") else {
+                continue;
+            };
+            if !downloading && check_rel(&dir, false).is_ok() && !dir.contains('/') {
+                let folder = apps.join("common").join(dir);
+                let folders = found.entry(app).or_default();
+                if !folders.contains(&folder) {
+                    folders.push(folder);
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Where Steam installed this app, in each library that has it.
 pub fn find_in_steam(
     os: Os,
     home: &Path,
     env: &BTreeMap<String, String>,
     app: u32,
 ) -> Vec<PathBuf> {
-    let mut libraries = Vec::new();
-    for root in steam_roots(os, home, env) {
-        libraries.push(root.clone());
-        if let Ok(text) = fs::read_to_string(root.join("steamapps").join("libraryfolders.vdf")) {
-            for line in text.lines() {
-                if let [k, v] = vdf_strings(line).as_slice()
-                    && k.eq_ignore_ascii_case("path")
-                {
-                    libraries.push(PathBuf::from(v));
-                }
-            }
-        }
-    }
-    let mut found = Vec::new();
-    for library in libraries {
-        let apps = library.join("steamapps");
-        let Ok(manifest) = fs::read_to_string(apps.join(format!("appmanifest_{app}.acf"))) else {
-            continue;
-        };
-        let Some(dir) = vdf_value(&manifest, "installdir") else {
-            continue;
-        };
-        if check_rel(&dir, false).is_ok() && !dir.contains('/') {
-            let folder = apps.join("common").join(dir);
-            if !found.contains(&folder) {
-                found.push(folder);
-            }
-        }
-    }
-    found
+    steam_apps(os, home, env).remove(&app).unwrap_or_default()
+}
+
+/// pc-installed: Archipelago's game name -> the Steam apps that are that game.
+const STEAM_GAMES: &str = include_str!("../data/steam-apps.json");
+
+pub fn steam_games() -> BTreeMap<String, Vec<u32>> {
+    serde_json::from_str(STEAM_GAMES).expect("data/steam-apps.json is valid")
+}
+
+/// Each game found in Steam, by Archipelago's name, with the folder it is installed in.
+pub fn installed_in_steam(
+    games: &BTreeMap<String, Vec<u32>>,
+    apps: &BTreeMap<u32, Vec<PathBuf>>,
+) -> BTreeMap<String, String> {
+    games
+        .iter()
+        .filter_map(|(game, ids)| {
+            let folder = ids.iter().find_map(|id| apps.get(id)?.first())?;
+            Some((game.clone(), folder.to_string_lossy().into_owned()))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1371,6 +1445,134 @@ pub(crate) mod tests {
         fs::write(apps.join("appmanifest_6.acf"), "\"installdir\" \"..\"\n").unwrap();
         assert!(find_in_steam(Os::Windows, &home, &env, 6).is_empty());
         fs::remove_dir_all(&home).unwrap();
+    }
+
+    // pc-installed:
+    fn manifest(apps: &Path, app: u32, body: &str) {
+        fs::create_dir_all(apps).unwrap();
+        fs::write(
+            apps.join(format!("appmanifest_{app}.acf")),
+            format!("\"AppState\"\n{{\n\t\"appid\"\t\t\"{app}\"\n{body}}}\n"),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn one_steam_scan_finds_every_installed_app_in_every_library() {
+        let home = temp_dir("steam-scan");
+        let disk = home.join("Disk/SteamLibrary");
+        let escaped = disk.to_string_lossy().replace('\\', "\\\\");
+        let program_files = home.join("PF86");
+        let env = BTreeMap::from([(
+            "ProgramFiles(x86)".to_string(),
+            program_files.to_string_lossy().into_owned(),
+        )]);
+        for (os, root) in [
+            (Os::MacOs, home.join("Library/Application Support/Steam")),
+            (
+                Os::Linux,
+                home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"),
+            ),
+            (Os::Windows, program_files.join("Steam")),
+        ] {
+            let apps = root.join("steamapps");
+            manifest(
+                &apps,
+                10,
+                "\t\"StateFlags\"\t\t\"4\"\n\t\"installdir\"\t\t\"Ten\"\n",
+            );
+            // Still downloading for the first time: not installed yet.
+            manifest(
+                &apps,
+                11,
+                "\t\"StateFlags\"\t\t\"1026\"\n\t\"installdir\"\t\t\"Eleven\"\n",
+            );
+            // No install folder: nothing to show.
+            manifest(&apps, 12, "\t\"StateFlags\"\t\t\"4\"\n");
+            // Malformed text and a file that only looks like a manifest are skipped, not fatal.
+            fs::write(
+                apps.join("appmanifest_13.acf"),
+                "\"installdir\n{{{\0\u{fffd}",
+            )
+            .unwrap();
+            fs::write(apps.join("appmanifest_x.acf"), "\"installdir\" \"X\"\n").unwrap();
+            // A huge manifest is never read.
+            let huge = fs::File::create(apps.join("appmanifest_14.acf")).unwrap();
+            huge.set_len(STEAM_FILE_LIMIT + 1).unwrap();
+            fs::write(
+                apps.join("libraryfolders.vdf"),
+                format!("\"libraryfolders\"\n{{\n\t\"1\"\n\t{{\n\t\t\"path\"\t\t\"{escaped}\"\n\t}}\n\t\"2\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t}}\n}}\n",
+                    home.join("gone").to_string_lossy().replace('\\', "\\\\")),
+            )
+            .unwrap();
+            manifest(
+                &disk.join("steamapps"),
+                20,
+                "\t\"installdir\"\t\t\"Twenty\"\n",
+            );
+            let found = steam_apps(os, &home, &env);
+            assert_eq!(
+                found,
+                BTreeMap::from([
+                    (10, vec![apps.join("common/Ten")]),
+                    (20, vec![disk.join("steamapps/common/Twenty")]),
+                ]),
+                "{os:?}"
+            );
+            fs::remove_dir_all(&root).unwrap();
+        }
+        // A malformed or huge libraryfolders.vdf leaves the Steam folder's own library.
+        let root = home.join("Library/Application Support/Steam");
+        manifest(&root.join("steamapps"), 10, "\t\"installdir\"\t\t\"Ten\"\n");
+        fs::write(root.join("steamapps/libraryfolders.vdf"), "\"path\" \"").unwrap();
+        assert_eq!(steam_apps(Os::MacOs, &home, &env).len(), 1);
+        let vdf = fs::File::create(root.join("steamapps/libraryfolders.vdf")).unwrap();
+        vdf.set_len(STEAM_FILE_LIMIT + 1).unwrap();
+        assert_eq!(steam_apps(Os::MacOs, &home, &env).len(), 1);
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn steam_links_are_not_followed_and_a_library_is_read_once() {
+        let home = temp_dir("steam-links");
+        let root = home.join(".local/share/Steam");
+        manifest(&root.join("steamapps"), 10, "\t\"installdir\"\t\t\"Ten\"\n");
+        // ~/.steam/steam is usually a link to the same Steam folder: one library, not two.
+        fs::create_dir_all(home.join(".steam")).unwrap();
+        std::os::unix::fs::symlink(&root, home.join(".steam/steam")).unwrap();
+        // A manifest that is a link to a file elsewhere is not read.
+        let outside = home.join("outside.acf");
+        fs::write(&outside, "\"installdir\" \"Out\"\n").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("steamapps/appmanifest_30.acf")).unwrap();
+        assert_eq!(
+            steam_apps(Os::Linux, &home, &BTreeMap::new()),
+            BTreeMap::from([(10, vec![root.join("steamapps/common/Ten")])])
+        );
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn the_steam_apps_file_names_each_game_with_its_apps() {
+        let games = steam_games();
+        assert!(games.len() > 30);
+        assert_eq!(games["Hollow Knight"], vec![367520]);
+        assert!(games.values().all(|apps| !apps.is_empty()));
+        let apps = BTreeMap::from([
+            (367520, vec![PathBuf::from("/lib/common/Hollow Knight")]),
+            (1, vec![PathBuf::from("/lib/common/Other")]),
+            (2300, vec![PathBuf::from("/lib/common/DOOM II")]),
+        ]);
+        assert_eq!(
+            installed_in_steam(&games, &apps),
+            BTreeMap::from([
+                ("DOOM II".to_string(), "/lib/common/DOOM II".to_string()),
+                (
+                    "Hollow Knight".to_string(),
+                    "/lib/common/Hollow Knight".to_string()
+                ),
+            ])
+        );
     }
 
     #[test]
