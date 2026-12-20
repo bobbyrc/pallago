@@ -1084,6 +1084,10 @@ pub struct Friend {
     pub game: String,
     /// Their kept file is gone from this computer: add it again, or remove them.
     pub missing: bool,
+    /// rom-warning: their game can't be shuffled until pallago finds its ROM on this computer.
+    pub needs_rom: bool,
+    /// rom-warning: their game is one of the Library's ROM games, so adding a ROM folder can find its ROM.
+    pub rom_addable: bool,
 }
 
 /// The file the shuffle made for a friend whose game needs one, when the game runs on this

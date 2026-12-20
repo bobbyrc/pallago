@@ -114,7 +114,7 @@ fn friend_player(
     line: Option<String>,
     own: &str,
     friends: &[FriendRecord],
-) -> Result<(String, String), String> {
+) -> Result<InspectedPlayer, String> {
     let inspected: Inspected = line
         .and_then(|line| serde_json::from_str(&line).ok())
         .filter(|i: &Inspected| i.event == "players")
@@ -141,7 +141,7 @@ fn friend_player(
     if let Some(other) = name_clash(&player.name, own, friends) {
         return Err(friend_duplicate(&player.name, other));
     }
-    Ok((player.name, player.game))
+    Ok(player)
 }
 
 fn friend_duplicate(name: &str, other: &str) -> String {
@@ -179,6 +179,9 @@ struct Inspected {
 struct InspectedPlayer {
     name: String,
     game: String,
+    /// rom-warning: only ever true; see host.py's inspect.
+    #[serde(default)]
+    needs_rom: bool,
 }
 
 #[derive(Deserialize)]
@@ -504,8 +507,19 @@ impl App {
             view.friends.as_mut(),
             g.friends.as_ref(),
         ) {
+            // rom-warning: the warning goes once the Library has found that game's ROM; a game the
+            // Library has no ROM for keeps it, and no ROM folder is offered for it.
+            let roms = self.inner.found_roms();
+            let listed: std::collections::BTreeSet<String> = lock(&self.inner.library)
+                .games
+                .iter()
+                .flatten()
+                .map(|g| g.game.clone())
+                .collect();
             for (friend, record) in shown.iter_mut().zip(kept) {
                 friend.missing = games::friend_file(&folder, &record.file).is_none();
+                friend.needs_rom = record.needs_rom && !roms.contains_key(&record.game);
+                friend.rom_addable = listed.contains(&record.game);
             }
         }
         view
@@ -1066,7 +1080,11 @@ impl App {
             .filter(|f| games::friend_file(&folder, &f.file).is_some())
             .cloned()
             .collect();
-        let (name, game) = match friend_player(line, &record.name, &present) {
+        let InspectedPlayer {
+            name,
+            game,
+            needs_rom,
+        } = match friend_player(line, &record.name, &present) {
             Ok(player) => player,
             Err(message) => {
                 let _ = fs::remove_file(&temp);
@@ -1078,6 +1096,7 @@ impl App {
             name: name.clone(),
             game,
             file: file.clone(),
+            needs_rom,
         };
         // Checked again under the lock: another add may have taken the name meanwhile.
         let kept_in = folder.clone();

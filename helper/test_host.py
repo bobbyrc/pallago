@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import http.server
 import io
@@ -54,6 +55,53 @@ class InspectTests(unittest.TestCase):
                            "name: A\ngame: Pokemon Emerald\n---\nname: B\ngame: {Pokemon Emerald: 1, Other: 1}\n")
         result = host.inspect([path], {"Pokemon Emerald"})
         self.assertEqual([(p["name"], p["game"]) for p in result["players"]], [("A", "Pokemon Emerald"), ("B", "Random game")])
+
+
+    def test_marks_players_whose_game_needs_a_rom_to_shuffle(self):
+        mario = one_player(self.dir.name, "Mario", "Super Mario World")
+        ash = emerald(self.dir.name, "Ash")
+        random = player_file(self.dir.name, "r.yaml", "name: R\ngame: {Super Mario World: 1, Pokemon Emerald: 1}\n")
+        asked = []
+        result = host.inspect([mario, ash, random], {"Super Mario World", "Pokemon Emerald"},
+                              lambda game: asked.append(game) or game == "Super Mario World")
+        self.assertEqual([p.get("needs_rom") for p in result["players"]], [True, None, None])
+        self.assertNotIn("Random game", asked)
+
+    def test_a_failing_rom_check_marks_nothing(self):
+        def broken(game):
+            raise RuntimeError("no settings")
+        result = host.inspect([emerald(self.dir.name, "Ash")], {"Pokemon Emerald"}, broken)
+        self.assertEqual(result["players"][0].get("needs_rom"), None)
+
+    def test_a_rom_check_naming_the_missing_path_counts_on_windows_too(self):
+        missing = "C:\\Users\\Ash\\AppData\\Local\\Temp\\pallago-no-rom-1\\rom"
+
+        def world(error):
+            class World:
+                @classmethod
+                def stage_assert_generate(cls, _):
+                    raise error
+            return World
+
+        class Wrapping:  # a world that catches the OSError and raises its own, without naming the path
+            @classmethod
+            def stage_assert_generate(cls, _):
+                try:
+                    open(missing, "rb")
+                except OSError:
+                    raise RuntimeError("Couldn't read the base ROM")
+
+        self.assertTrue(host.dry_run(world(FileNotFoundError(errno.ENOENT, "No such file", missing)), missing))
+        self.assertTrue(host.dry_run(Wrapping, missing))
+        self.assertTrue(host.dry_run(world(FileNotFoundError(repr(missing))), missing))
+        self.assertTrue(host.dry_run(world(FileNotFoundError(missing)), missing))
+        self.assertFalse(host.dry_run(world(FileNotFoundError(errno.ENOENT, "No such file", "C:\\other")), missing))
+        self.assertFalse(host.dry_run(world(AttributeError("no options")), missing))
+
+    def test_bounded_gives_up_on_a_slow_or_failing_check(self):
+        self.assertEqual(host.bounded(lambda: True, 5), True)
+        self.assertIsNone(host.bounded(lambda: time.sleep(2) or True, 0.05))
+        self.assertIsNone(host.bounded(lambda: 1 / 0, 5))
 
 
 class GenerateTests(unittest.TestCase):
@@ -230,6 +278,13 @@ class InspectWireTests(unittest.TestCase):
             self.assertEqual(json.loads(run.stdout.decode("utf-8"))["players"][0]["name"], "Zoë")
 
 
+    def test_inspect_marks_a_game_that_needs_its_rom_to_shuffle(self):
+        with tempfile.TemporaryDirectory() as d:
+            files = [one_player(d, "Mario", "Super Mario World"), emerald(d, "Ash")]
+            event = run_inspect(d, files)
+        self.assertEqual([(p["name"], p.get("needs_rom")) for p in event["players"]], [("Mario", True), ("Ash", None)])
+
+
 class ServeTests(unittest.TestCase):
     def test_serves_on_localhost_and_stops_when_stdin_closes(self):
         with tempfile.TemporaryDirectory() as d:
@@ -332,6 +387,15 @@ def run_generate(directory: str, files: list[str], roms: dict[str, str] | None =
     return (json.loads(lines[-1]) if lines else {"event": "none", "stderr": run.stderr.decode()[-2000:]}), time.monotonic() - start
 
 
+def run_inspect(directory: str, files: list[str]) -> dict:
+    """The last event of `host.py inspect`, with Archipelago's user folder in directory."""
+    env = {**os.environ, "PALLAGO_AP_USER_DIR": os.path.join(directory, "user")}
+    run = subprocess.run([sys.executable, os.path.join(HERE, "host.py"), "inspect", *files],
+                         capture_output=True, env=env, stdin=subprocess.DEVNULL, timeout=GENERATE_TIMEOUT)
+    lines = run.stdout.decode().strip().splitlines()
+    return json.loads(lines[-1]) if lines else {"event": "none", "stderr": run.stderr.decode()[-2000:]}
+
+
 def one_player(directory: str, name: str, game: str) -> str:
     return player_file(directory, f"{name}.yaml", f"name: {name}\ngame: {json.dumps(game)}\n{json.dumps(game)}: {{}}\n")
 
@@ -408,6 +472,12 @@ class GamesTableGenerateTest(unittest.TestCase):
         self.assertGreaterEqual(len(games), 16)
         with ThreadPoolExecutor(max_workers=4) as pool:
             results = list(pool.map(self.generate, games))
+        # rom-warning: inspect warns exactly for the games that fail to shuffle without their ROM.
+        with tempfile.TemporaryDirectory() as d:
+            inspected = run_inspect(d, [one_player(d, f"P{i}", game) for i, game in enumerate(games)])
+        warned = {p["game"] for p in inspected["players"] if p.get("needs_rom")}
+        missing = {game for game, event, _ in results if event.get("message") == host.NEEDS_ROM.format(what=game)}
+        self.assertEqual(warned, missing)
         for game, event, with_rom in results:
             with self.subTest(game=game):
                 if event.get("event") == "generated":

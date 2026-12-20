@@ -63,6 +63,9 @@ pub(crate) struct FriendRecord {
     pub name: String,
     pub game: String,
     pub file: String,
+    /// rom-warning: their game can't be shuffled without its base ROM (host.py inspect's `needs_rom`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_rom: bool,
 }
 
 impl GameRecord {
@@ -87,6 +90,8 @@ impl GameRecord {
                         name: f.name.clone(),
                         game: f.game.clone(),
                         missing: false,
+                        needs_rom: false,
+                        rom_addable: false,
                     })
                     .collect()
             }),
@@ -625,6 +630,7 @@ mod tests {
                 name: "Mara".into(),
                 game: "Stardew Valley".into(),
                 file: "friend-0123456789abcdef0123456789abcdef.yaml".into(),
+                needs_rom: true,
             }]),
             website: true,
             link: Some("https://archipelago.gg/room/abc".into()),

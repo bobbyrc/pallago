@@ -914,6 +914,31 @@ describe("Play with friends", () => {
     expect(fake.calls.find((c) => c.method === "friendsStart")?.args).toEqual([expect.any(String), false]);
   });
 
+  // rom-warning:
+  it("warns on the row of a friend whose game needs a ROM this computer lacks, until a ROM folder is added", async () => {
+    const fake = start("friendsNeedsRom", "inviting");
+    const warning = /To shuffle Mara's A Link to the Past, pallago needs its ROM on this computer\./;
+    expect(await screen.findByText(warning)).toBeTruthy();
+    expect(screen.queryByText(/To shuffle Sam's/)).toBeNull();
+    expect((await button("Start the game")).hasAttribute("disabled")).toBe(false);
+    await fireEvent.click(await button("Add a ROM folder…"));
+    await waitFor(() => expect(fake.calls.some((c) => c.method === "libraryAddFolder")).toBe(true));
+    await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
+  });
+
+  it("offers no ROM folder for a game the Library has no ROM for, but still warns", async () => {
+    start("friendsNeedsRomUnlisted", "inviting");
+    expect(await screen.findByText(/To shuffle Mara's A Link to the Past, pallago needs its ROM on this computer\./)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add a ROM folder…" })).toBeNull();
+  });
+
+  it("shows no ROM warning when every friend's game can be shuffled", async () => {
+    start("friendsCollecting", "inviting");
+    await screen.findByText("Mara");
+    expect(screen.queryByText(/needs its ROM/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add a ROM folder…" })).toBeNull();
+  });
+
   it("the archipelago.gg line about sending the game is shown only for archipelago.gg", async () => {
     start("friendsCollecting", "inviting");
     const line = /Start sends your shuffled game to archipelago\.gg/;

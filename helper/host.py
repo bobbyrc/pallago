@@ -3,7 +3,8 @@
 Usage (one command per run; every line on stdout is one JSON object, the last one says how it ended):
 
   host.py inspect FILE...
-      {"event": "players", "players": [{"file", "name", "game"}], "problems": [{"file", "message", "game"?}]}
+      {"event": "players", "players": [{"file", "name", "game", "needs_rom"?}], "problems": [{"file", "message", "game"?}]}
+      needs_rom (only ever true) means the player's game can't be shuffled here without its base ROM.
   host.py generate --out DIR [--rom GAME PATH]... FILE...
       {"event": "progress", "message"}*  then  {"event": "generated", "path": "DIR/AP_....zip"}
   host.py upload ZIP [--site https://archipelago.gg]
@@ -15,6 +16,7 @@ Any command can end with {"event": "error", "message": plain words, "player": na
 Archipelago is imported lazily so that nothing it prints reaches the real stdout (see __main__).
 """
 import argparse
+import functools
 import http.cookiejar
 import json
 import logging
@@ -24,6 +26,7 @@ import shutil
 import signal
 import socket
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -73,7 +76,66 @@ def known_games() -> set[str]:
     return set(AutoWorldRegister.world_types)
 
 
-def inspect(files: list[str], games: set[str]) -> dict:
+def rom_required(game: str, timeout: float = 10) -> bool:
+    """rom-warning: whether game's world refuses to shuffle without its base ROM. A dry run of the world's own
+    pre-shuffle check (the step that fails at Shuffle) with its rom_file pointed at a path that doesn't exist,
+    so no ROM is read. True only when the check names that path; a pass, any other failure (Final Fantasy's
+    check needs the real player options) or a check slower than timeout means False."""
+    import play
+    import settings
+    from worlds.AutoWorld import AutoWorldRegister
+    world = AutoWorldRegister.world_types.get(game)
+    group = getattr(settings.get_settings(), world.settings_key, None) if world else None
+    if group is None or not hasattr(type(group), "rom_file"):
+        return False
+    missing = os.path.join(tempfile.gettempdir(), f"pallago-no-rom-{uuid.uuid4().hex}", "rom")
+
+    def check() -> bool:
+        settings.no_gui = True  # a missing ROM raises instead of opening a file dialog
+        override = play.set_rom_file(group, missing)
+        try:
+            return dry_run(world, missing)
+        finally:
+            play.restore_rom_file(*override)
+
+    return bounded(check, timeout) is True
+
+
+def dry_run(world, missing: str) -> bool:
+    """Whether world's pre-shuffle check fails for want of the file at missing: an OSError for that path anywhere
+    in the exception's chain, else its message naming the path as is or repr()-escaped (Windows doubles the
+    backslashes)."""
+    try:
+        world.stage_assert_generate(None)
+    except Exception as error:
+        seen, e = set(), error
+        while e is not None and id(e) not in seen:
+            seen.add(id(e))
+            if isinstance(e, OSError) and missing in (e.filename, e.filename2):
+                return True
+            e = e.__cause__ or e.__context__
+        text = "".join(traceback.format_exception_only(error))
+        return missing in text or repr(missing)[1:-1] in text
+    return False
+
+
+def bounded(fn: Callable[[], object], timeout: float) -> object:
+    """fn() run on a daemon thread; None if it raises or takes longer than timeout, which it is left to finish."""
+    result = []
+
+    def run():
+        try:
+            result.append(fn())
+        except Exception:
+            logging.error(traceback.format_exc())
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(timeout)
+    return result[0] if result else None
+
+
+def inspect(files: list[str], games: set[str], rom_check: Callable[[str], bool] = lambda _: False) -> dict:
     players, problems = [], []
     for path in files:
         try:
@@ -90,6 +152,12 @@ def inspect(files: list[str], games: set[str]) -> dict:
             problems.append(problem)
             continue
         players += [{"file": path, "name": name, "game": game} for name, game in found]
+    for player in players:
+        try:
+            if player["game"] != "Random game" and rom_check(player["game"]):
+                player["needs_rom"] = True
+        except Exception:  # rom-warning: a dry run that fails says nothing
+            logging.error(traceback.format_exc())
     return {"event": "players", "players": players, "problems": problems}
 
 
@@ -326,7 +394,7 @@ def main(argv: list[str], out: TextIO, watch: TextIO) -> int:
     args = parser.parse_args(argv)
     try:
         if args.cmd == "inspect":
-            emit(inspect(args.files, known_games()))
+            emit(inspect(args.files, known_games(), functools.cache(rom_required)))
         elif args.cmd == "generate":
             emit({"event": "generated", "path": generate(args.files, args.out, emit, dict(args.rom))})
         elif args.cmd == "upload":

@@ -824,6 +824,8 @@ export const states: State[] = [
     } },
   { name: "friends-invite-missing", query: "screen=inviting&scenario=friendsMissing",
     reach: (p) => expect(p.getByRole("region", { name: "Who's in" }).getByText("Their file is missing from this computer.")).toBeVisible() },
+  { name: "friends-invite-needs-rom", query: "screen=inviting&scenario=friendsNeedsRom",
+    reach: (p) => expect(p.getByRole("region", { name: "Who's in" }).getByText(/To shuffle Mara's A Link to the Past/)).toBeVisible() },
   { name: "friends-start-missing", query: "screen=inviting&scenario=friendsMissing",
     reach: async (p) => {
       await p.getByRole("button", { name: "Start the game" }).click();
