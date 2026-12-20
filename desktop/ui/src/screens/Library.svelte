@@ -15,6 +15,7 @@
   import GameDrawer from "../lib/GameDrawer.svelte";
   import Icon from "../lib/Icon.svelte";
   import InstallConfirm, { type Confirm } from "../lib/InstallConfirm.svelte";
+  import { anywayConfirm } from "../lib/ChangedNotice.svelte";
   import ProgressBar from "../lib/ProgressBar.svelte";
   import RomFolders from "../lib/RomFolders.svelte";
   import Segmented from "../lib/Segmented.svelte";
@@ -49,7 +50,7 @@
   const load = artLoader((game) => backend.libraryArt(game));
 
   // community-library: the community list and installed community games. The list loads without holding up the rest.
-  let community = $state<CommunityView>({ installed: [], list: { kind: "loading" }, showAfterDark: false, busy: null, checking: false });
+  let community = $state<CommunityView>({ installed: [], list: { kind: "loading" }, showAfterDark: false, busy: null, checking: false, changed: null });
   let communitySeen = false;
   let confirm = $state<Confirm<CommunityView> | null>(null);
   let problems = $state<Record<string, string>>({});   // by entry key: the last install's or removal's error
@@ -69,7 +70,10 @@
     const chosen = confirm;
     confirm = null;
     if (!chosen) return;
-    try { community = await chosen.install(); } catch (e) { problems[key] = errorOf(e); }
+    try { community = await chosen.install(); } catch (e) {
+      problems[key] = errorOf(e);
+      community = await backend.community();   // changed-world: a changed file's offer comes with the view
+    }
   }
   async function remove(key: string, w: InstalledWorld) {
     problems[key] = "";
@@ -428,7 +432,8 @@
         onsolo={onSolo} onfriends={onFriends} oninvited={onInvited} onchoosefolder={chooseInstallFolder} onopensite={(url) => void shell.openLink(url)}
         folderError={openEntry.recipe ? (folderError[openEntry.recipe.id] ?? "") : ""}
         oninstall={(c) => askInstall(key, c)} onremove={(w) => remove(key, w)} busy={community.busy}
-        removing={removing !== null && removing === openEntry.community?.installed?.path} problem={problems[key] ?? ""} />
+        removing={removing !== null && removing === openEntry.community?.installed?.path} problem={problems[key] ?? ""}
+        changed={community.changed} onanyway={(c) => { problems[key] = ""; confirm = anywayConfirm(c, backend); }} />
     </GameDrawer>
   {:else if drawer?.kind === "folders"}
     <GameDrawer label="ROM folders" onclose={closeDrawer}>

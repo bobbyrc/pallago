@@ -106,7 +106,13 @@ pub struct Release {
     pub repo: String,
     pub after_dark: bool,
     pub unready: bool,
+    /// Up to `OLDER_TRIED` older eligible versions, newest first, tried when this one's file was
+    /// changed after it was listed. Their own `older` is empty.
+    pub older: Vec<Release>,
 }
+
+/// How many older versions an install tries when the newest file doesn't match the list.
+pub const OLDER_TRIED: usize = 3;
 
 /// One release per world, sorted by game. Leaves out prereleases, versions this Archipelago
 /// refuses, and anything not downloaded from a GitHub release.
@@ -114,7 +120,7 @@ pub fn releases(index: &[u8], archipelago_version: &str) -> Result<Vec<Release>,
     let index: RawIndex = serde_json::from_slice(index)
         .map_err(|_| "The community list couldn't be read. Try again later.".to_string())?;
     let archipelago = version_key(archipelago_version);
-    let mut best: HashMap<String, RawEntry> = HashMap::new();
+    let mut eligible: HashMap<String, Vec<RawEntry>> = HashMap::new();
     for entry in index.worlds {
         let Ok(entry) = serde_json::from_value::<RawEntry>(entry) else {
             continue;
@@ -131,42 +137,56 @@ pub fn releases(index: &[u8], archipelago_version: &str) -> Result<Vec<Release>,
         {
             continue;
         }
-        let newer = best.get(&m.id).is_none_or(|old| {
-            let (a, b) = (&old.metadata, m);
-            (version_key(&b.world_version), &b.created_at)
-                > (version_key(&a.world_version), &a.created_at)
-        });
-        if newer {
-            best.insert(m.id.clone(), entry);
-        }
+        eligible.entry(m.id.clone()).or_default().push(entry);
     }
-    let mut out: Vec<Release> = best
+    let mut out: Vec<Release> = eligible
         .into_values()
-        .map(|entry| {
-            let meta = index.meta.get(&entry.metadata.id);
-            let flag = |name: &str| entry.metadata.flags.iter().any(|f| f == name);
-            Release {
-                game: meta
-                    .map(|m| m.game.trim().to_string())
-                    .filter(|g| !g.is_empty())
-                    .unwrap_or_else(|| entry.metadata.id.clone()),
-                description: meta
-                    .map(|m| m.description.trim().to_string())
-                    .unwrap_or_default(),
-                authors: meta.map(|m| m.authors.clone()).unwrap_or_default(),
-                after_dark: flag("after_dark"),
-                unready: flag("unready"),
-                repo: release_repo(&entry.world).unwrap_or_default(),
-                id: entry.metadata.id,
-                version: entry.metadata.world_version,
-                url: entry.world,
-                size: entry.size,
-                sha256: entry.hash_sha256.unwrap_or_default().to_ascii_lowercase(),
-            }
+        .filter_map(|mut entries| {
+            // Newest first.
+            entries.sort_by(|a, b| {
+                let key = |e: &RawEntry| {
+                    (
+                        version_key(&e.metadata.world_version),
+                        e.metadata.created_at.clone(),
+                    )
+                };
+                key(b).cmp(&key(a))
+            });
+            let mut versions = entries
+                .into_iter()
+                .take(1 + OLDER_TRIED)
+                .map(|e| to_release(e, &index.meta));
+            let mut newest = versions.next()?;
+            newest.older = versions.collect();
+            Some(newest)
         })
         .collect();
     out.sort_by_key(|r| (r.game.to_lowercase(), r.id.clone()));
     Ok(out)
+}
+
+fn to_release(entry: RawEntry, meta: &HashMap<String, RawMeta>) -> Release {
+    let meta = meta.get(&entry.metadata.id);
+    let flag = |name: &str| entry.metadata.flags.iter().any(|f| f == name);
+    Release {
+        game: meta
+            .map(|m| m.game.trim().to_string())
+            .filter(|g| !g.is_empty())
+            .unwrap_or_else(|| entry.metadata.id.clone()),
+        description: meta
+            .map(|m| m.description.trim().to_string())
+            .unwrap_or_default(),
+        authors: meta.map(|m| m.authors.clone()).unwrap_or_default(),
+        after_dark: flag("after_dark"),
+        unready: flag("unready"),
+        repo: release_repo(&entry.world).unwrap_or_default(),
+        id: entry.metadata.id,
+        version: entry.metadata.world_version,
+        url: entry.world,
+        size: entry.size,
+        sha256: entry.hash_sha256.unwrap_or_default().to_ascii_lowercase(),
+        older: Vec::new(),
+    }
 }
 
 /// "owner/repo" for an https GitHub release download URL; None for anything else.
@@ -213,25 +233,121 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// The release's file, checked against the index's size and SHA-256.
-pub async fn download(fetch: &dyn Fetch, release: &Release) -> Result<Vec<u8>, String> {
-    download_checked(
+/// A listed file that isn't what the list recorded: the SHA-256 and size pallago got instead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Changed {
+    pub sha256: String,
+    pub size: u64,
+}
+
+/// A listed world's download that matched the list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Download {
+    pub bytes: Vec<u8>,
+    /// The version that matched: the newest, or an older one when the newest was changed.
+    pub release: Release,
+    /// What the newest version's file was changed to, when an older one was installed instead.
+    pub changed: Option<Changed>,
+}
+
+/// The release's file, checked against the index's size and SHA-256. When the newest file was
+/// changed after it was listed, tries the older versions in `older`, newest first. A failure
+/// carries what the newest was changed to, if it was, for installing it anyway.
+pub async fn download(
+    fetch: &dyn Fetch,
+    release: &Release,
+) -> Result<Download, (String, Option<Changed>)> {
+    let got = |_: u64| {}; // runfix-setup: nothing shows a community game's download progress.
+    let bytes = fetch_allowed(
         fetch,
         &release.url,
         release.size,
-        &release.sha256,
         MAX_WORLD_SIZE,
         &release.game,
-        &|_| {}, // runfix-setup: nothing shows a community game's download progress.
+        &got,
     )
     .await
-    .map_err(|e| match e {
-        Mismatch => format!(
-            "The download of {} doesn't match the community list, so pallago didn't install it.",
+    .map_err(|e| (e.message(), None))?;
+    if matches(&bytes, release.size, &release.sha256) {
+        return Ok(Download {
+            bytes,
+            release: release.clone(),
+            changed: None,
+        });
+    }
+    let changed = Changed {
+        sha256: sha256_hex(&bytes),
+        size: bytes.len() as u64,
+    };
+    for older in &release.older {
+        let what = &release.game;
+        match download_checked(
+            fetch,
+            &older.url,
+            older.size,
+            &older.sha256,
+            MAX_WORLD_SIZE,
+            what,
+            &got,
+        )
+        .await
+        {
+            Ok(bytes) => {
+                return Ok(Download {
+                    bytes,
+                    release: older.clone(),
+                    changed: Some(changed),
+                });
+            }
+            Err(Mismatch) => continue,
+            Err(other) => return Err((other.message(), Some(changed))),
+        }
+    }
+    let message = format!(
+        "{} {} was changed after the community list recorded it, and no older version matches the list, so pallago didn't install it.",
+        release.game, release.version
+    );
+    Err((message, Some(changed)))
+}
+
+/// The file of `version` (the release or one of its `older`) as GitHub serves it now, installed
+/// anyway after a mismatch: only when its SHA-256 is still the one the player confirmed.
+pub async fn download_changed(
+    fetch: &dyn Fetch,
+    release: &Release,
+    version: &str,
+    sha256: &str,
+) -> Result<(Vec<u8>, Release), String> {
+    let chosen = std::iter::once(release)
+        .chain(&release.older)
+        .find(|r| r.version == version)
+        .ok_or_else(|| {
+            format!(
+                "{} {version} isn't on the community list any more. Reload the list.",
+                release.game
+            )
+        })?;
+    let bytes = fetch_allowed(
+        fetch,
+        &chosen.url,
+        chosen.size,
+        MAX_WORLD_SIZE,
+        &release.game,
+        &|_| {},
+    )
+    .await
+    .map_err(DownloadError::message)?;
+    if bytes.len() as u64 > MAX_WORLD_SIZE || sha256_hex(&bytes) != sha256 {
+        return Err(format!(
+            "{} {version} changed again after you confirmed, so pallago didn't install it.",
             release.game
-        ),
-        other => other.message(),
-    })
+        ));
+    }
+    Ok((bytes, chosen.clone()))
+}
+
+fn matches(bytes: &[u8], size: u64, sha256: &str) -> bool {
+    bytes.len() as u64 == size && sha256_hex(bytes) == sha256
 }
 
 /// Why a checked download failed.
@@ -265,6 +381,23 @@ pub async fn download_checked(
     // runfix-setup: hears the bytes received so far.
     got: &(dyn Fn(u64) + Send + Sync),
 ) -> Result<Vec<u8>, DownloadError> {
+    let body = fetch_allowed(fetch, url, size, limit, what, got).await?;
+    if !matches(&body, size, sha256) {
+        return Err(Mismatch);
+    }
+    Ok(body)
+}
+
+/// The file at `url` unchecked, refused when `url` isn't a GitHub release (or RetroArch stable
+/// build) or `size` is above `limit`, before anything is downloaded.
+async fn fetch_allowed(
+    fetch: &dyn Fetch,
+    url: &str,
+    size: u64,
+    limit: u64,
+    what: &str,
+    got: &(dyn Fn(u64) + Send + Sync),
+) -> Result<Vec<u8>, DownloadError> {
     let refused = |m: String| Err(DownloadError::Refused(m));
     if release_repo(url).is_none() && !retroarch_stable_build(url) {
         return refused(format!(
@@ -290,9 +423,6 @@ pub async fn download_checked(
             );
         }
     };
-    if body.len() as u64 != size || sha256_hex(&body) != sha256 {
-        return Err(Mismatch);
-    }
     Ok(body)
 }
 
@@ -576,6 +706,13 @@ pub struct InstalledRecord {
     pub version: String,
     pub sha256: String,
     pub source: WorldSource,
+    /// The list's SHA-256 for a newer version whose file was changed after it was listed, so an
+    /// older one was installed. That version isn't offered as an update until its entry changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_sha256: Option<String>,
+    /// Installed anyway after its file was changed: not checked against the list.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unchecked: bool,
 }
 
 #[cfg(test)]
@@ -618,6 +755,21 @@ mod tests {
         assert_eq!(sburb.game, "SBURBelago");
         assert_eq!(sburb.repo, "SephDB/SBURBelago");
         assert_eq!(sburb.size, 4015);
+        // The next three versions, newest first, for when the newest file was changed.
+        let older: Vec<&str> = sburb.older.iter().map(|r| r.version.as_str()).collect();
+        assert_eq!(older.len(), OLDER_TRIED);
+        assert!(
+            older
+                .windows(2)
+                .all(|w| version_key(w[0]) > version_key(w[1]))
+        );
+        assert!(version_key(older[0]) < version_key(&sburb.version));
+        assert!(
+            sburb
+                .older
+                .iter()
+                .all(|r| r.older.is_empty() && r.repo == sburb.repo)
+        );
         assert_eq!(sburb.authors, vec!["SephDB".to_string()]);
         assert_eq!(ids["timerifters"].version, "1.0.13");
         // System Shock 2's newer releases are on codeberg.org: only its GitHub ones count.
@@ -728,6 +880,7 @@ mod tests {
             repo: "o/tiny".into(),
             after_dark: false,
             unready: false,
+            older: vec![],
         }
     }
 
@@ -737,7 +890,7 @@ mod tests {
         let good = release(&bytes);
         let fetch = FakeFetch::new();
         fetch.answer(&good.url, 200, bytes.clone());
-        assert_eq!(download(fetch.as_ref(), &good).await.unwrap(), bytes);
+        assert_eq!(download(fetch.as_ref(), &good).await.unwrap().bytes, bytes);
 
         // Another hash, another size, a failed response, a non-GitHub URL, too big.
         let wrong_hash = Release {
@@ -748,7 +901,8 @@ mod tests {
             download(fetch.as_ref(), &wrong_hash)
                 .await
                 .unwrap_err()
-                .contains("doesn't match")
+                .0
+                .contains("changed after")
         );
         let wrong_size = Release {
             size: good.size + 1,
@@ -758,7 +912,8 @@ mod tests {
             download(fetch.as_ref(), &wrong_size)
                 .await
                 .unwrap_err()
-                .contains("doesn't match")
+                .0
+                .contains("changed after")
         );
         let missing = Release {
             url: format!("{}x", good.url),
@@ -768,6 +923,7 @@ mod tests {
             download(fetch.as_ref(), &missing)
                 .await
                 .unwrap_err()
+                .0
                 .contains("failed")
         );
         let elsewhere = Release {
@@ -778,6 +934,7 @@ mod tests {
             download(fetch.as_ref(), &elsewhere)
                 .await
                 .unwrap_err()
+                .0
                 .contains("GitHub")
         );
         let huge = Release {
@@ -789,6 +946,7 @@ mod tests {
             download(fetch.as_ref(), &huge)
                 .await
                 .unwrap_err()
+                .0
                 .contains("too big")
         );
         // The too-big and non-GitHub ones were never fetched.
@@ -799,7 +957,99 @@ mod tests {
             download(offline.as_ref(), &good)
                 .await
                 .unwrap_err()
+                .0
                 .contains("connection")
+        );
+    }
+
+    /// "tiny" 3.0.0 as listed, with 2.0.0 and 1.0.0 as its older versions.
+    fn three_versions() -> (Release, [Vec<u8>; 3]) {
+        let files = [
+            world_zip("tiny", Some(r#"{"world_version": "3.0.0"}"#)),
+            world_zip("tiny", Some(r#"{"world_version": "2.0.0"}"#)),
+            world_zip("tiny", Some(r#"{"world_version": "1.0.0"}"#)),
+        ];
+        let at = |version: &str, bytes: &[u8]| Release {
+            version: version.into(),
+            url: format!("https://github.com/o/tiny/releases/download/v{version}/tiny.apworld"),
+            ..release(bytes)
+        };
+        let mut newest = at("3.0.0", &files[0]);
+        newest.older = vec![at("2.0.0", &files[1]), at("1.0.0", &files[2])];
+        (newest, files)
+    }
+
+    #[tokio::test]
+    async fn a_changed_newest_file_falls_back_to_the_newest_older_one_that_matches() {
+        let (newest, files) = three_versions();
+        let changed = b"changed after it was listed".to_vec();
+        let fetch = FakeFetch::new();
+        fetch.answer(&newest.url, 200, changed.clone());
+        fetch.answer(&newest.older[0].url, 200, b"changed too".to_vec());
+        fetch.answer(&newest.older[1].url, 200, files[2].clone());
+        let got = download(fetch.as_ref(), &newest).await.unwrap();
+        assert_eq!(got.bytes, files[2]);
+        assert_eq!(got.release.version, "1.0.0");
+        // What GitHub served instead, for installing it anyway.
+        let seen = Changed {
+            sha256: sha256_hex(&changed),
+            size: changed.len() as u64,
+        };
+        assert_eq!(got.changed, Some(seen.clone()));
+
+        // None matches: refused, saying what happened, with the changed file to offer.
+        fetch.answer(&newest.older[1].url, 200, b"and this".to_vec());
+        let (message, offer) = download(fetch.as_ref(), &newest).await.unwrap_err();
+        assert_eq!(
+            message,
+            "Tiny 3.0.0 was changed after the community list recorded it, and no older version matches the list, so pallago didn't install it."
+        );
+        assert_eq!(offer, Some(seen));
+
+        // A failed download isn't a changed file: nothing older is tried.
+        let offline = FakeFetch::new();
+        offline.fail(&newest.url, FetchError::Offline);
+        offline.answer(&newest.older[0].url, 200, files[1].clone());
+        let (message, offer) = download(offline.as_ref(), &newest).await.unwrap_err();
+        assert!(message.contains("connection"));
+        assert_eq!(offer, None);
+        assert_eq!(offline.asked(), vec![newest.url.clone()]);
+    }
+
+    #[tokio::test]
+    async fn a_changed_file_is_installed_anyway_only_as_confirmed() {
+        let (newest, _) = three_versions();
+        let changed = world_zip("tiny", None);
+        let fetch = FakeFetch::new();
+        fetch.answer(&newest.url, 200, changed.clone());
+        let sha = sha256_hex(&changed);
+        let (bytes, chosen) = download_changed(fetch.as_ref(), &newest, "3.0.0", &sha)
+            .await
+            .unwrap();
+        assert_eq!((bytes, chosen.version.as_str()), (changed, "3.0.0"));
+        // Changed again since the player confirmed.
+        fetch.answer(&newest.url, 200, b"again".to_vec());
+        assert!(
+            download_changed(fetch.as_ref(), &newest, "3.0.0", &sha)
+                .await
+                .unwrap_err()
+                .contains("changed again")
+        );
+        // Only listed versions, only from GitHub releases.
+        assert!(
+            download_changed(fetch.as_ref(), &newest, "9.0.0", &sha)
+                .await
+                .is_err()
+        );
+        let elsewhere = Release {
+            url: "https://example.com/tiny.apworld".into(),
+            ..newest.clone()
+        };
+        assert!(
+            download_changed(fetch.as_ref(), &elsewhere, "3.0.0", &sha)
+                .await
+                .unwrap_err()
+                .contains("GitHub")
         );
     }
 

@@ -41,6 +41,25 @@ const pickConsole = async (page: Page, name: RegExp) => {
   await page.getByRole("menuitemradio", { name }).click();
 };
 
+// changed-world: installs SBURBelago in the *Changed scenarios, where its newest file was changed after it was listed.
+async function installChanged(p: Page) {
+  await p.getByRole("button", { name: "Install SBURBelago" }).click();
+  await p.getByRole("dialog").getByRole("button", { name: "Install" }).click();
+  await p.getByRole("button", { name: "Install the changed file anyway…" }).scrollIntoViewIfNeeded();
+  await expect(p.getByText(/so pallago installed 2.0.3 instead/)).toBeVisible();
+}
+async function installChangedInLibrary(p: Page) {
+  await p.getByRole("button", { name: /^SBURBelago/ }).click();
+  await p.getByRole("dialog", { name: "SBURBelago" }).getByRole("button", { name: "Install" }).click();
+  await p.getByRole("heading", { name: "Install SBURBelago 2.1.0?" }).locator("..").getByRole("button", { name: "Install" }).click();
+  await p.getByRole("button", { name: "Install the changed file anyway…" }).scrollIntoViewIfNeeded();
+  await expect(p.getByText(/so pallago installed 2.0.3 instead/)).toBeVisible();
+}
+async function askAnyway(p: Page) {
+  await p.getByRole("button", { name: "Install the changed file anyway…" }).click();
+  await expect(p.getByRole("heading", { name: "Install SBURBelago 2.1.0 anyway?" })).toBeVisible();
+}
+
 const addFiles = async (page: Page) => {
   await page.getByRole("button", { name: "Choose files…" }).click();
   await expect(page.getByText("Mara", { exact: true })).toBeVisible();
@@ -354,6 +373,25 @@ export const states: State[] = [
     } },
   { name: "community-offline", query: "screen=community&scenario=communityOffline",
     reach: (p) => expect(p.getByRole("alert")).toBeVisible() },
+  // changed-world: SBURBelago 2.1.0's file was changed after it was listed: 2.0.3 installs instead, then the changed file anyway.
+  { name: "community-changed", query: "screen=community&scenario=communityChanged",
+    reach: async (p) => { await installChanged(p); } },
+  { name: "community-changed-warning", query: "screen=community&scenario=communityChanged",
+    reach: async (p) => { await installChanged(p); await askAnyway(p); } },
+  { name: "community-unchecked", query: "screen=community&scenario=communityChanged",
+    reach: async (p) => {
+      await installChanged(p); await askAnyway(p);
+      await p.getByRole("button", { name: "Install anyway" }).click();
+      await expect(p.getByText(/not checked against the community list/)).toBeVisible();
+    } },
+  { name: "library-community-changed", query: "screen=home&scenario=libraryCommunityChanged",
+    reach: async (p) => { await installChangedInLibrary(p); } },
+  { name: "library-community-unchecked", query: "screen=home&scenario=libraryCommunityChanged",
+    reach: async (p) => {
+      await installChangedInLibrary(p); await askAnyway(p);
+      await p.getByRole("button", { name: "Install anyway" }).click();
+      await expect(p.getByText(/^Not checked against the community list/)).toBeVisible();
+    } },
 
   // overlay:
   { name: "overlay-off", query: "screen=overlay",

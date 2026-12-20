@@ -12,10 +12,10 @@ const listed = (id: string, gameName: string): ListedWorld => ({
   id, game: gameName, description: `About ${gameName}.`, authors: ["Ann"], version: "1.0.0", repo: `o/${id}`, size: 1000, installedVersion: null,
 });
 const installed = (gameName: string, more: Partial<InstalledWorld> = {}): InstalledWorld => ({
-  path: `/w/${gameName}.apworld`, game: gameName, name: gameName, version: "1.0.0", repo: null, fromFile: null, update: null, listId: null, error: null, ...more,
+  path: `/w/${gameName}.apworld`, game: gameName, name: gameName, version: "1.0.0", repo: null, fromFile: null, update: null, listId: null, error: null, unchecked: false, ...more,
 });
 const view = (worlds: ListedWorld[], inst: InstalledWorld[] = []): CommunityView => ({
-  installed: inst, list: { kind: "ready", worlds, fetchedAt: 0, stale: false }, showAfterDark: false, busy: null, checking: false,
+  installed: inst, list: { kind: "ready", worlds, fetchedAt: 0, stale: false }, showAfterDark: false, busy: null, checking: false, changed: null,
 });
 const recipe = (id: string, gameName: string, ready: boolean): RecipeGame =>
   ({ id, game: gameName, title: gameName, description: "", status: ready ? { kind: "ready" } : { kind: "notFound" } } as RecipeGame);

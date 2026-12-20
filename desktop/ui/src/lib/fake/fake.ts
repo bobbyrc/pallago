@@ -5,7 +5,7 @@ import type {
   LibraryFile, LibraryGame, LibraryView, OptionsLayout, PallagoEvent, PatchInfo, PlayerFileDraft, PlayView, RecentRoom, RoomLookup,
   SessionView, Shell, TrackerFilter,
   // community:
-  CommunityView, InstalledWorld, ListedWorld,
+  ChangedWorld, CommunityView, InstalledWorld, ListedWorld,
   // overlay:
   OverlayView,
   // recipes:
@@ -598,7 +598,25 @@ export class Fake {
           fake.emit({ kind: "community", value: fake.communityView });
           throw new Error(`The download of ${listed.game} failed. Try again later.`);
         }
+        // changed-world: in the *Changed scenarios SBURBelago's newest file was changed after it was listed, so 2.0.3 installs.
+        if (fake.scenario.endsWith("Changed") && id === "sburbelago") {
+          const changed: ChangedWorld = { id, game: listed.game, version: listed.version, repo: listed.repo, sha256: "9f2c41d0", size: 4102,
+            installed: "2.0.3", message: `${listed.game} ${listed.version} was changed after it was listed, so pallago installed 2.0.3 instead.` };
+          await fake.installWorld({ ...world(listed.game, "2.0.3"), repo: listed.repo, listId: id });
+          fake.communityView = { ...fake.communityView, changed };
+          fake.communityView.list = relist(fake.communityView, fake.listing);
+          fake.emit({ kind: "community", value: fake.communityView });
+          return structuredClone(fake.communityView);
+        }
         return fake.installWorld({ ...world(listed.game, listed.version), repo: listed.repo, listId: id });
+      },
+      async communityInstallChanged(id, version, sha256) {
+        fake.record("communityInstallChanged", [id, version, sha256]);
+        const changed = fake.communityView.changed;
+        if (changed?.id !== id || changed.version !== version || changed.sha256 !== sha256) {
+          throw new Error("That file changed again after you confirmed, so pallago didn't install it.");
+        }
+        return fake.installWorld({ ...world(changed.game, version), repo: changed.repo, listId: id, unchecked: true });
       },
       async communityRemove(path) {
         fake.record("communityRemove", [path]);
@@ -1089,7 +1107,7 @@ export class Fake {
 
   // community:
   private async installWorld(added: InstalledWorld): Promise<CommunityView> {
-    this.communityView = { ...this.communityView, busy: added.game };
+    this.communityView = { ...this.communityView, busy: added.game, changed: null };
     this.emit({ kind: "community", value: this.communityView });
     await this.wait(1, "install");
     const installed = [...this.communityView.installed.filter((w) => w.game !== added.game), added]
@@ -1753,7 +1771,7 @@ export function listingFor(scenario: string): ListedWorld[] {
 
 const world = (game: string, version: string | null): InstalledWorld => ({
   path: `/home/player/.local/share/Pallago/Archipelago/worlds/${game.toLowerCase().replace(/\W+/g, "_")}.apworld`,
-  game, name: game, version, repo: null, fromFile: null, update: null, listId: null, error: null,
+  game, name: game, version, repo: null, fromFile: null, update: null, listId: null, error: null, unchecked: false,
 });
 
 function readyList(view: CommunityView, nowMs: number, all: ListedWorld[]): CommunityView["list"] {
@@ -1769,13 +1787,16 @@ function listed(view: CommunityView, all: ListedWorld[]): ListedWorld[] {
 function relist(view: CommunityView, all: ListedWorld[]): CommunityView["list"] {
   for (const w of view.installed) {
     const newest = all.find((l) => l.id === w.listId);
-    w.update = newest && newest.version !== w.version ? newest.version : null;
+    // changed-world: a version whose changed file was skipped isn't offered as an update.
+    const skipped = view.changed?.id === w.listId && view.changed?.version === newest?.version;
+    w.update = newest && newest.version !== w.version && !skipped ? newest.version : null;
   }
   return view.list.kind === "ready" ? { ...view.list, worlds: listed(view, all) } : view.list;
 }
 
 /** Scenarios: `community` (nothing installed), `communityUpdate` (one with an update, one from a file),
  *  `communityError` (one Archipelago couldn't load, one set aside), `communityOffline` (the list fails).
+ *  changed-world: `communityChanged` and `libraryCommunityChanged`, where SBURBelago 2.1.0's file was changed after it was listed.
  *  community-library: `libraryCommunity` (libraryMixed, an 18+ game more, one installed with an update, one from a file,
  *  and Time Rifters' install fails), `libraryCommunityOffline` (the same, the list fails), `libraryHuge` (1,200 more listed). */
 export function initialCommunity(scenario: string): CommunityView {
@@ -1798,7 +1819,7 @@ export function initialCommunity(scenario: string): CommunityView {
   const list: CommunityView["list"] = scenario === "communityOffline" || scenario === "libraryCommunityOffline"
     ? { kind: "failed", message: "Couldn't download the community list. Check your connection and try again." }
     : { kind: "loading" };
-  return { installed, list: list, showAfterDark: false, busy: null, checking: false };
+  return { installed, list: list, showAfterDark: false, busy: null, checking: false, changed: null };
 }
 
 // overlay:

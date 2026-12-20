@@ -124,6 +124,8 @@ mod tests {
                         id: "tiny".into(),
                         repo: "o/tiny".into(),
                     },
+                    changed_sha256: None,
+                    unchecked: false,
                 },
             )]),
             show_after_dark: true,
