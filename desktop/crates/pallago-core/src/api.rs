@@ -526,6 +526,9 @@ pub struct LibraryView {
     pub unrecognised: Vec<LibraryFile>,
     /// All of them, counting those past the first 100.
     pub unrecognised_count: usize,
+    // pc-installed:
+    /// Each PC game found installed in Steam, by Archipelago's name: the folder it is in.
+    pub steam: std::collections::BTreeMap<String, String>,
 }
 
 // library-frontend:

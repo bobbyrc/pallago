@@ -59,6 +59,9 @@ pub struct AppOptions {
     pub sink: Arc<dyn EventSink>,
 }
 
+/// pc-installed: reads which PC games Steam installed, by Archipelago's name: their folders.
+pub type SteamScan = Arc<dyn Fn() -> std::collections::BTreeMap<String, String> + Send + Sync>;
+
 /// Everything the app reaches outside itself. `Deps::real()` is the shipping set; tests fake each.
 pub struct Deps {
     pub os: Os,
@@ -103,6 +106,9 @@ pub struct Deps {
     /// Empty: this build is not set up for Twitch.
     pub twitch_client_id: String,
     pub eventsub_url: String,
+    // pc-installed:
+    /// None: read Steam's records under `retroarch`'s home folder, for its OS.
+    pub steam_scan: Option<SteamScan>,
 }
 
 impl Deps {
@@ -143,6 +149,7 @@ impl Deps {
             twitch_connector: Arc::new(WsConnector),
             twitch_client_id: crate::twitch_auth::client_id(),
             eventsub_url: crate::eventsub::EVENTSUB_URL.to_string(),
+            steam_scan: None,
         }
     }
 }
@@ -191,6 +198,9 @@ struct Inner {
     // library:
     library_run: Option<CatalogRun>,
     library: Mutex<LibraryState>,
+    // pc-installed: the PC games found in Steam, from the last Library scan.
+    steam: Mutex<std::collections::BTreeMap<String, String>>,
+    steam_scan: SteamScan,
     // library-frontend:
     /// Caps the cover downloads running at once.
     art_slots: tokio::sync::Semaphore,
@@ -309,8 +319,16 @@ impl App {
             retroarch_build,
             // snes-sni:
             sni_build,
+            steam_scan,
             ..
         } = deps;
+        let steam_scan = steam_scan.unwrap_or_else(|| {
+            let (os, home, env) = (retroarch.os, retroarch.home.clone(), retroarch.env.clone());
+            Arc::new(move || {
+                let apps = crate::recipe::steam_apps(os, &home, &env);
+                crate::recipe::installed_in_steam(&crate::recipe::steam_games(), &apps)
+            })
+        });
         // rom-onboarding: pallago's own RetroArch lives under the data folder unless Deps set one.
         retroarch
             .own_dir
@@ -417,6 +435,8 @@ impl App {
                 supervisor,
                 library_run,
                 library: Mutex::new(LibraryState::default()),
+                steam: Mutex::default(),
+                steam_scan,
                 // library-frontend:
                 art_slots: tokio::sync::Semaphore::new(4),
                 covers,
@@ -1464,6 +1484,10 @@ impl Backend for App {
     }
 
     async fn library_rescan(&self) {
+        // pc-installed: Steam is read beside the ROM scan, never in its way: a slow library drive
+        // must not hold up the ROMs. Its result is its own update.
+        let inner = self.inner.clone();
+        tokio::spawn(async move { inner.steam_rescan().await });
         self.inner.library_rescan().await;
     }
 
@@ -2092,7 +2116,7 @@ impl Inner {
                 settings.recent_patches.clone(),
             )
         };
-        library::view(
+        let mut view = library::view(
             &lock(&self.library),
             &self.recipe_game_names(),
             &folders,
@@ -2100,7 +2124,19 @@ impl Inner {
             &copies,
             &patches,
             self.os,
-        )
+        );
+        view.steam = lock(&self.steam).clone();
+        view
+    }
+
+    /// pc-installed: reads Steam's records of what it installed again, then shows the Library.
+    async fn steam_rescan(&self) {
+        let scan = self.steam_scan.clone();
+        let steam = tokio::task::spawn_blocking(move || scan())
+            .await
+            .unwrap_or_default();
+        *lock(&self.steam) = steam;
+        self.emit_library();
     }
 
     fn emit_library(&self) {
@@ -3465,6 +3501,8 @@ mod tests {
                 retroarch_build: self.retroarch_build.clone(),
                 // snes-sni:
                 sni_build: self.sni_build.clone(),
+                // pc-installed: Steam under the temp home.
+                steam_scan: None,
             }
         }
     }
@@ -4800,6 +4838,81 @@ mod tests {
         let view = sink.last_library().unwrap();
         assert_eq!(view.error.as_deref(), Some(library::NO_HELPER));
         assert!(view.games.is_empty() && !view.scanning);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // pc-installed:
+    #[tokio::test]
+    async fn library_refresh_finds_pc_games_installed_in_steam() {
+        let dir = temp_dir("library-steam");
+        let sink = Recorder::new();
+        let app = new_app(&dir, None, &sink, &Parts::new(&dir));
+        // Joined one part at a time, as the scan does, so the string matches on Windows too.
+        let apps = dir.join(".local/share/Steam").join("steamapps");
+        fs::create_dir_all(apps.join("common").join("Hollow Knight")).unwrap();
+        fs::write(
+            apps.join("appmanifest_367520.acf"),
+            "\"AppState\"\n{\n\t\"installdir\"\t\t\"Hollow Knight\"\n}\n",
+        )
+        .unwrap();
+        app.inner.steam_rescan().await;
+        let folder = apps
+            .join("common")
+            .join("Hollow Knight")
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(
+            app.library().await.steam,
+            std::collections::BTreeMap::from([("Hollow Knight".to_string(), folder)])
+        );
+        // Uninstalled in Steam: the next refresh drops it.
+        fs::remove_file(apps.join("appmanifest_367520.acf")).unwrap();
+        app.inner.steam_rescan().await;
+        assert!(sink.last_library().unwrap().steam.is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn library_shows_the_roms_without_waiting_for_steam() {
+        let dir = temp_dir("library-steam-slow");
+        let mut parts = Parts::new(&dir);
+        parts.catalog = Some(catalog_run());
+        let sink = Recorder::new();
+        // A Steam scan stuck on a slow drive until the test lets it go.
+        let (release, stuck) = std::sync::mpsc::channel::<()>();
+        let stuck = Mutex::new(stuck);
+        let mut deps = parts.deps();
+        deps.steam_scan = Some(Arc::new(move || {
+            let _ = lock(&stuck).recv();
+            std::collections::BTreeMap::from([("Hollow Knight".to_string(), "/s/HK".to_string())])
+        }));
+        let app = App::with_deps(
+            AppOptions {
+                data_dir: dir.clone(),
+                helper: Some(make_helper(&dir)),
+                sink: sink.clone(),
+            },
+            deps,
+        );
+        app.library_rescan().await;
+        let view = sink.last_library().unwrap();
+        assert!(
+            !view.scanning && !view.games.is_empty(),
+            "the ROM results are out"
+        );
+        assert!(view.steam.is_empty(), "while Steam is still being read");
+        release.send(()).unwrap();
+        for _ in 0..1000 {
+            if !app.library().await.steam.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(
+            sink.last_library().unwrap().steam.len(),
+            1,
+            "then its own update"
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 

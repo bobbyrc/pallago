@@ -58,6 +58,22 @@ describe("Library origins", () => {
     const names = entries.filter(isInstalled).map((e) => e.name).sort();
     expect(names).toEqual(["Loose World", "Pokemon Emerald", "Stardew Valley", "Tiny"]);
   });
+  // pc-installed: an official game Steam installed counts; a recipe game only once set up; a community game only with its apworld.
+  it("counts a game Steam installed, and says so on every kind", () => {
+    const steam = { "Hollow Knight": "/s/HK", "Risk of Rain 2": "/s/RoR2", "A Hat in Time": "/s/Hat" };
+    const withSteam = libraryEntries([...games, game("Hollow Knight", { platform: "other", playSupported: false, checkable: false })],
+      [recipe("ror", "Risk of Rain 2", false)], community, steam);
+    const one = (n: string) => withSteam.find((e) => e.name === n)!;
+    expect(one("Hollow Knight").status).toEqual({ kind: "quiet", text: "Installed" });
+    expect([one("Hollow Knight"), one("Risk of Rain 2"), one("A Hat in Time")].map((e) => [e.steam, isInstalled(e)]))
+      .toEqual([["/s/HK", true], ["/s/RoR2", false], ["/s/Hat", false]]);
+    expect(one("Super Metroid").steam).toBeUndefined();
+  });
+  it("keeps a ROM game's own status even if Steam has a game of that name", () => {
+    const rom = libraryEntries(games, [], view([]), { "Super Metroid": "/s/SM" }).find((e) => e.name === "Super Metroid")!;
+    expect(rom.status).toEqual({ kind: "needs", text: "Needs ROM" });
+    expect(isInstalled(rom)).toBe(false);
+  });
   it("splits the sections by origin", () => {
     const count = (s: "installed" | "all" | "official" | "community") => entries.filter((e) => inSection(e, s)).length;
     expect([count("installed"), count("all"), count("official"), count("community")]).toEqual([4, 7, 4, 3]);

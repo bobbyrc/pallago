@@ -958,6 +958,7 @@ pub fn view(
             .map(file_view)
             .collect(),
         unrecognised_count: state.unrecognised.len(),
+        steam: BTreeMap::new(), // pc-installed: filled in by the app
     }
 }
 

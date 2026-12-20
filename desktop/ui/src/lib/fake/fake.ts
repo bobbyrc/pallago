@@ -1703,7 +1703,7 @@ function initialLibrary(scenario: string): LibraryView {
   // rom-onboarding: the games in games/ can start, so none says "Not in pallago yet".
   const romGameNames = romGames();
   for (const g of games) if (romGameNames.has(g.name)) g.playSupported = true;
-  const view: LibraryView = { folders: [], scanning: false, scanDone: 0, scanTotal: 0, games, error: null, unrecognised: [], unrecognisedCount: 0 };
+  const view: LibraryView = { folders: [], scanning: false, scanDone: 0, scanTotal: 0, games, error: null, unrecognised: [], unrecognisedCount: 0, steam: {} };
   if (!scenario.startsWith("library")) return view;
   const file = (path: string, entry: string | null = null, note: string | null = null): LibraryFile => ({ path, entry, note });
   const roms: Record<string, LibraryFile> = {
@@ -1738,6 +1738,8 @@ function initialLibrary(scenario: string): LibraryView {
     : [file("/home/player/ROMs/SNES/Chrono Trigger (USA).sfc"), file("/Volumes/Backup/Games/SNES.zip", "Chrono Trigger (Japan).sfc")];
   view.unrecognised = unrecognised.slice(0, 100);
   view.unrecognisedCount = unrecognised.length;
+  // pc-installed: librarySteam has Hollow Knight installed in Steam.
+  if (scenario === "librarySteam") view.steam = { "Hollow Knight": "/home/player/.local/share/Steam/steamapps/common/Hollow Knight" };
   // library-frontend: libraryLong adds the generated games, kept in the same alphabetical order.
   if (scenario === "libraryLong") {
     games.push(...longGames());

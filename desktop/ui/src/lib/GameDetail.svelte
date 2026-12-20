@@ -61,6 +61,7 @@
   {:else}
     <p class="platform muted">{platformInfo(entry.platform).label}</p>
   {/if}
+  {#if entry.steam}<p class="platform muted" title={entry.steam}>Installed on Steam</p>{/if}
   <Pill text={entry.status.text} style={entry.status.kind === "ready" ? "accent" : "muted"} />
 
   <div class="next">

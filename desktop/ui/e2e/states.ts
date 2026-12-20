@@ -302,6 +302,19 @@ export const states: State[] = [
       // libraryArt's source: Hollow Knight's cover comes from the IGDB list, so its credit says so.
       await expect(dialog.getByText("Cover: IGDB")).toBeVisible();
     } },
+  // pc-installed: Hollow Knight is installed in Steam, so it shows as installed and counts under Installed.
+  { name: "library-steam-installed", query: "screen=home&scenario=librarySteam",
+    reach: async (p) => {
+      await section(p, "Installed");
+      await pickConsole(p, /^Other games/);
+      await expect(p.getByRole("button", { name: /^Hollow Knight/ })).toBeVisible();
+      await expect(p.getByRole("button", { name: /^Terraria/ })).toHaveCount(0);
+    } },
+  { name: "library-detail-steam", query: "screen=home&scenario=librarySteam",
+    reach: async (p) => {
+      await p.getByRole("button", { name: /^Hollow Knight/ }).click();
+      await expect(p.getByRole("dialog", { name: "Hollow Knight" }).getByText("Installed on Steam")).toBeVisible();
+    } },
   { name: "library-other-games", query: "screen=home&scenario=libraryMixed",
     reach: async (p) => {
       await pickConsole(p, /^Other games/);
