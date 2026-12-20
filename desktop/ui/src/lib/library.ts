@@ -18,6 +18,8 @@ const romStatus = (g: LibraryGame): Status =>
   : !g.playSupported ? { kind: "off", text: "Not supported" }
   : !g.checkable ? { kind: "off", text: "ROM can't be checked" }
   : { kind: "needs", text: "Needs ROM" };
+/** pc-installed: a game with no ROM to find (no console), which only Steam can say is installed. */
+const noRom = (g: LibraryGame) => g.platform === "other" || g.platform === "pc";
 const pcStatus = (s: RecipeStatus): Status => {
   switch (s.kind) {
     case "ready": return { kind: "ready", text: "Ready" };
@@ -37,8 +39,8 @@ export function libraryEntries(games: LibraryGame[], recipes: RecipeGame[], comm
   const entries: Entry[] = [
     ...games.filter((g) => !installedNames.has(g.name))
       .map((g): Entry => ({ key: "rom:" + g.name, name: g.name, title: g.title, description: g.description, platform: g.platform,
-        // pc-installed: a PC game Steam installed shows as installed.
-        status: steam[g.name] ? { kind: "quiet", text: "Installed" } : romStatus(g), rom: g })),
+        // pc-installed: a PC game Steam installed shows as installed; a ROM game keeps its own status.
+        status: steam[g.name] && noRom(g) ? { kind: "quiet", text: "Installed" } : romStatus(g), rom: g })),
     ...recipes.filter((r) => !installedNames.has(r.game))
       .map((r): Entry => ({ key: "pc:" + r.id, name: r.game, title: r.title, description: r.description, platform: "pc", status: pcStatus(r.status), recipe: r })),
     ...community.installed.map((w): Entry => {
@@ -57,7 +59,7 @@ export function libraryEntries(games: LibraryGame[], recipes: RecipeGame[], comm
 /** Installed: an official ROM game whose ROM pallago found, an official game Steam installed, a PC game with a recipe
  *  once it is set up, every installed community game. */
 export const isInstalled = (e: Entry) =>
-  e.community ? e.community.installed !== null : e.rom ? e.rom.rom !== null || !!e.steam : e.status.kind === "ready";
+  e.community ? e.community.installed !== null : e.rom ? e.rom.rom !== null || (!!e.steam && noRom(e.rom)) : e.status.kind === "ready";
 
 export const inSection = (e: Entry, s: Section) =>
   s === "all" || (s === "installed" ? isInstalled(e) : s === "community" ? !!e.community : !e.community);

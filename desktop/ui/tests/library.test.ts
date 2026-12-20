@@ -69,6 +69,11 @@ describe("Library origins", () => {
       .toEqual([["/s/HK", true], ["/s/RoR2", false], ["/s/Hat", false]]);
     expect(one("Super Metroid").steam).toBeUndefined();
   });
+  it("keeps a ROM game's own status even if Steam has a game of that name", () => {
+    const rom = libraryEntries(games, [], view([]), { "Super Metroid": "/s/SM" }).find((e) => e.name === "Super Metroid")!;
+    expect(rom.status).toEqual({ kind: "needs", text: "Needs ROM" });
+    expect(isInstalled(rom)).toBe(false);
+  });
   it("splits the sections by origin", () => {
     const count = (s: "installed" | "all" | "official" | "community") => entries.filter((e) => inSection(e, s)).length;
     expect([count("installed"), count("all"), count("official"), count("community")]).toEqual([4, 7, 4, 3]);
