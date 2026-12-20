@@ -238,7 +238,7 @@ impl Launcher for HostLauncher {
                             let player = if i == 0 { name.clone() } else { format!("{name}2") };
                             let mut entry = json!({"file": file, "name": player, "game": game});
                             // rom-warning: the game host.py's dry run says can't shuffle without its ROM.
-                            if game == ROM_GAME {
+                            if game == ROM_GAME || game == UNLISTED_ROM_GAME {
                                 entry["needs_rom"] = json!(true);
                             }
                             players.push(entry);
@@ -3166,32 +3166,14 @@ async fn a_stale_shuffle_outside_the_folder_is_left_alone() {
 
 // rom-warning: a game that host.py's inspect says can't be shuffled without its base ROM.
 const ROM_GAME: &str = "Super Mario World";
+// rom-warning: one that needs its ROM too, but isn't among the Library's ROM games.
+const UNLISTED_ROM_GAME: &str = "Unlisted Rom Game";
 
 #[tokio::test(start_paused = true)]
 async fn a_friend_whose_game_needs_a_rom_is_marked_until_the_library_finds_it() {
     let dir = temp_dir("friends-needs-rom");
     let flow = flow_app(&dir, Host::works(), Vec::new());
-    let id = new_friends_game(&flow.app).await;
-    flow.app
-        .friends_add(id.clone(), friend_yaml(&dir, "Mara.yaml", "Mara", ROM_GAME))
-        .await
-        .unwrap();
-    let saved = flow
-        .app
-        .friends_add(id.clone(), friend_yaml(&dir, "Sam.yaml", "Sam", "Fake Game"))
-        .await
-        .unwrap();
-    let marks = |friends: Vec<crate::api::Friend>| -> Vec<(String, bool)> {
-        friends.into_iter().map(|f| (f.name, f.needs_rom)).collect()
-    };
-    assert_eq!(
-        marks(saved.friends.unwrap()),
-        [("Mara".to_string(), true), ("Sam".to_string(), false)]
-    );
-
-    // The Library finds the ROM (a ROM folder was added): the mark goes.
-    let rom = dir.join("smw.sfc");
-    fs::write(&rom, "rom").unwrap();
+    // The Library knows Super Mario World's ROM but has found none yet.
     lock(&flow.app.inner.library).games = Some(vec![crate::library::RomGame {
         game: ROM_GAME.into(),
         hashes: vec!["abc".into()],
@@ -3200,14 +3182,44 @@ async fn a_friend_whose_game_needs_a_rom_is_marked_until_the_library_finds_it() 
         description: String::new(),
         parts: vec![],
     }]);
+    let id = new_friends_game(&flow.app).await;
+    for (name, game) in [("Mara", ROM_GAME), ("Link", UNLISTED_ROM_GAME), ("Sam", "Fake Game")] {
+        flow.app
+            .friends_add(id.clone(), friend_yaml(&dir, &format!("{name}.yaml"), name, game))
+            .await
+            .unwrap();
+    }
+    let marks = |friends: Vec<crate::api::Friend>| -> Vec<(String, bool, bool)> {
+        friends
+            .into_iter()
+            .map(|f| (f.name, f.needs_rom, f.rom_addable))
+            .collect()
+    };
+    let listed = || async { marks(flow.app.games().await.remove(0).friends.unwrap()) };
+    // A ROM folder can help Mara; Link's game is one the Library has no ROM for, so no folder can.
+    assert_eq!(
+        listed().await,
+        [
+            ("Mara".to_string(), true, true),
+            ("Link".to_string(), true, false),
+            ("Sam".to_string(), false, false),
+        ]
+    );
+
+    // The Library finds the ROM (a ROM folder was added): Mara's mark goes, Link's stays.
+    let rom = dir.join("smw.sfc");
+    fs::write(&rom, "rom").unwrap();
     flow.app.inner.update_settings(|s| {
         s.roms
             .insert(crate::library::rom_key("abc"), rom.to_string_lossy().into_owned());
     });
-    let listed = flow.app.games().await.remove(0).friends.unwrap();
     assert_eq!(
-        marks(listed),
-        [("Mara".to_string(), false), ("Sam".to_string(), false)]
+        listed().await,
+        [
+            ("Mara".to_string(), false, true),
+            ("Link".to_string(), true, false),
+            ("Sam".to_string(), false, false),
+        ]
     );
 }
 

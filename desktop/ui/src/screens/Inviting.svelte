@@ -163,7 +163,7 @@
               {#if friend.missing}<small class="missing">Their file is missing from this computer. Add it again, or remove them.</small>
               {:else}<small class="muted">{friend.game}</small>
                 {#if friend.needsRom}<small class="missing">To shuffle {friend.name}'s {friend.game}, pallago needs its ROM on this computer.
-                  <button class="plain strong rom" onclick={addRomFolder}>Add a ROM folder…</button></small>{/if}{/if}</span>
+                  {#if friend.romAddable}<button class="plain strong rom" onclick={addRomFolder}>Add a ROM folder…</button>{/if}</small>{/if}{/if}</span>
             <button class="plain remove" aria-label="Remove {friend.name}" onclick={() => remove(friend.name)}>
               <Icon name="xmarkCircle" size={18} />
             </button>

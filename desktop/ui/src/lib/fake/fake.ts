@@ -996,7 +996,7 @@ export class Fake {
         if (base.toLowerCase().includes("kirby")) {
           throw new Error("This file is for Kirby's Dream Land, which pallago doesn't have yet. Add Kirby's Dream Land in Community games (under Advanced), then add the file again.");
         }
-        const friend: Friend = { name: base, game: FRIEND_GAMES[base] ?? "Pokemon Emerald", missing: false, needsRom: false };
+        const friend: Friend = { name: base, game: FRIEND_GAMES[base] ?? "Pokemon Emerald", missing: false, needsRom: false, romAddable: true };
         const taken = [saved.name, ...(saved.friends ?? []).filter((f) => !f.missing).map((f) => f.name)];
         if (taken.some((n) => n.toLowerCase() === base.toLowerCase())) {
           throw new Error(`${base} is already in this game. Each player needs their own name: ask your friend to make the file again with another name.`);
@@ -2086,7 +2086,7 @@ function initialGames(scenario: string, nowMs: number): SavedGame[] {
     friends: null, collecting: false, website: false,
   };
   // friends: one game with two friends in its "Who's in" list, still collecting or already played.
-  if (scenario === "friendsCollecting" || scenario === "friendsPlayed" || scenario === "friendsMissing" || scenario === "friendsNeedsRom") {
+  if (scenario === "friendsCollecting" || scenario === "friendsPlayed" || scenario === "friendsMissing" || scenario === "friendsNeedsRom" || scenario === "friendsNeedsRomUnlisted") {
     const played = scenario === "friendsPlayed";
     return [{
       id: "g1", game: "Stardew Valley", start: { kind: "recipe", id: RECIPE_ID }, name: "Ash", title: "Friday Crew",
@@ -2094,9 +2094,10 @@ function initialGames(scenario: string, nowMs: number): SavedGame[] {
       starting: false, joined: false,
       friends: [
         // rom-warning: A Link to the Past can't be shuffled without its ROM, which this computer lacks.
-        { name: "Mara", game: "A Link to the Past", missing: false, needsRom: scenario === "friendsNeedsRom" },
+        // friendsNeedsRomUnlisted: the Library has no ROM for her game, so no ROM folder can help.
+        { name: "Mara", game: "A Link to the Past", missing: false, needsRom: scenario.startsWith("friendsNeedsRom"), romAddable: scenario !== "friendsNeedsRomUnlisted" },
         // friends: Sam's kept file is gone, so the start sends the player back to Invite.
-        { name: "Sam", game: "Pokemon Emerald", missing: scenario === "friendsMissing", needsRom: false },
+        { name: "Sam", game: "Pokemon Emerald", missing: scenario === "friendsMissing", needsRom: false, romAddable: true },
       ],
       collecting: !played, website: played,
     }];

@@ -507,11 +507,19 @@ impl App {
             view.friends.as_mut(),
             g.friends.as_ref(),
         ) {
-            // rom-warning: the warning goes once the Library has found that game's ROM.
+            // rom-warning: the warning goes once the Library has found that game's ROM; a game the
+            // Library has no ROM for keeps it, and no ROM folder is offered for it.
             let roms = self.inner.found_roms();
+            let listed: std::collections::BTreeSet<String> = lock(&self.inner.library)
+                .games
+                .iter()
+                .flatten()
+                .map(|g| g.game.clone())
+                .collect();
             for (friend, record) in shown.iter_mut().zip(kept) {
                 friend.missing = games::friend_file(&folder, &record.file).is_none();
                 friend.needs_rom = record.needs_rom && !roms.contains_key(&record.game);
+                friend.rom_addable = listed.contains(&record.game);
             }
         }
         view

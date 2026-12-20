@@ -94,14 +94,29 @@ def rom_required(game: str, timeout: float = 10) -> bool:
         settings.no_gui = True  # a missing ROM raises instead of opening a file dialog
         override = play.set_rom_file(group, missing)
         try:
-            world.stage_assert_generate(None)
-        except Exception as e:
-            return missing in "".join(traceback.format_exception_only(e))
+            return dry_run(world, missing)
         finally:
             play.restore_rom_file(*override)
-        return False
 
     return bounded(check, timeout) is True
+
+
+def dry_run(world, missing: str) -> bool:
+    """Whether world's pre-shuffle check fails for want of the file at missing: an OSError for that path anywhere
+    in the exception's chain, else its message naming the path as is or repr()-escaped (Windows doubles the
+    backslashes)."""
+    try:
+        world.stage_assert_generate(None)
+    except Exception as error:
+        seen, e = set(), error
+        while e is not None and id(e) not in seen:
+            seen.add(id(e))
+            if isinstance(e, OSError) and missing in (e.filename, e.filename2):
+                return True
+            e = e.__cause__ or e.__context__
+        text = "".join(traceback.format_exception_only(error))
+        return missing in text or repr(missing)[1:-1] in text
+    return False
 
 
 def bounded(fn: Callable[[], object], timeout: float) -> object:

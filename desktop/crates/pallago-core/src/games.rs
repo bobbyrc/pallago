@@ -91,6 +91,7 @@ impl GameRecord {
                         game: f.game.clone(),
                         missing: false,
                         needs_rom: false,
+                        rom_addable: false,
                     })
                     .collect()
             }),

@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import http.server
 import io
@@ -71,6 +72,31 @@ class InspectTests(unittest.TestCase):
             raise RuntimeError("no settings")
         result = host.inspect([emerald(self.dir.name, "Ash")], {"Pokemon Emerald"}, broken)
         self.assertEqual(result["players"][0].get("needs_rom"), None)
+
+    def test_a_rom_check_naming_the_missing_path_counts_on_windows_too(self):
+        missing = "C:\\Users\\Ash\\AppData\\Local\\Temp\\pallago-no-rom-1\\rom"
+
+        def world(error):
+            class World:
+                @classmethod
+                def stage_assert_generate(cls, _):
+                    raise error
+            return World
+
+        class Wrapping:  # a world that catches the OSError and raises its own, without naming the path
+            @classmethod
+            def stage_assert_generate(cls, _):
+                try:
+                    open(missing, "rb")
+                except OSError:
+                    raise RuntimeError("Couldn't read the base ROM")
+
+        self.assertTrue(host.dry_run(world(FileNotFoundError(errno.ENOENT, "No such file", missing)), missing))
+        self.assertTrue(host.dry_run(Wrapping, missing))
+        self.assertTrue(host.dry_run(world(FileNotFoundError(repr(missing))), missing))
+        self.assertTrue(host.dry_run(world(FileNotFoundError(missing)), missing))
+        self.assertFalse(host.dry_run(world(FileNotFoundError(errno.ENOENT, "No such file", "C:\\other")), missing))
+        self.assertFalse(host.dry_run(world(AttributeError("no options")), missing))
 
     def test_bounded_gives_up_on_a_slow_or_failing_check(self):
         self.assertEqual(host.bounded(lambda: True, 5), True)

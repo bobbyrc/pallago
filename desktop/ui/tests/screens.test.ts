@@ -926,6 +926,12 @@ describe("Play with friends", () => {
     await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
   });
 
+  it("offers no ROM folder for a game the Library has no ROM for, but still warns", async () => {
+    start("friendsNeedsRomUnlisted", "inviting");
+    expect(await screen.findByText(/To shuffle Mara's A Link to the Past, pallago needs its ROM on this computer\./)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add a ROM folder…" })).toBeNull();
+  });
+
   it("shows no ROM warning when every friend's game can be shuffled", async () => {
     start("friendsCollecting", "inviting");
     await screen.findByText("Mara");
