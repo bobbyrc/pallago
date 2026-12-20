@@ -879,6 +879,8 @@ export interface Friend {
   game: string;
   /** Their kept file is gone from this computer: add it again, or remove them. */
   missing: boolean;
+  /** rom-warning: their game can't be shuffled until pallago finds its ROM on this computer. */
+  needsRom: boolean;
 }
 
 /** On this computer: the file one friend's game needs, pulled out of the shuffle. */
