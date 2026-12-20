@@ -14,6 +14,7 @@
 
 Run it through packaging/build-runtime.sh or packaging/build-runtime.ps1. Standard library only.
 `build_runtime.py --soeclient-only` builds just the client, into helper/.dev/soeclient, for `mise run dev`.
+`build_runtime.py --msys2-toolchain` (Windows CI) installs the client's pinned build toolchain into MSYS2.
 """
 
 import hashlib
@@ -37,6 +38,8 @@ sys.path.insert(0, str(ROOT / "helper"))
 import dev  # noqa: E402  (helper/dev.py: pins and the dev venv)
 
 B = ROOT / "build"
+# uv build's options for the wheels built from source here: only the hashed build requirements in this file.
+PINNED_BUILD = ["--build-constraints", ROOT / "packaging" / "build-constraints.txt", "--require-hashes"]
 RT = B / "runtime"
 DEV = ROOT / "helper" / ".dev"
 
@@ -98,7 +101,7 @@ def build_git_wheel(url: str, commit: str) -> Path:
         if head != commit:
             sys.exit(f"build_runtime: {url} fetched {head}, not {commit}")
         out = Path(tmp) / "dist"
-        run("uv", "build", "--wheel", "--quiet", "--out-dir", out, src)
+        run("uv", "build", "--wheel", "--quiet", *PINNED_BUILD, "--out-dir", out, src)
         wheels = list(out.glob("*-py3-none-any.whl"))
         if len(wheels) != 1:
             found = [p.name for p in out.iterdir()]
@@ -198,7 +201,7 @@ def fetch_pinned(url: str, name: str, want: str, what: str, downloads: Path, fet
         got = sha256(part)
         if got != want:
             part.unlink()
-            sys.exit(f"build_runtime: {what} has SHA-256 {got}, but helper/pins.env expects {want}. Not unpacking it.")
+            sys.exit(f"build_runtime: {what} has SHA-256 {got}, but its pin expects {want}. Not unpacking it.")
         part.replace(archive)
     return archive
 
@@ -230,6 +233,25 @@ SOECLIENT_FLAGS = ["-std=c++17", "-Os", "-fexceptions", "-Wno-deprecated-declara
 # macOS: (slice, OpenSSL target, oldest macOS). The client uses std::filesystem, which needs 10.15.
 MAC_SLICES = [("arm64", "darwin64-arm64-cc", "11.0"), ("x86_64", "darwin64-x86_64-cc", "10.15")]
 MSYS = Path("C:/msys64")  # Windows: MSYS2's UCRT64 toolchain (gcc, make, perl, zlib), as on GitHub's runners
+MSYS2_PACKAGES = ROOT / "packaging" / "msys2-packages.txt"
+MSYS2_REPO = "https://repo.msys2.org/"
+MSYS2_HOSTS = {"repo.msys2.org"}
+
+
+def install_msys2_toolchain(fetch=download) -> None:
+    """Installs the exact package files in packaging/msys2-packages.txt, each checked against its SHA-256, with
+    pacman -U: no repository sync, so no partial upgrade and nothing unpinned. A missing file stops the build."""
+    if sys.platform != "win32":
+        sys.exit("build_runtime: --msys2-toolchain is for Windows only")
+    files = []
+    for line in MSYS2_PACKAGES.read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        want, path = line.split()
+        name = path.rsplit("/", 1)[-1]
+        files.append(fetch_pinned(MSYS2_REPO + urllib.parse.quote(path), name, want, f"MSYS2 package {name}",
+                                  B / "downloads" / "msys2", lambda url, dest: fetch(url, dest, MSYS2_HOSTS)))
+    build(["pacman", "-U", "--noconfirm", "--needed", *(msys_path(f) for f in files)], ROOT)
 
 
 def unpack_source(archive: Path, dest: Path) -> None:
@@ -377,7 +399,7 @@ def build_lupa_wheel(pins: dict, out: Path, fetch=download) -> Path:
         # The x86_64 flags make the build target x86_64 from an arm64 Mac, as the wheel's platform tag needs.
         env = {**os.environ, "ARCHFLAGS": "-arch x86_64", "_PYTHON_HOST_PLATFORM": "macosx-11.0-x86_64",
                "MACOSX_DEPLOYMENT_TARGET": "11.0"}
-        run("uv", "build", "--wheel", "--quiet", "--python", dev.venv_python(DEV), "--out-dir", out,
+        run("uv", "build", "--wheel", "--quiet", *PINNED_BUILD, "--python", dev.venv_python(DEV), "--out-dir", out,
             Path(tmp) / f"lupa-{pins['LUPA_VERSION']}", env=env)
     wheels = list(out.glob("lupa-*-macosx_*_x86_64.whl"))
     if len(wheels) != 1:
@@ -436,6 +458,9 @@ def main() -> int:
     if sys.argv[1:] == ["--soeclient-only"]:  # evermore: for `mise run dev`, with the dev venv's certifi
         (cacert,) = (DEV / "venv").glob("**/site-packages/certifi/cacert.pem")
         build_soeclient(pins, DEV / "soeclient", cacert)
+        return 0
+    if sys.argv[1:] == ["--msys2-toolchain"]:
+        install_msys2_toolchain()
         return 0
     dev.check_uv(pins)
     run(sys.executable, ROOT / "helper" / "dev.py", "setup", "--no-native-client")  # build_soeclient is below

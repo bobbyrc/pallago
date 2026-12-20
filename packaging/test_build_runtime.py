@@ -272,6 +272,81 @@ class Lupa(unittest.TestCase):
         self.assertEqual(cmds[0][cmds[0].index("--find-links") + 1], self.tmp)
 
 
+class BuildRequirements(unittest.TestCase):
+    def test_every_build_requirement_is_pinned_with_hashes(self):
+        text = (build_runtime.ROOT / "packaging" / "build-constraints.txt").read_text(encoding="utf-8")
+        entries = re.split(r"\n(?=\S)", "\n".join(l for l in text.splitlines() if not l.startswith("#")).strip())
+        names = set()
+        for entry in entries:
+            self.assertRegex(entry, r"^[a-z0-9_.-]+==\S+ \\\n( +--hash=sha256:[0-9a-f]{64}( \\)?\n?)+$", entry)
+            names.add(entry.split("==")[0])
+        self.assertLessEqual({"cython", "setuptools", "wheel", "setuptools-scm"}, names)
+
+    def test_every_uv_build_uses_the_hashed_build_requirements(self):
+        source = Path(build_runtime.__file__).read_text(encoding="utf-8")
+        calls = re.findall(r'run\("uv", "build", [^\n]*', source)
+        self.assertEqual(len(calls), 2)
+        for call in calls:
+            self.assertIn("*PINNED_BUILD", call)
+        self.assertEqual(build_runtime.PINNED_BUILD[2], "--require-hashes")
+
+
+class Msys2Toolchain(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, self.tmp)
+        self.data = {"mingw/ucrt64/mingw-w64-ucrt-x86_64-gcc-1-1-any.pkg.tar.zst": b"gcc",
+                     "msys/x86_64/make-1-1-x86_64.pkg.tar.zst": b"make"}
+        listing = self.tmp / "msys2-packages.txt"
+        listing.write_text("# comment\n\n" + "".join(f"{hashlib.sha256(d).hexdigest()}  {p}\n"
+                                                  for p, d in self.data.items()), encoding="utf-8")
+        self.fetched, self.built = [], []
+        self.patches = [mock.patch.object(build_runtime, "MSYS2_PACKAGES", listing),
+                        mock.patch.object(build_runtime, "B", self.tmp),
+                        mock.patch.object(build_runtime.sys, "platform", "win32"),
+                        mock.patch.object(build_runtime, "msys_path", lambda p: f"/x/{p.name}"),
+                        mock.patch.object(build_runtime, "build", lambda cmd, cwd: self.built.append(cmd))]
+        for p in self.patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def fetch(self, tamper=b""):
+        def fetch(url, dest, hosts):
+            self.assertEqual(hosts, {"repo.msys2.org"})
+            self.fetched.append(url)
+            dest.write_bytes(self.data[url.removeprefix("https://repo.msys2.org/")] + tamper)
+        return fetch
+
+    def test_installs_the_checked_files_with_pacman_u_and_never_syncs(self):
+        build_runtime.install_msys2_toolchain(self.fetch())
+        self.assertEqual(self.fetched, [f"https://repo.msys2.org/{p}" for p in self.data])
+        self.assertEqual(self.built, [["pacman", "-U", "--noconfirm", "--needed",
+                                       "/x/mingw-w64-ucrt-x86_64-gcc-1-1-any.pkg.tar.zst",
+                                       "/x/make-1-1-x86_64.pkg.tar.zst"]])
+
+    def test_a_checksum_mismatch_stops_before_pacman(self):
+        with self.assertRaises(SystemExit) as e:
+            build_runtime.install_msys2_toolchain(self.fetch(b"tampered"))
+        self.assertIn("mingw-w64-ucrt-x86_64-gcc", str(e.exception.code))
+        self.assertEqual(self.built, [])
+
+    def test_a_missing_file_stops_before_pacman(self):
+        def gone(url, dest, hosts):
+            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+        with self.assertRaises(urllib.error.HTTPError):
+            build_runtime.install_msys2_toolchain(gone)
+        self.assertEqual(self.built, [])
+
+    def test_the_real_list_pins_every_file_on_repo_msys2_org(self):
+        text = (build_runtime.ROOT / "packaging" / "msys2-packages.txt").read_text(encoding="utf-8")  # setUp patches
+        lines = [l for l in text.splitlines() if l.strip() and not l.startswith("#")]
+        names = set()
+        for line in lines:
+            self.assertRegex(line, r"^[0-9a-f]{64}  (mingw/ucrt64/mingw-w64-ucrt-x86_64-|msys/x86_64/)\S+\.pkg\.tar\.zst$")
+            names.add(re.sub(r"-[^-]+-[^-]+-(any|x86_64)\.pkg\.tar\.zst$", "", line.split("/")[-1]))
+        self.assertLessEqual({"mingw-w64-ucrt-x86_64-gcc", "mingw-w64-ucrt-x86_64-zlib", "make", "perl"}, names)
+
+
 class SetupCall(unittest.TestCase):
     def test_the_runtime_build_leaves_the_dev_client_to_its_own_soeclient_build(self):
         class Stop(Exception):
