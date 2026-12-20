@@ -403,7 +403,10 @@ class ScriptTests(unittest.TestCase):
         t = threading.Thread(target=client, daemon=True)
         t.start()
         ok = True
-        for _ in range(5000):
+        # A time bound, not a frame count: frames after the accept are instant, so a count could run out before a slow
+        # client thread had sent anything, and stop() would then cut its connection.
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
             if not host.frame():
                 ok = False
                 break

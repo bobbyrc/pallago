@@ -70,7 +70,7 @@ Optional keys, only where a game needs them:
   ROM last; Mystic Quest). `site` must start with `https://`; the step opens it only when the player
   presses its button, in their browser. pallago never uploads anything or fetches from the site.
   `about` is the sentence the drawer shows. `rom` says how to recognise the finished ROM:
-  `extension`; `skip` (bytes before the ROM proper, 16 for an iNES header); `title_at` and `title`
+  `extension`; `skip` (bytes before the ROM proper, 16 for an iNES header; a file whose title sits `skip` bytes early is refused as missing its header); `title_at` and `title`
   (ASCII text at `skip + title_at`); `name_at` and `name_length` (the player's name, UTF-8, NULs
   removed, stripped); `original_sizes` (sizes of the unrandomized ROM, refused by name); and, only
   with `made_from` `patch`, `patch_name`: `[entry, key]`, the YAML key in the patch zip that must
@@ -131,3 +131,21 @@ imports inside its functions.
 - **Final Fantasy and Final Fantasy Mystic Quest are made on the randomizer's website.** Final Fantasy
   comes first there, with its settings file (`.yaml`) and ROM; Mystic Quest last, from the `.apmq` pallago
   makes. Their `finished_rom` key says how each is checked.
+
+## Games pallago can't support, and why
+
+A feasibility study of the Archipelago ROM games that normally need BizHawk found four that pallago can't
+run with RetroArch today (issue #88). The Library lists them as "Not supported".
+
+- **Super Mario Land 2** (Game Boy): its client patches game code in ROM banks on every tick, to grant items
+  such as the Mushroom. No RetroArch core exposes ROM to writes through the network commands, and the
+  patched ROM file can't be changed under a running core (`docs/superpowers/specs/2026-12-16-bridge-consoles.md`).
+- **Adventure** (Atari 2600): its Lua connector hooks single CPU instructions (`event.onmemoryexecute`) and
+  rewrites CPU registers in the middle of a frame. RetroArch has no command for either.
+- **Landstalker**: its client is a separate Windows-only program that builds the ROM itself and reads the
+  emulator's process memory.
+- **The Wind Waker**: needs the Dolphin emulator and `dolphin_memory_engine`, not RetroArch.
+
+What would change the answer: a RetroArch command for execution hooks or for raw ROM-bank access (the first
+two), a client that runs on every OS (Landstalker), or a decision to support a second emulator (The Wind
+Waker).

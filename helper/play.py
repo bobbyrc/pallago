@@ -230,6 +230,10 @@ def check_finished(game: str, data: bytes, patch_file: str | None) -> str:
     title = rom["title"].encode("ascii")
     title_at = rom["skip"] + rom["title_at"]
     has_title = data[title_at:title_at + len(title)] == title
+    if not has_title and rom["skip"] and data[rom["title_at"]:rom["title_at"] + len(title)] == title:
+        # The title sits skip bytes early: someone stripped the header the emulator needs to start the ROM.
+        raise PlayError(f"That {game} ROM is missing the header at its start, which the emulator needs. "
+                        f"Choose the file {site_name(game)} gave you, unchanged.")
     if not has_title and len(data) in rom["original_sizes"]:
         raise PlayError(f"That's your original {game} ROM. Choose the one the website made.")
     name_at = rom["skip"] + rom["name_at"]

@@ -190,9 +190,16 @@ def setup(native_client: bool = True) -> int:
 
 
 def run_tests(extra: list[str]) -> int:
-    env = {**os.environ, "SKIP_REQUIREMENTS_UPDATE": "1", "PYTHONPATH": str(HELPER) + os.pathsep + "."}
-    cmd = [str(venv_python(DEV)), "-m", "unittest", "discover", "-s", str(HELPER), "-p", "test_*.py", *extra]
-    return subprocess.run(cmd, cwd=AP, env=env).returncode
+    # Tests load Archipelago's settings in-process: like Archipelago's own test setup, turn off its host.yaml autosave
+    # at exit, and give it a temp user folder so nothing lands in the dev checkout (issue #62).
+    boot = ("import sys, unittest, settings, play; settings.skip_autosave = True; play.use_user_dir(); "
+            "unittest.main(module=None, argv=sys.argv)")
+    with tempfile.TemporaryDirectory() as user_dir:
+        os.mkdir(os.path.join(user_dir, "Players"))  # Universal Tracker requires it, as the helpers' own start makes it
+        env = {**os.environ, "SKIP_REQUIREMENTS_UPDATE": "1", "PYTHONPATH": str(HELPER) + os.pathsep + ".",
+               "PALLAGO_AP_USER_DIR": user_dir}
+        cmd = [str(venv_python(DEV)), "-c", boot, "discover", "-s", str(HELPER), "-p", "test_*.py", *extra]
+        return subprocess.run(cmd, cwd=AP, env=env).returncode
 
 
 def run_bridge_tests(extra: list[str]) -> int:
