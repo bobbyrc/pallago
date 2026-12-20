@@ -9,6 +9,10 @@ Titles: every official game from the dev helper (helper/.dev, `mise run setup`) 
 the apworlds index. A game is matched only when an IGDB game has exactly its title after `normalise`; a wrong
 cover is worse than none. helper/covers-overrides.json settles games the rule gets wrong: game name -> IGDB
 game id, or null for "never a cover".
+
+Matching by hand: `--missing` lists the titles still without a cover; `--debug <name>...` prints IGDB's search
+results for each name (id, type, cover, year, platforms), so the right game's id can go in the overrides file;
+`--ids <id>...` prints the same line for each IGDB game id, to check an override before it goes in.
 """
 import json
 import os
@@ -220,11 +224,33 @@ def run(env, titles, overrides, out, igdb, clock=time.monotonic, sleep=time.slee
 def debug_search(igdb, title, out=sys.stdout):
     """Prints what IGDB's search returns for one title: each result's name, id, game_type and cover image id,
     and what `choose` makes of them. Never prints a header or the token."""
-    results = igdb.query(f"search {json.dumps(strip_qualifier(title), ensure_ascii=False)}; {FIELDS} limit 25;")
+    results = igdb.query(f"search {json.dumps(strip_qualifier(title), ensure_ascii=False)}; {DEBUG_FIELDS} limit 25;")
     for r in results:
-        print(f"{r.get('name')!r} id={r.get('id')} game_type={r.get('game_type')!r} "
-              f"cover={(r.get('cover') or {}).get('image_id')!r}", file=out)
+        print(_describe(r), file=out)
     print(f"{len(results)} results; verdict: {choose(title, results)}", file=out)
+
+
+def describe_ids(igdb, ids, out=sys.stdout):
+    """Prints one line per IGDB game id, as `debug_search` does, to check an override before it goes in."""
+    found = {g.get("id"): g for g in igdb.query(f"{DEBUG_FIELDS} where id = ({','.join(map(str, ids))}); limit 500;")}
+    for i in ids:
+        print(_describe(found[i]) if i in found else f"{i}: no such game", file=out)
+
+
+DEBUG_FIELDS = FIELDS.rstrip(";") + ",first_release_date,platforms.abbreviation;"
+
+
+def _describe(r):
+    date = r.get("first_release_date")
+    year = time.gmtime(date).tm_year if isinstance(date, int) else "?"
+    platforms = ",".join(p.get("abbreviation") or "?" for p in r.get("platforms") or [])
+    return (f"{r.get('name')!r} id={r.get('id')} game_type={r.get('game_type')!r} "
+            f"cover={(r.get('cover') or {}).get('image_id')!r} {year} {platforms}")
+
+
+def missing(titles, mapping, overrides):
+    """The titles with no cover that no override has settled: what is left to match by hand."""
+    return sorted(t for t in titles if t not in mapping and t not in overrides)
 
 
 def official_titles_json():
@@ -243,11 +269,22 @@ def official_titles_json():
 
 def main():
     env = os.environ
-    if sys.argv[1:2] == ["--debug"] and len(sys.argv) == 3:
+    if sys.argv[1:] == ["--missing"]:
+        with urllib.request.urlopen(INDEX_URL, timeout=60) as reply:
+            titles = collect_titles(official_titles_json(), json.load(reply))
+        print("\n".join(missing(titles, json.loads(OUT.read_text(encoding="utf-8")), load_overrides(OVERRIDES))))
+        return 0
+    if sys.argv[1:2] in (["--debug"], ["--ids"]) and len(sys.argv) > 2:
         if any(not env.get(k) for k in ("IGDB_CLIENT_ID", "IGDB_CLIENT_SECRET")):
             return run(env, [], {}, OUT, None)
         try:
-            debug_search(Igdb(env["IGDB_CLIENT_ID"], env["IGDB_CLIENT_SECRET"]), sys.argv[2])
+            igdb = Igdb(env["IGDB_CLIENT_ID"], env["IGDB_CLIENT_SECRET"])
+            if sys.argv[1] == "--ids":
+                describe_ids(igdb, [int(i) for i in sys.argv[2:]])
+            else:
+                for title in sys.argv[2:]:
+                    print(f"== {title}")
+                    debug_search(igdb, title)
         except ApiError as e:
             print(f"IGDB lookup failed: {e}", file=sys.stderr)
             return 1

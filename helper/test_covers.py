@@ -181,6 +181,28 @@ class Debug(unittest.TestCase):
         self.assertNotIn(SECRET, text)
         self.assertNotIn("tok", text)
 
+    def test_debug_shows_the_year_and_platforms_that_tell_same_named_games_apart(self):
+        clock = Clock()
+        doom = {**game(2, "Doom", "main"), "first_release_date": 755222400, "platforms": [{"abbreviation": "PC"}]}
+        igdb = FakeIgdb(clock, {"Doom": [doom]})
+        out = io.StringIO()
+        covers.debug_search(covers.Igdb("id", SECRET, igdb, clock=clock, sleep=clock.sleep), "Doom", out)
+        self.assertIn("cover='main' 1993 PC", out.getvalue())
+
+
+    def test_ids_describes_each_game_by_id_so_an_override_can_be_checked(self):
+        clock = Clock()
+        igdb = FakeIgdb(clock, by_id={7: {**game(7, "Seven", "s7"), "first_release_date": 755222400}})
+        out = io.StringIO()
+        covers.describe_ids(covers.Igdb("id", SECRET, igdb, clock=clock, sleep=clock.sleep), [7, 8], out)
+        self.assertEqual(out.getvalue(), "'Seven' id=7 game_type=0 cover='s7' 1993 \n8: no such game\n")
+
+
+class Missing(unittest.TestCase):
+    def test_missing_lists_titles_with_neither_a_cover_nor_an_override(self):
+        titles = ["Covered", "Never", "Pinned", "Bare B", "Bare A"]
+        self.assertEqual(covers.missing(titles, {"Covered": "x"}, {"Never": None, "Pinned": 5}), ["Bare A", "Bare B"])
+
 
 class Running(unittest.TestCase):
     def run_it(self, env, catalog=None, titles=("A", "B")):
