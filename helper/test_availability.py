@@ -166,6 +166,7 @@ class HelperProcess(unittest.TestCase):
         self.assertEqual([o["event"] for o in out], ["available"])
         self.assertTrue(os.path.exists(os.path.join(user_dir, "host.yaml")))
         self.assertTrue(os.path.isdir(os.path.join(user_dir, "Players")))
+        self.assertTrue(os.path.isdir(os.path.join(user_dir, "data")))
         touched = []
         for root, dirs, files in os.walk(AP_DIR):
             dirs[:] = [d for d in dirs if d != "__pycache__"]

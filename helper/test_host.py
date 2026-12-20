@@ -276,6 +276,7 @@ class InspectWireTests(unittest.TestCase):
                                  capture_output=True, env=env, timeout=120)
             self.assertNotIn(b"\r\n", run.stdout)
             self.assertEqual(json.loads(run.stdout.decode("utf-8"))["players"][0]["name"], "Zoë")
+            self.assertTrue(os.path.isdir(os.path.join(d, "user", "data")))
 
 
     def test_inspect_marks_a_game_that_needs_its_rom_to_shuffle(self):

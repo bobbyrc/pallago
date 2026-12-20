@@ -112,9 +112,6 @@ if __name__ == "__main__":
     out = os.fdopen(os.dup(1), "w", encoding="utf-8", newline="\n")
     os.dup2(2, 1)
     sys.stdout = sys.stderr
-    if user_dir := os.environ.get("PALLAGO_AP_USER_DIR"):
-        # Archipelago caches these paths on first use, so set them before anything else reads them.
-        os.makedirs(user_dir + "/Players", exist_ok=True)
-        import Utils
-        Utils.user_path.cached_path = Utils.home_path.cached_path = user_dir
+    import play
+    play.use_user_dir()
     serve(sys.stdin, out)

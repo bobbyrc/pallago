@@ -23,6 +23,9 @@ pub struct CatalogGames {
     /// Each `.apworld` in Archipelago's user worlds folder, and why it didn't load.
     #[serde(default)]
     pub installed: Vec<InstalledLoad>,
+    /// The package names of Archipelago's own worlds: a user world file of the same name is never used.
+    #[serde(default)]
+    pub builtin: Vec<String>,
     // recipes:
     /// Each listed game's world version, like "7.4.25", for PC game recipes.
     #[serde(default)]

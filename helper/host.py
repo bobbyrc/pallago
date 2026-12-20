@@ -419,9 +419,6 @@ if __name__ == "__main__":
     os.dup2(2, 1)
     sys.stdout = sys.stderr
     logging.basicConfig(stream=sys.stderr, level=logging.INFO)
-    if user_dir := os.environ.get("PALLAGO_AP_USER_DIR"):
-        # Archipelago caches these paths on first use, so set them before anything else reads them.
-        os.makedirs(user_dir + "/Players", exist_ok=True)
-        import Utils
-        Utils.user_path.cached_path = Utils.home_path.cached_path = user_dir
+    import play
+    play.use_user_dir()
     sys.exit(main(sys.argv[1:], real_out, sys.stdin))

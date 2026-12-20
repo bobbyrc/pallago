@@ -464,6 +464,13 @@ print(hasattr(Fake, "source_data"))
         self.assertEqual(run.returncode, 0, run.stderr)
         return run
 
+    def test_use_user_dir_makes_the_folders_archipelago_makes_there(self):
+        # Archipelago's own user_path makes these when it picks a user folder; a world writing
+        # user_path("data", ...) (ffxiv) fails without data.
+        self.run_python("import play\nplay.use_user_dir()\nimport Utils\nprint(Utils.user_path())\n")
+        for folder in ("Players", "data", "worlds"):
+            self.assertTrue(os.path.isdir(os.path.join(self.user_dir, folder)), folder)
+
     def test_use_rom_file_makes_the_world_read_our_file(self):
         for game, module in [("Mega Man 2", "mm2"), ("Mega Man 3", "mm3")]:
             with self.subTest(game=game):

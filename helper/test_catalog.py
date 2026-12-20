@@ -95,6 +95,29 @@ class InstalledWorlds(unittest.TestCase):
             self.assertEqual(broken["game"], "Pallago Broken")
             self.assertIn("tiny world is broken", broken["error"])
 
+    def test_hyphenated_and_built_in_package_names(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(f"{d}/worlds")
+            # Archipelago imports a world by its file's name, hyphen and all.
+            write_world(f"{d}/worlds", "pallago-dash", TINY_WORLD, "Pallago Tiny")
+            # A copy of a built-in world, its manifest naming no game: the built-in one wins.
+            write_world(f"{d}/worlds", "pokemon_emerald", "", "")
+            env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+            env.update(SKIP_REQUIREMENTS_UPDATE="1", PYTHONPATH=os.getcwd(), PALLAGO_AP_USER_DIR=d)
+            run = subprocess.run([sys.executable, os.path.join(HELPER, "catalog.py"), "games"],
+                                 capture_output=True, text=True, env=env, timeout=300)
+            self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+            reply = json.loads(run.stdout)
+            installed = {w["file"]: w for w in reply["installed"]}
+            self.assertEqual(installed["pallago-dash.apworld"], {"file": "pallago-dash.apworld",
+                                                                 "game": "Pallago Tiny", "error": None})
+            self.assertEqual(installed["pokemon_emerald.apworld"], {
+                "file": "pokemon_emerald.apworld", "game": "Pokemon Emerald",
+                "error": "Archipelago already includes Pokemon Emerald, so this copy isn't used."})
+            self.assertIn("pokemon_emerald", reply["builtin"])
+            self.assertNotIn("pallago-dash", reply["builtin"])
+            self.assertTrue(os.path.isdir(f"{d}/data"))
+
 
 class WorldRequirements(unittest.TestCase):
     """dev.runtime_requirements installs each world's own requirements.txt; without them a world fails to import."""

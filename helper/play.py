@@ -326,9 +326,13 @@ def registered_handler(patch: str):
 
 
 def use_user_dir() -> None:
+    """Points Archipelago's user folder at PALLAGO_AP_USER_DIR. Every helper calls this first."""
     # Archipelago caches these paths on first use, so set them before anything else reads them.
     if user_dir := os.environ.get("PALLAGO_AP_USER_DIR"):
-        os.makedirs(user_dir, exist_ok=True)
+        # Archipelago's own Utils.user_path makes these when it picks a user folder (and copies in data/sprites and
+        # data/lua, which nothing here reads from it); worlds write to user_path("data", ...).
+        for folder in ("Players", "data", "worlds"):
+            os.makedirs(os.path.join(user_dir, folder), exist_ok=True)
         import Utils
         Utils.user_path.cached_path = Utils.home_path.cached_path = user_dir
 

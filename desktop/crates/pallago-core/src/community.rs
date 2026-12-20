@@ -541,9 +541,13 @@ pub fn inspect(reader: impl Read + Seek) -> Result<WorldFile, String> {
     let is_package = names
         .iter()
         .any(|n| *n == format!("{package}/__init__.py") || *n == format!("{package}/__init__.pyc"));
+    // Archipelago imports `worlds.<file name>`, so a hyphen loads; the name stays one plain path
+    // segment, and a leading "_" or "." is a folder Archipelago skips.
     let identifier = !package.is_empty()
-        && !package.starts_with(['_', '.'])
-        && package.chars().all(|c| c.is_alphanumeric() || c == '_');
+        && !package.starts_with(['_', '.', '-'])
+        && package
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '-');
     if !is_package || !identifier {
         return Err(bad());
     }
@@ -1172,6 +1176,25 @@ mod tests {
         let mut loose = zip::ZipWriter::new(Cursor::new(Vec::new()));
         loose.start_file("tiny/readme.txt", options).unwrap();
         assert!(inspect(Cursor::new(loose.finish().unwrap().into_inner())).is_err());
+    }
+
+    #[test]
+    fn a_package_name_may_hold_a_hyphen_but_stays_one_plain_segment() {
+        // Archipelago imports a world by its file's name, so "mm-recomp" loads.
+        for good in ["mm-recomp", "vardrain--", "a_b-c1"] {
+            assert_eq!(
+                inspect(Cursor::new(world_zip(good, None))).unwrap().package,
+                good
+            );
+        }
+        for bad in [
+            "-lead", "_private", ".hidden", "..", "a b", "a.b", "a\\b", "a:b",
+        ] {
+            assert!(
+                inspect(Cursor::new(world_zip(bad, None))).is_err(),
+                "{bad} was accepted"
+            );
+        }
     }
 
     #[test]
