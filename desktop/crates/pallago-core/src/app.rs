@@ -4847,8 +4847,9 @@ mod tests {
         let dir = temp_dir("library-steam");
         let sink = Recorder::new();
         let app = new_app(&dir, None, &sink, &Parts::new(&dir));
-        let apps = dir.join(".local/share/Steam/steamapps");
-        fs::create_dir_all(apps.join("common/Hollow Knight")).unwrap();
+        // Joined one part at a time, as the scan does, so the string matches on Windows too.
+        let apps = dir.join(".local/share/Steam").join("steamapps");
+        fs::create_dir_all(apps.join("common").join("Hollow Knight")).unwrap();
         fs::write(
             apps.join("appmanifest_367520.acf"),
             "\"AppState\"\n{\n\t\"installdir\"\t\t\"Hollow Knight\"\n}\n",
@@ -4856,7 +4857,8 @@ mod tests {
         .unwrap();
         app.inner.steam_rescan().await;
         let folder = apps
-            .join("common/Hollow Knight")
+            .join("common")
+            .join("Hollow Knight")
             .to_string_lossy()
             .into_owned();
         assert_eq!(
