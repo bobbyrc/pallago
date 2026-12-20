@@ -424,5 +424,17 @@ class GamesTableGenerateTest(unittest.TestCase):
                 self.assertEqual(with_rom["event"], "generated", with_rom)
 
 
+
+class ArchipelagoStateTest(unittest.TestCase):
+    """The suite runs Archipelago in this process, so its settings must stay out of the dev checkout (issue #62)."""
+
+    def test_settings_never_autosave_and_live_in_a_temp_folder(self):
+        import settings
+        import Utils
+        self.assertTrue(settings.skip_autosave)
+        self.assertTrue(os.environ.get("PALLAGO_AP_USER_DIR"))
+        self.assertEqual(Utils.user_path(), os.environ["PALLAGO_AP_USER_DIR"])
+
+
 if __name__ == "__main__":
     unittest.main()
