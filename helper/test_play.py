@@ -1275,6 +1275,12 @@ class FinishedRomTest(unittest.TestCase):
             play.check_finished("Final Fantasy", bytes(262160), None)
         self.assertEqual(str(caught.exception), "That's your original Final Fantasy ROM. Choose the one the website made.")
 
+    def test_rom_without_its_header_says_so(self):
+        with self.assertRaises(play.PlayError) as caught:
+            play.check_finished("Final Fantasy", ff_rom()[16:], None)
+        self.assertEqual(str(caught.exception), "That Final Fantasy ROM is missing the header at its start, which "
+                         "the emulator needs. Choose the file finalfantasyrandomizer.com gave you, unchanged.")
+
     def test_other_files_and_empty_names_are_not_this_rom(self):
         message = "That isn't a Final Fantasy ROM from finalfantasyrandomizer.com."
         for data in (b"", bytes(100), ff_rom(title=b"XXXXXXXXXXXXX"), ff_rom(name=b"")):

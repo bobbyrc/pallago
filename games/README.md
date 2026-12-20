@@ -70,7 +70,7 @@ Optional keys, only where a game needs them:
   ROM last; Mystic Quest). `site` must start with `https://`; the step opens it only when the player
   presses its button, in their browser. pallago never uploads anything or fetches from the site.
   `about` is the sentence the drawer shows. `rom` says how to recognise the finished ROM:
-  `extension`; `skip` (bytes before the ROM proper, 16 for an iNES header); `title_at` and `title`
+  `extension`; `skip` (bytes before the ROM proper, 16 for an iNES header; a file whose title sits `skip` bytes early is refused as missing its header); `title_at` and `title`
   (ASCII text at `skip + title_at`); `name_at` and `name_length` (the player's name, UTF-8, NULs
   removed, stripped); `original_sizes` (sizes of the unrandomized ROM, refused by name); and, only
   with `made_from` `patch`, `patch_name`: `[entry, key]`, the YAML key in the patch zip that must
