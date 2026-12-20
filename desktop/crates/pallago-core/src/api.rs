@@ -569,6 +569,8 @@ pub struct InstalledWorld {
     pub list_id: Option<String>,
     /// Why Archipelago didn't load it: a plain sentence, or Archipelago's own error.
     pub error: Option<String>,
+    /// Installed anyway after its file was changed, so not checked against the community list.
+    pub unchecked: bool,
 }
 
 /// A world on the community list, at the version Pallago would install.
@@ -605,6 +607,28 @@ pub struct CommunityView {
     pub busy: Option<String>,
     /// True while Archipelago is loading the installed worlds to see which work.
     pub checking: bool,
+    /// The last install from the list found the newest file changed after it was listed.
+    pub changed: Option<ChangedWorld>,
+}
+
+/// A listed world whose file was changed after the community list recorded it, for the notice
+/// and for installing the changed file anyway.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedWorld {
+    pub id: String,
+    pub game: String,
+    /// The listed version whose file changed.
+    pub version: String,
+    /// "owner/repo" on GitHub.
+    pub repo: String,
+    /// What pallago downloaded: `community_install_changed` installs only a file with this SHA-256.
+    pub sha256: String,
+    pub size: u64,
+    /// The older version installed instead, if one matched the list.
+    pub installed: Option<String>,
+    /// One plain sentence saying what happened.
+    pub message: String,
 }
 
 /// What an `.apworld` file would install, for the confirmation.
@@ -708,6 +732,9 @@ pub trait Backend {
     async fn community_install_file(&self, path: String, sha256: String) -> Result<CommunityView, String>;
     /// Downloads and installs the listed world (or its update) once the player has confirmed.
     async fn community_install(&self, id: String) -> Result<CommunityView, String>;
+    /// Installs a listed version whose file was changed after it was listed, once the player has
+    /// confirmed; only when the download's SHA-256 is still `sha256` (`ChangedWorld::sha256`).
+    async fn community_install_changed(&self, id: String, version: String, sha256: String) -> Result<CommunityView, String>;
     /// Deletes an installed world, or one Pallago set aside; `path` is `InstalledWorld::path`.
     async fn community_remove(&self, path: String) -> Result<CommunityView, String>;
     async fn community_show_after_dark(&self, on: bool) -> CommunityView;

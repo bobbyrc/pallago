@@ -3,6 +3,7 @@
   import type { Backend, CommunityView, InstalledWorld, ListedWorld, Shell } from "../lib/api";
   import Icon from "../lib/Icon.svelte";
   import InstallConfirm, { type Confirm } from "../lib/InstallConfirm.svelte";
+  import ChangedNotice, { anywayConfirm } from "../lib/ChangedNotice.svelte";
   import Pill from "../lib/Pill.svelte";
   import Spinner from "../lib/Spinner.svelte";
   import Tile from "../lib/Tile.svelte";
@@ -21,7 +22,7 @@
   } = $props();
 
   const SHOWN = 100;
-  let view = $state<CommunityView>({ installed: [], list: { kind: "loading" }, showAfterDark: false, busy: null, checking: false });
+  let view = $state<CommunityView>({ installed: [], list: { kind: "loading" }, showAfterDark: false, busy: null, checking: false, changed: null });
   let seen = false;   // a snapshot event arrived, so the first community() reply is older
   let search = $state("");
   let problem = $state("");
@@ -64,6 +65,7 @@
       view = await chosen.install();
     } catch (e) {
       problem = String(e instanceof Error ? e.message : e);
+      view = await backend.community();   // changed-world: a changed file's offer comes with the view
     }
   }
 
@@ -81,7 +83,7 @@
   // A traceback ends with the exception itself; a plain sentence is one line.
   const lastLine = (text: string) => text.split("\n").filter(Boolean).at(-1) ?? text;
   const origin = (w: InstalledWorld) =>
-    w.repo ? `From ${w.repo}` : w.fromFile ? `From ${w.fromFile}` : w.error ? "" : "Added by hand";
+    w.repo ? `From ${w.repo}${w.unchecked ? " · not checked against the community list" : ""}` : w.fromFile ? `From ${w.fromFile}` : w.error ? "" : "Added by hand";
   const busy = $derived(view.busy !== null);
 </script>
 
@@ -99,7 +101,12 @@
     {#if view.busy}
       <p class="status" aria-live="polite" in:fly={{ y: 6, duration: ms(BASE), easing: cubicOut }}><Spinner label="Installing" /> Installing {view.busy}…</p>
     {/if}
-    {#if problem}<p class="note hint" role="alert">{problem}</p>{/if}
+    <!-- changed-world: the notice says it once, so the same sentence as an error isn't repeated. -->
+    {#if problem && problem !== view.changed?.message}<p class="note hint" role="alert">{problem}</p>{/if}
+    {#if view.changed}
+      {@const changed = view.changed}
+      <ChangedNotice {changed} disabled={busy} onanyway={() => { problem = ""; confirm = anywayConfirm(changed, backend); }} />
+    {/if}
 
     <div class="stack">
       <h2 class="label caps">INSTALLED</h2>

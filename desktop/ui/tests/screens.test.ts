@@ -681,6 +681,25 @@ describe("Community games", () => {
     await waitFor(() => expect(installs(fake, "communityInstallFile")).toEqual(["/home/player/Downloads/sburbelago.apworld"]));
     expect(fake.calls.find((c) => c.method === "communityInstallFile")?.args[1]).toBe("e3a972d2");
   });
+
+  // changed-world:
+  it("says when an older version was installed because the newest file changed, and installs it anyway only after a warning", async () => {
+    const fake = start("communityChanged", "community");
+    await fireEvent.click(await button("Install SBURBelago"));
+    await fireEvent.click(await button("Install"));
+    expect(await screen.findByText("SBURBelago 2.1.0 was changed after it was listed, so pallago installed 2.0.3 instead.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Update to 2.1.0" })).toBeNull();
+    await fireEvent.click(await button("Install the changed file anyway…"));
+    expect(await screen.findByRole("heading", { name: "Install SBURBelago 2.1.0 anyway?" })).toBeTruthy();
+    expect(screen.getByText("From SephDB/SBURBelago on GitHub.")).toBeTruthy();
+    expect(screen.getByText(/nothing has checked the new one/)).toBeTruthy();
+    expect(screen.getByText("Replaces version 2.0.3.")).toBeTruthy();
+    expect(installs(fake, "communityInstallChanged")).toEqual([]);
+    await fireEvent.click(await button("Install anyway"));
+    await waitFor(() => expect(fake.calls.find((c) => c.method === "communityInstallChanged")?.args).toEqual(["sburbelago", "2.1.0", "9f2c41d0"]));
+    expect(await screen.findByText("From SephDB/SBURBelago · not checked against the community list")).toBeTruthy();
+    expect(screen.queryByText(/was changed after it was listed/)).toBeNull();
+  });
 });
 
 // recipes:
@@ -1044,6 +1063,23 @@ describe("Library community games", () => {
     const confirm = (await screen.findByRole("heading", { name: /^Install Time Rifters/ })).closest("dialog")!;
     await fireEvent.click(within(confirm).getByRole("button", { name: "Install" }));
     expect((await within(drawer).findByRole("alert")).textContent).toBe("The download of Time Rifters failed. Try again later.");
+  });
+
+  // changed-world:
+  it("shows the changed-file notice in the game's detail, and installs the changed file anyway after a warning", async () => {
+    const fake = start("libraryCommunityChanged", "home");
+    await fireEvent.click(await card("SBURBelago"));
+    const drawer = await screen.findByRole("dialog", { name: "SBURBelago" });
+    await fireEvent.click(within(drawer).getByRole("button", { name: "Install" }));
+    const confirm = (await screen.findByRole("heading", { name: "Install SBURBelago 2.1.0?" })).closest("dialog")!;
+    await fireEvent.click(within(confirm).getByRole("button", { name: "Install" }));
+    expect(await within(drawer).findByText("SBURBelago 2.1.0 was changed after it was listed, so pallago installed 2.0.3 instead.")).toBeTruthy();
+    expect(within(drawer).queryByRole("button", { name: "Update to 2.1.0" })).toBeNull();
+    await fireEvent.click(within(drawer).getByRole("button", { name: "Install the changed file anyway…" }));
+    const warning = (await screen.findByRole("heading", { name: "Install SBURBelago 2.1.0 anyway?" })).closest("dialog")!;
+    await fireEvent.click(within(warning).getByRole("button", { name: "Install anyway" }));
+    await waitFor(() => expect(calls(fake, "communityInstallChanged")).toEqual(["sburbelago"]));
+    expect(await within(drawer).findByText("Not checked against the community list: installed anyway after its file was changed.")).toBeTruthy();
   });
 
   it("offers Update and Remove for an installed game", async () => {

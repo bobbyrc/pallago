@@ -1535,6 +1535,8 @@ impl Backend for App {
             version: world.version.clone().unwrap_or_default(),
             sha256: crate::community::sha256_hex(&bytes),
             source: crate::community::WorldSource::File { path },
+            changed_sha256: None,
+            unchecked: false,
         };
         inner.update_settings(|s| {
             s.installed_worlds.insert(file, record);
@@ -1544,7 +1546,16 @@ impl Backend for App {
     }
 
     async fn community_install(&self, id: String) -> Result<api::CommunityView, String> {
-        community_install(&self.inner, &id).await
+        community_install(&self.inner, &id, None).await
+    }
+
+    async fn community_install_changed(
+        &self,
+        id: String,
+        version: String,
+        sha256: String,
+    ) -> Result<api::CommunityView, String> {
+        community_install(&self.inner, &id, Some((&version, &sha256))).await
     }
 
     async fn community_remove(&self, path: String) -> Result<api::CommunityView, String> {
@@ -1565,9 +1576,16 @@ impl Backend for App {
             format!("pallago couldn't remove {file}.")
         })?;
         if in_worlds {
-            inner.update_settings(|s| {
-                s.installed_worlds.remove(&file);
-            });
+            let mut removed = None;
+            inner.update_settings(|s| removed = s.installed_worlds.remove(&file));
+            // A changed-file offer for this world is stale once it's gone.
+            if let Some(crate::community::WorldSource::List { id, .. }) = removed.map(|r| r.source)
+            {
+                let mut state = lock(&inner.community);
+                if state.changed.as_ref().is_some_and(|c| c.id == id) {
+                    state.changed = None;
+                }
+            }
         }
         community_changed(inner);
         Ok(inner.community_view())
@@ -2268,6 +2286,8 @@ struct CommunityState {
     busy: Option<String>,
     /// Bumped by every install and remove, so a check that started before one runs again.
     generation: u64,
+    /// The last install from the list found a changed file; cleared by the next install.
+    changed: Option<api::ChangedWorld>,
 }
 
 enum IndexState {
@@ -2355,7 +2375,14 @@ fn community_changed(inner: &Arc<Inner>) {
     inner.emit_community();
 }
 
-async fn community_install(inner: &Arc<Inner>, id: &str) -> Result<api::CommunityView, String> {
+/// Installs the listed world `id`, or, with `anyway` (version and SHA-256 the player confirmed),
+/// its changed file that didn't match the list.
+async fn community_install(
+    inner: &Arc<Inner>,
+    id: &str,
+    anyway: Option<(&str, &str)>,
+) -> Result<api::CommunityView, String> {
+    use crate::community::{Changed, DownloadError, Release, WorldSource};
     let worlds = inner.worlds()?;
     let release = match &lock(&inner.community).index {
         Some(IndexState::Ready { releases, .. }) => releases.iter().find(|r| r.id == id).cloned(),
@@ -2364,19 +2391,100 @@ async fn community_install(inner: &Arc<Inner>, id: &str) -> Result<api::Communit
     .ok_or_else(|| {
         "That game isn't on the community list any more. Reload the list.".to_string()
     })?;
-    {
+    let from_list = |r: &crate::community::InstalledRecord| matches!(&r.source, WorldSource::List { id: i, .. } if i == id);
+    // The version installed from the list, so a fallback never reinstalls or downgrades it.
+    let installed = lock(&inner.settings)
+        .installed_worlds
+        .values()
+        .find(|r| from_list(r))
+        .map(|r| r.version.clone())
+        .filter(|v| !v.is_empty());
+    let offer = {
         let mut state = lock(&inner.community);
         if let Some(game) = &state.busy {
             return Err(format!(
                 "pallago is still installing {game}. Try again when it's done."
             ));
         }
+        // Installing anyway takes only the file pallago warned about, by its offer.
+        let offered = anyway.is_none_or(|(version, sha256)| {
+            state
+                .changed
+                .as_ref()
+                .is_some_and(|c| c.id == id && c.version == version && c.sha256 == sha256)
+        });
+        if !offered {
+            return Err(format!(
+                "That isn't the changed file of {} that pallago warned about. Install it again from the community list.",
+                release.game
+            ));
+        }
         state.busy = Some(release.game.clone());
-    }
+        state.changed.take()
+    };
     inner.emit_community();
+    let changed_world =
+        |changed: Changed, installed: Option<String>, message: String| api::ChangedWorld {
+            id: release.id.clone(),
+            game: release.game.clone(),
+            version: release.version.clone(),
+            repo: release.repo.clone(),
+            sha256: changed.sha256,
+            size: changed.size,
+            installed,
+            message,
+        };
+    enum Outcome {
+        Installed(String, Vec<u8>, Box<Release>, Option<Changed>),
+        /// Nothing newer than the installed version matched, so it stays.
+        Kept(Changed),
+    }
     let result = async {
-        let bytes = crate::community::download(inner.community_fetch.as_ref(), &release).await?;
+        let (bytes, chosen, changed) = match anyway {
+            None => match crate::community::download(
+                inner.community_fetch.as_ref(),
+                &release,
+                installed.as_deref(),
+            )
+            .await
+            {
+                Ok(d) => (d.bytes, d.release, d.changed),
+                Err((_, Some(c))) if installed.is_some() => return Ok(Outcome::Kept(c)),
+                Err((message, changed)) => {
+                    lock(&inner.community).changed =
+                        changed.map(|c| changed_world(c, None, message.clone()));
+                    return Err(message);
+                }
+            },
+            Some((version, sha256)) => match crate::community::download_changed(
+                inner.community_fetch.as_ref(),
+                &release,
+                version,
+                sha256,
+            )
+            .await
+            {
+                Ok((bytes, chosen)) => (bytes, chosen, None),
+                Err(DownloadError::Mismatch) => {
+                    return Err(format!(
+                        "{} {version} changed again after you confirmed, so pallago didn't install it.",
+                        release.game
+                    ));
+                }
+                Err(other) => {
+                    // Not used: the player can try again from the same notice.
+                    lock(&inner.community).changed = offer.clone();
+                    return Err(other.message());
+                }
+            },
+        };
         let world = crate::community::inspect(std::io::Cursor::new(&bytes))?;
+        if anyway.is_some() && world.package != release.id {
+            return Err(format!(
+                "That file isn't the game the community list names as {}, so pallago didn't install it.",
+                release.game
+            ));
+        }
         let file = crate::community::install(&worlds, &bytes, &world).map_err(|e| {
             eprintln!("pallago: couldn't install {}: {e}", release.id);
             format!(
@@ -2385,18 +2493,34 @@ async fn community_install(inner: &Arc<Inner>, id: &str) -> Result<api::Communit
                 worlds.display()
             )
         })?;
-        Ok::<_, String>(file)
+        Ok(Outcome::Installed(file, bytes, Box::new(chosen), changed))
     }
     .await;
     lock(&inner.community).busy = None;
-    let file = match result {
-        Ok(file) => file,
+    let (file, bytes, chosen, changed) = match result {
+        Ok(Outcome::Installed(file, bytes, chosen, changed)) => (file, bytes, chosen, changed),
+        Ok(Outcome::Kept(changed)) => {
+            let kept = installed.unwrap_or_default();
+            // The changed version isn't offered as an update until its list entry changes.
+            inner.update_settings(|s| {
+                for record in s.installed_worlds.values_mut().filter(|r| from_list(r)) {
+                    record.changed_sha256 = Some(release.sha256.clone());
+                }
+            });
+            let message = format!(
+                "{} {} was changed after it was listed, so pallago kept {kept}.",
+                release.game, release.version
+            );
+            lock(&inner.community).changed = Some(changed_world(changed, Some(kept), message));
+            inner.emit_community();
+            return Ok(inner.community_view());
+        }
         Err(message) => {
             inner.emit_community();
             return Err(message);
         }
     };
-    let source = crate::community::WorldSource::List {
+    let source = WorldSource::List {
         id: release.id.clone(),
         repo: release.repo.clone(),
     };
@@ -2409,7 +2533,7 @@ async fn community_install(inner: &Arc<Inner>, id: &str) -> Result<api::Communit
             **name != file
                 && Path::new(name.as_str()).file_name() == Some(std::ffi::OsStr::new(name.as_str()))
                 && room_link::is_world_file(Path::new(name.as_str()))
-                && matches!(&r.source, crate::community::WorldSource::List { id: i, .. } if i == id)
+                && from_list(r)
         })
         .map(|(name, _)| name.clone())
         .collect();
@@ -2424,11 +2548,20 @@ async fn community_install(inner: &Arc<Inner>, id: &str) -> Result<api::Communit
             file,
             crate::community::InstalledRecord {
                 game: release.game.clone(),
-                version: release.version.clone(),
-                sha256: release.sha256.clone(),
+                version: chosen.version.clone(),
+                sha256: crate::community::sha256_hex(&bytes),
                 source,
+                changed_sha256: changed.is_some().then(|| release.sha256.clone()),
+                unchecked: anyway.is_some(),
             },
         );
+    });
+    lock(&inner.community).changed = changed.map(|c| {
+        let message = format!(
+            "{} {} was changed after it was listed, so pallago installed {} instead.",
+            release.game, release.version, chosen.version
+        );
+        changed_world(c, Some(chosen.version.clone()), message)
     });
     community_changed(inner);
     Ok(inner.community_view())
@@ -2641,7 +2774,10 @@ impl Inner {
             let update = list_id.as_ref().and_then(|id| {
                 let newest = releases.iter().find(|r| &r.id == id)?;
                 let current = version_key(version.as_deref().unwrap_or(""));
-                (version_key(&newest.version) > current).then(|| newest.version.clone())
+                // A version whose changed file was skipped waits until the list's entry changes.
+                let skipped =
+                    record.and_then(|r| r.changed_sha256.as_ref()) == Some(&newest.sha256);
+                (version_key(&newest.version) > current && !skipped).then(|| newest.version.clone())
             });
             if let Some(id) = &list_id {
                 listed_versions.insert(id.clone(), version.clone().unwrap_or_default());
@@ -2658,6 +2794,7 @@ impl Inner {
                 update,
                 list_id,
                 error,
+                unchecked: record.is_some_and(|r| r.unchecked),
             });
         }
         for path in world_files(&self.data_dir.join(DISABLED_WORLDS)) {
@@ -2669,6 +2806,7 @@ impl Inner {
                 from_file: None,
                 update: None,
                 list_id: None,
+                unchecked: false,
                 error: Some(format!(
                     "{} pallago moved it to {} so your other games still load.",
                     crate::community::NOT_A_WORLD,
@@ -2710,6 +2848,7 @@ impl Inner {
             show_after_dark,
             busy: state.busy.clone(),
             checking: state.checking,
+            changed: state.changed.clone(),
         }
     }
 }
@@ -4943,6 +5082,281 @@ mod tests {
         let view = app.community_remove(junk.path.clone()).await.unwrap();
         assert!(!disabled.exists());
         assert_eq!(view.installed.len(), 1);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn community_falls_back_from_a_changed_file_and_can_install_it_anyway() {
+        let dir = temp_dir("app-community-changed");
+        let worlds = dir.join("data").join("Archipelago").join("worlds");
+        let parts = Parts::new(&dir);
+        let (v1, v2) = (
+            community_world("tiny", "1.0.0"),
+            community_world("tiny", "2.0.0"),
+        );
+        let url =
+            |v: &str| format!("https://github.com/o/tiny/releases/download/v{v}/tiny.apworld");
+        let entry = |v: &str, bytes: &[u8]| {
+            json!({"world": url(v), "size": bytes.len(), "hash_sha256": crate::community::sha256_hex(bytes),
+                   "metadata": {"id": "tiny", "world_version": v, "created_at": "2026-12-01T00:00:00Z"}})
+        };
+        let index = json!({"worlds": [entry("2.0.0", &v2), entry("1.0.0", &v1)],
+                           "meta": {"tiny": {"game": "Tiny"}}});
+        parts
+            .fetch
+            .answer(crate::community::INDEX_URL, 200, index.to_string());
+        // The author replaced 2.0.0's file after it was listed.
+        let replaced = community_world("tiny", "2.0.1");
+        parts.fetch.answer(&url("2.0.0"), 200, replaced.clone());
+        parts.fetch.answer(&url("1.0.0"), 200, v1.clone());
+        let app = new_app(
+            &dir.join("data"),
+            Some(community_helper(&dir)),
+            &Recorder::new(),
+            &parts,
+        );
+        ready_list(&app).await;
+
+        // The older version that matches is installed, and the player is told.
+        let view = app.community_install("tiny".into()).await.unwrap();
+        assert_eq!(fs::read(worlds.join("tiny.apworld")).unwrap(), v1);
+        let changed = view.changed.clone().unwrap();
+        assert_eq!(
+            changed.message,
+            "Tiny 2.0.0 was changed after it was listed, so pallago installed 1.0.0 instead."
+        );
+        assert_eq!(changed.sha256, crate::community::sha256_hex(&replaced));
+        assert_eq!(changed.installed.as_deref(), Some("1.0.0"));
+        // 2.0.0 isn't offered as an update while the list still records the file it replaced.
+        let world = &view.installed[0];
+        assert_eq!(
+            (world.version.as_deref(), world.update.as_deref()),
+            (Some("1.0.0"), None)
+        );
+        assert!(!world.unchecked);
+        app.community_retry().await;
+        ready_list(&app).await;
+        assert_eq!(app.community().await.installed[0].update, None);
+
+        // Installing it anyway takes only the file the player was warned about: another SHA-256
+        // is refused before anything is downloaded, and the offer stays.
+        let asked = |parts: &Parts| {
+            parts
+                .fetch
+                .asked()
+                .iter()
+                .filter(|u| **u == url("2.0.0"))
+                .count()
+        };
+        let before = asked(&parts);
+        assert!(
+            app.community_install_changed("tiny".into(), "2.0.0".into(), "0".repeat(64))
+                .await
+                .unwrap_err()
+                .contains("Install it again from")
+        );
+        assert_eq!(asked(&parts), before);
+        assert!(app.community().await.changed.is_some());
+        assert_eq!(fs::read(worlds.join("tiny.apworld")).unwrap(), v1);
+        let view = app
+            .community_install_changed("tiny".into(), "2.0.0".into(), changed.sha256.clone())
+            .await
+            .unwrap();
+        assert_eq!(fs::read(worlds.join("tiny.apworld")).unwrap(), replaced);
+        assert_eq!(view.changed, None);
+        let world = &view.installed[0];
+        assert_eq!(
+            (world.version.as_deref(), world.update.as_deref()),
+            (Some("2.0.0"), None)
+        );
+        assert!(world.unchecked);
+        assert!(lock(&app.inner.settings).installed_worlds["tiny.apworld"].unchecked);
+
+        // The offer was used, so it can't be used again.
+        assert!(
+            app.community_install_changed("tiny".into(), "2.0.0".into(), changed.sha256.clone())
+                .await
+                .is_err()
+        );
+
+        // When no older version matches either, nothing is installed, and the changed file is offered.
+        app.community_remove(world.path.clone()).await.unwrap();
+        parts
+            .fetch
+            .answer(&url("1.0.0"), 200, b"also changed".to_vec());
+        // Served from here on: a file that isn't the listed world.
+        let other = community_world("other", "2.0.0");
+        parts.fetch.answer(&url("2.0.0"), 200, other.clone());
+        let message = app.community_install("tiny".into()).await.unwrap_err();
+        assert!(message.contains("was changed after the community list recorded it"));
+        let offer = app.community().await.changed.unwrap();
+        assert_eq!(
+            (offer.version.as_str(), offer.installed.as_deref()),
+            ("2.0.0", None)
+        );
+        assert_eq!(offer.repo, "o/tiny");
+        assert!(!worlds.join("tiny.apworld").exists());
+
+        // A file that isn't the listed world is refused even when confirmed.
+        let sha = crate::community::sha256_hex(&other);
+        assert!(
+            app.community_install_changed("tiny".into(), "2.0.0".into(), sha)
+                .await
+                .unwrap_err()
+                .contains("isn't the game")
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Lists "tiny" at each of `versions` (version, the bytes the list records), each served as
+    /// recorded.
+    fn tiny_versions(parts: &Parts, versions: &[(&str, &[u8])]) {
+        let entries: Vec<_> = versions
+            .iter()
+            .map(|(v, bytes)| {
+                json!({"world": tiny_url(v), "size": bytes.len(), "hash_sha256": crate::community::sha256_hex(bytes),
+                       "metadata": {"id": "tiny", "world_version": v, "created_at": "2026-12-01T00:00:00Z"}})
+            })
+            .collect();
+        let index = json!({"worlds": entries, "meta": {"tiny": {"game": "Tiny"}}});
+        parts
+            .fetch
+            .answer(crate::community::INDEX_URL, 200, index.to_string());
+        for (v, bytes) in versions {
+            parts.fetch.answer(&tiny_url(v), 200, bytes.to_vec());
+        }
+    }
+
+    fn tiny_url(version: &str) -> String {
+        format!("https://github.com/o/tiny/releases/download/v{version}/tiny.apworld")
+    }
+
+    #[tokio::test]
+    async fn community_never_downgrades_when_the_newest_file_changed() {
+        let dir = temp_dir("app-community-kept");
+        let worlds = dir.join("data").join("Archipelago").join("worlds");
+        let parts = Parts::new(&dir);
+        let [v1, v2, v3] = ["1.0.0", "2.0.0", "3.0.0"].map(|v| community_world("tiny", v));
+        tiny_versions(&parts, &[("2.0.0", &v2), ("1.0.0", &v1)]);
+        let app = new_app(
+            &dir.join("data"),
+            Some(community_helper(&dir)),
+            &Recorder::new(),
+            &parts,
+        );
+        ready_list(&app).await;
+        app.community_install("tiny".into()).await.unwrap();
+
+        // 3.0.0 is listed, but its file was changed: 2.0.0 is kept, not reinstalled or downgraded.
+        tiny_versions(&parts, &[("3.0.0", &v3), ("2.0.0", &v2), ("1.0.0", &v1)]);
+        let replaced = community_world("tiny", "3.0.1");
+        parts
+            .fetch
+            .answer(&tiny_url("3.0.0"), 200, replaced.clone());
+        app.community_retry().await;
+        tiny_when(&app, |v, _| v == "3.0.0").await;
+        assert_eq!(
+            app.community().await.installed[0].update.as_deref(),
+            Some("3.0.0")
+        );
+        let fetched = |v: &str| {
+            parts
+                .fetch
+                .asked()
+                .iter()
+                .filter(|u| **u == tiny_url(v))
+                .count()
+        };
+        let (twos, ones) = (fetched("2.0.0"), fetched("1.0.0"));
+        let view = app.community_install("tiny".into()).await.unwrap();
+        assert_eq!((fetched("2.0.0"), fetched("1.0.0")), (twos, ones));
+        assert_eq!(fs::read(worlds.join("tiny.apworld")).unwrap(), v2);
+        let changed = view.changed.unwrap();
+        assert_eq!(
+            changed.message,
+            "Tiny 3.0.0 was changed after it was listed, so pallago kept 2.0.0."
+        );
+        assert_eq!(changed.sha256, crate::community::sha256_hex(&replaced));
+        let world = &view.installed[0];
+        assert_eq!(
+            (world.version.as_deref(), world.update.as_deref()),
+            (Some("2.0.0"), None)
+        );
+        let record = lock(&app.inner.settings).installed_worlds["tiny.apworld"].clone();
+        assert_eq!(record.version, "2.0.0");
+        assert_eq!(record.sha256, crate::community::sha256_hex(&v2));
+
+        // Removing the world drops the offer for it.
+        let view = app.community_remove(world.path.clone()).await.unwrap();
+        assert_eq!(view.changed, None);
+        fs::remove_dir_all(&dir).unwrap();
+
+        // With 1.0.0 installed, the fallback may still go up to 2.0.0.
+        let dir = temp_dir("app-community-up");
+        let worlds = dir.join("data").join("Archipelago").join("worlds");
+        let parts = Parts::new(&dir);
+        tiny_versions(&parts, &[("1.0.0", &v1)]);
+        let app = new_app(
+            &dir.join("data"),
+            Some(community_helper(&dir)),
+            &Recorder::new(),
+            &parts,
+        );
+        ready_list(&app).await;
+        app.community_install("tiny".into()).await.unwrap();
+        tiny_versions(&parts, &[("3.0.0", &v3), ("2.0.0", &v2), ("1.0.0", &v1)]);
+        parts
+            .fetch
+            .answer(&tiny_url("3.0.0"), 200, replaced.clone());
+        app.community_retry().await;
+        tiny_when(&app, |v, _| v == "3.0.0").await;
+        let view = app.community_install("tiny".into()).await.unwrap();
+        assert_eq!(fs::read(worlds.join("tiny.apworld")).unwrap(), v2);
+        assert_eq!(
+            view.changed.unwrap().message,
+            "Tiny 3.0.0 was changed after it was listed, so pallago installed 2.0.0 instead."
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn community_installs_a_changed_file_only_from_its_offer() {
+        let dir = temp_dir("app-community-offer");
+        let parts = Parts::new(&dir);
+        let v1 = community_world("tiny", "1.0.0");
+        tiny_versions(&parts, &[("1.0.0", &v1)]);
+        let app = new_app(
+            &dir.join("data"),
+            Some(community_helper(&dir)),
+            &Recorder::new(),
+            &parts,
+        );
+        ready_list(&app).await;
+        // No offer at all: refused, and nothing is downloaded.
+        let sha = crate::community::sha256_hex(&v1);
+        assert!(
+            app.community_install_changed("tiny".into(), "1.0.0".into(), sha)
+                .await
+                .unwrap_err()
+                .contains("Install it again from")
+        );
+        assert!(!parts.fetch.asked().contains(&tiny_url("1.0.0")));
+
+        // An offer, then the file changes again before it is used: refused, and the offer is gone.
+        let changed = community_world("tiny", "1.0.1");
+        parts.fetch.answer(&tiny_url("1.0.0"), 200, changed.clone());
+        app.community_install("tiny".into()).await.unwrap_err();
+        let offer = app.community().await.changed.unwrap();
+        parts
+            .fetch
+            .answer(&tiny_url("1.0.0"), 200, b"again".to_vec());
+        assert!(
+            app.community_install_changed("tiny".into(), "1.0.0".into(), offer.sha256)
+                .await
+                .unwrap_err()
+                .contains("changed again")
+        );
+        assert_eq!(app.community().await.changed, None);
         fs::remove_dir_all(&dir).unwrap();
     }
 

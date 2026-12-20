@@ -367,6 +367,16 @@ async fn community_install(app: State<'_, App>, id: String) -> Result<CommunityV
 }
 
 #[tauri::command]
+async fn community_install_changed(
+    app: State<'_, App>,
+    id: String,
+    version: String,
+    sha256: String,
+) -> Result<CommunityView, String> {
+    app.community_install_changed(id, version, sha256).await
+}
+
+#[tauri::command]
 async fn community_remove(app: State<'_, App>, path: String) -> Result<CommunityView, String> {
     app.community_remove(path).await
 }
@@ -803,6 +813,7 @@ fn main() {
             community_inspect_file,
             community_install_file,
             community_install,
+            community_install_changed,
             community_remove,
             community_show_after_dark,
             is_world_file,

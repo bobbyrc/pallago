@@ -1,6 +1,7 @@
 <script lang="ts">
   // library-frontend: the drawer's view of one game: its cover, what to do next, and the ROM file it matched.
-  import type { Cover, CoverSource, InstalledWorld, LibraryGame, RecipeGame } from "./api";
+  import type { ChangedWorld, Cover, CoverSource, InstalledWorld, LibraryGame, RecipeGame } from "./api";
+  import ChangedNotice from "./ChangedNotice.svelte";
   import CoverArt from "./CoverArt.svelte";
   import Pill from "./Pill.svelte";
   import Spinner from "./Spinner.svelte";
@@ -8,7 +9,7 @@
   import type { Pick } from "./routing";
 
   let { entry, load, onplay, onchoosepatch, onaddfolder, onrecipe, onsolo, onfriends, oninvited, onchoosefolder, folderError,
-    onopensite, oninstall, onremove, busy = null, removing = false, problem = "" }: {
+    onopensite, oninstall, onremove, busy = null, removing = false, problem = "", changed = null, onanyway }: {
     entry: Entry;
     load: (game: string) => Promise<Cover | null>;
     onplay: (g: LibraryGame) => void;
@@ -30,6 +31,9 @@
     busy?: string | null;
     removing?: boolean;
     problem?: string;
+    // changed-world: the last install found this game's newest file changed after it was listed.
+    changed?: ChangedWorld | null;
+    onanyway?: (c: ChangedWorld) => void;
   } = $props();
   let shown = $state(false);   // the cover is a real image, so its credit shows
   let source = $state<CoverSource | null>(null);   // where that cover came from, for the credit
@@ -53,6 +57,7 @@
     {@const w = c.installed}
     {#if l?.authors.length}<p class="platform muted">By {l.authors.join(", ")}</p>{/if}
     <p class="platform muted">{[`Version ${w?.version ?? l?.version ?? "unknown"}`, l && !w ? size(l.size) : "", w ? "" : `From ${l?.repo} on GitHub`].filter(Boolean).join(" · ")}</p>
+    {#if w?.unchecked}<p class="platform muted">Not checked against the community list: installed anyway after its file was changed.</p>{/if}
   {:else}
     <p class="platform muted">{platformInfo(entry.platform).label}</p>
   {/if}
@@ -82,7 +87,9 @@
           <button class="plain link" disabled={busy !== null || removing} onclick={() => onremove?.(w)}>{removing ? "Removing…" : "Remove"}</button>
         </div>
       {/if}
-      {#if problem}<p class="hint small" role="alert">{problem}</p>{/if}
+      {@const mine = changed && changed.id === (c.listed?.id ?? w?.listId) ? changed : null}
+      {#if problem && problem !== mine?.message}<p class="hint small" role="alert">{problem}</p>{/if}
+      {#if mine && onanyway}<ChangedNotice changed={mine} disabled={busy !== null} onanyway={() => onanyway(mine)} />{/if}
     {:else if g}
       {#if g.finishedRom}
         <!-- finished-rom: the ROM is made on a website; the player plays it here once they have it. -->

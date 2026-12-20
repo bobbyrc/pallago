@@ -403,6 +403,8 @@ export interface InstalledWorld {
   listId: string | null;
   /** Why Archipelago didn't load it: a plain sentence, or Archipelago's own error. */
   error: string | null;
+  /** Installed anyway after its file was changed, so not checked against the community list. */
+  unchecked: boolean;
 }
 
 /** A world on the community list, at the version Pallago would install. */
@@ -432,6 +434,26 @@ export interface CommunityView {
   busy: string | null;
   /** True while Archipelago is loading the installed worlds to see which work. */
   checking: boolean;
+  /** The last install from the list found the newest file changed after it was listed. */
+  changed: ChangedWorld | null;
+}
+
+/** A listed world whose file was changed after the community list recorded it, for the notice and for
+ *  installing the changed file anyway. */
+export interface ChangedWorld {
+  id: string;
+  game: string;
+  /** The listed version whose file changed. */
+  version: string;
+  /** "owner/repo" on GitHub. */
+  repo: string;
+  /** What pallago downloaded: communityInstallChanged installs only a file with this SHA-256. */
+  sha256: string;
+  size: number;
+  /** The older version installed instead, if one matched the list. */
+  installed: string | null;
+  /** One plain sentence saying what happened. */
+  message: string;
 }
 
 /** What an `.apworld` file would install, for the confirmation. */
@@ -524,6 +546,9 @@ export interface Backend {
   communityInstallFile(path: string, sha256: string): Promise<CommunityView>;
   /** Downloads and installs the listed world (or its update) once the player has confirmed. */
   communityInstall(id: string): Promise<CommunityView>;
+  /** Installs a listed version whose file changed after it was listed, once the player has confirmed;
+   *  refused unless the download still has this SHA-256 (ChangedWorld.sha256). */
+  communityInstallChanged(id: string, version: string, sha256: string): Promise<CommunityView>;
   /** Deletes an installed world, or one Pallago set aside. */
   communityRemove(path: string): Promise<CommunityView>;
   communityShowAfterDark(on: boolean): Promise<CommunityView>;
