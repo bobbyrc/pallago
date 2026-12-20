@@ -7,9 +7,9 @@ full run is summarised in `docs/community-games-report.md`.
 
 ```sh
 mise run setup                                     # once: helper/.dev, which the image is built from
-mise run community-check                           # every world; about an hour with 2 jobs
+mise run community-check                           # every world; about 40 minutes with 2 jobs
 mise run community-check -- --only ahit,sburbelago --keep   # some worlds, keeping their downloads and logs
-uv run --no-project --python 3.13 python tools/community-check/check.py report RESULTS.json  # the totals
+uv run --no-project --python 3.13 python tools/community-check/check.py report RESULTS.json  # the report's tables
 ```
 
 The results go to `pallago-community-check.json` in the temp folder unless `--out` says otherwise. `--keep` keeps
@@ -48,9 +48,19 @@ The same helper code pallago runs, imported from `helper/` in the image:
 | serve | `host.py serve`, then `ap_client.rs`'s handshake (GetDataPackage, Connect as a tracker) until `Connected` |
 | tracker | `availability_helper.Session` with the `Connected` packet's `slot_data` and missing locations |
 
-A stage is `ok`, `failed` with its first error line, or `timed out`; the tracker stage can also be
+A stage is `ok`, `failed` with its error line (an exception's last line), or `timed out`; the tracker stage can also be
 `unavailable: <reason>`, the reason pallago shows "no tracker" for (`no_adapter` for every game without an adapter
 in `helper/adapters.py`).
+
+## The report
+
+`check.py report` prints the tables in `docs/community-games-report.md`: totals per stage and per class, and every
+world that fails. `classify` in `check.py` gives each failure a class (a: the world, or what the sandbox lacks; b:
+another Archipelago version; c: pallago) from that error line, through the `RULES` table. A failure no rule
+matches gets class `?`: read its `container.log` (run with `--keep`) and add a rule.
+
+The host stage also reads each world's Python files with `ast` (parsed, never run) for imports of the packages in
+`WATCHED`, split into those imported on load and those imported only inside functions or client modules.
 
 ## What it can't tell
 

@@ -25,7 +25,8 @@ HELPER = "/opt/pallago/helper"
 NAME = "Player1"
 
 
-def first_line(text: str) -> str:
+def error_line(text: str) -> str:
+    """An error's own line: the last of a traceback or of a message."""
     lines = [ln.strip() for ln in str(text).strip().splitlines() if ln.strip()]
     return lines[-1][:500] if lines else "(no message)"
 
@@ -74,7 +75,7 @@ def main(world: str, out: str) -> None:
         save()
 
     def fail(stage, error, status="failed"):
-        result["stages"][stage] = {"status": status, "error": first_line(error)}
+        result["stages"][stage] = {"status": status, "error": error_line(error)}
         save()
 
     user = os.environ["PALLAGO_AP_USER_DIR"]

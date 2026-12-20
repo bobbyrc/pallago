@@ -144,6 +144,27 @@ class Verifying(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     inspect(bad)
 
+    def test_scan_imports_tells_load_time_imports_from_the_rest(self):
+        files = {
+            "w/world.py": "import psutil\nfrom google.protobuf import message\nclass W:\n    import yarl\n",
+            "w/options.py": "try:\n    import nest_asyncio\nexcept ImportError:\n    pass\n",
+            "w/client.py": "import aiohttp\nimport portpicker\n",
+            "w/rules.py": "import attr\n",  # nothing imports it at load
+            "w/__init__.py": "from .world import W\nfrom . import options\nimport loguru\nimport vendored.lib\n"
+                             "def launch():\n    from .client import main\n",
+            "w/vendored/__init__.py": "",
+            "w/vendored/lib.py": "import multidict\n",  # on sys.path, imported by its plain name
+            "w/broken.py": "def (:\n",
+        }
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "w.apworld"
+            with zipfile.ZipFile(path, "w") as z:
+                for name, text in files.items():
+                    z.writestr(name, text)
+            self.assertEqual(check.scan_imports(path, "w"), {
+                "load": ["google.protobuf", "loguru", "multidict", "psutil", "yarl"], "guarded": ["nest_asyncio"],
+                "elsewhere": ["aiohttp", "attr", "portpicker"]})
+
     def test_host_stage_records_a_mismatch_and_the_package(self):
         data = world_zip("tiny")
         with tempfile.TemporaryDirectory() as d:
@@ -154,6 +175,23 @@ class Verifying(unittest.TestCase):
                                    FakeGet({release(data)["url"]: data}))
             self.assertEqual(rec["stages"]["download"]["status"], "failed")
             self.assertEqual(rec["mismatch"]["size"], len(data))
+
+
+class Classifying(unittest.TestCase):
+    def test_the_first_failed_stage_decides_the_class(self):
+        def world(**stages):
+            return {"package": "w", "stages": {k: dict(zip(("status", "error"), v)) for k, v in stages.items()}}
+        ok = ("ok", "")
+        self.assertIsNone(check.classify(world(load=ok, tracker=("unavailable: no_adapter", "no_adapter: W"))))
+        self.assertEqual(check.classify(world(load=("failed", "No module named 'dolphin_memory_engine'"))),
+                         ("load", "c", "needs a package pallago leaves out of its runtime"))
+        self.assertEqual(check.classify(world(load=("failed", "ImportError: cannot import name 'RegionType' from "
+                                                               "'BaseClasses' (/x)")))[1], "b")
+        self.assertEqual(check.classify(world(load=ok, generate=("failed", "Couldn't create the game: No more spots "
+                                                                           "to place 3 items.")))[1], "a")
+        self.assertEqual(check.classify(world(load=("failed", "Archipelago didn't load this file.")), {"w"})[1], "c")
+        self.assertEqual(check.classify(world(generate=("timed out", "")))[2], "timed out")
+        self.assertEqual(check.classify(world(load=("failed", "something new")))[1], "?")
 
 
 if __name__ == "__main__":
