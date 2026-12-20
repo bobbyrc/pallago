@@ -621,7 +621,10 @@ export class Fake {
       async communityRemove(path) {
         fake.record("communityRemove", [path]);
         const installed = fake.communityView.installed.filter((w) => w.path !== path);
-        fake.communityView = { ...fake.communityView, installed };
+        // changed-world: a changed-file offer for the removed world goes with it.
+        const gone = fake.communityView.installed.find((w) => w.path === path)?.listId;
+        const changed = gone && fake.communityView.changed?.id === gone ? null : fake.communityView.changed;
+        fake.communityView = { ...fake.communityView, installed, changed };
         fake.communityView.list = relist(fake.communityView, fake.listing);
         fake.emit({ kind: "community", value: fake.communityView });
         return structuredClone(fake.communityView);

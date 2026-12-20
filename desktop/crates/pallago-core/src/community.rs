@@ -251,11 +251,14 @@ pub struct Download {
 }
 
 /// The release's file, checked against the index's size and SHA-256. When the newest file was
-/// changed after it was listed, tries the older versions in `older`, newest first. A failure
-/// carries what the newest was changed to, if it was, for installing it anyway.
+/// changed after it was listed, tries the older versions in `older` that are newer than the
+/// `installed` one, newest first, so nothing is reinstalled or downgraded. A failure carries what
+/// the newest was changed to only when no version newer than `installed` matched, for installing
+/// it anyway.
 pub async fn download(
     fetch: &dyn Fetch,
     release: &Release,
+    installed: Option<&str>,
 ) -> Result<Download, (String, Option<Changed>)> {
     let got = |_: u64| {}; // runfix-setup: nothing shows a community game's download progress.
     let bytes = fetch_allowed(
@@ -279,7 +282,8 @@ pub async fn download(
         sha256: sha256_hex(&bytes),
         size: bytes.len() as u64,
     };
-    for older in &release.older {
+    let newer = |r: &&Release| installed.is_none_or(|i| version_key(&r.version) > version_key(i));
+    for older in release.older.iter().filter(newer) {
         let what = &release.game;
         match download_checked(
             fetch,
@@ -300,7 +304,8 @@ pub async fn download(
                 });
             }
             Err(Mismatch) => continue,
-            Err(other) => return Err((other.message(), Some(changed))),
+            // Not known yet whether an older one matches, so no offer: trying again may install it.
+            Err(other) => return Err((other.message(), None)),
         }
     }
     let message = format!(
@@ -311,21 +316,22 @@ pub async fn download(
 }
 
 /// The file of `version` (the release or one of its `older`) as GitHub serves it now, installed
-/// anyway after a mismatch: only when its SHA-256 is still the one the player confirmed.
+/// anyway after a mismatch: only when its SHA-256 is still the one the player confirmed
+/// (`Mismatch` when it changed again).
 pub async fn download_changed(
     fetch: &dyn Fetch,
     release: &Release,
     version: &str,
     sha256: &str,
-) -> Result<(Vec<u8>, Release), String> {
+) -> Result<(Vec<u8>, Release), DownloadError> {
     let chosen = std::iter::once(release)
         .chain(&release.older)
         .find(|r| r.version == version)
         .ok_or_else(|| {
-            format!(
+            DownloadError::Refused(format!(
                 "{} {version} isn't on the community list any more. Reload the list.",
                 release.game
-            )
+            ))
         })?;
     let bytes = fetch_allowed(
         fetch,
@@ -335,13 +341,9 @@ pub async fn download_changed(
         &release.game,
         &|_| {},
     )
-    .await
-    .map_err(DownloadError::message)?;
+    .await?;
     if bytes.len() as u64 > MAX_WORLD_SIZE || sha256_hex(&bytes) != sha256 {
-        return Err(format!(
-            "{} {version} changed again after you confirmed, so pallago didn't install it.",
-            release.game
-        ));
+        return Err(Mismatch);
     }
     Ok((bytes, chosen.clone()))
 }
@@ -890,7 +892,10 @@ mod tests {
         let good = release(&bytes);
         let fetch = FakeFetch::new();
         fetch.answer(&good.url, 200, bytes.clone());
-        assert_eq!(download(fetch.as_ref(), &good).await.unwrap().bytes, bytes);
+        assert_eq!(
+            download(fetch.as_ref(), &good, None).await.unwrap().bytes,
+            bytes
+        );
 
         // Another hash, another size, a failed response, a non-GitHub URL, too big.
         let wrong_hash = Release {
@@ -898,7 +903,7 @@ mod tests {
             ..good.clone()
         };
         assert!(
-            download(fetch.as_ref(), &wrong_hash)
+            download(fetch.as_ref(), &wrong_hash, None)
                 .await
                 .unwrap_err()
                 .0
@@ -909,7 +914,7 @@ mod tests {
             ..good.clone()
         };
         assert!(
-            download(fetch.as_ref(), &wrong_size)
+            download(fetch.as_ref(), &wrong_size, None)
                 .await
                 .unwrap_err()
                 .0
@@ -920,7 +925,7 @@ mod tests {
             ..good.clone()
         };
         assert!(
-            download(fetch.as_ref(), &missing)
+            download(fetch.as_ref(), &missing, None)
                 .await
                 .unwrap_err()
                 .0
@@ -931,7 +936,7 @@ mod tests {
             ..good.clone()
         };
         assert!(
-            download(fetch.as_ref(), &elsewhere)
+            download(fetch.as_ref(), &elsewhere, None)
                 .await
                 .unwrap_err()
                 .0
@@ -943,7 +948,7 @@ mod tests {
             ..good.clone()
         };
         assert!(
-            download(fetch.as_ref(), &huge)
+            download(fetch.as_ref(), &huge, None)
                 .await
                 .unwrap_err()
                 .0
@@ -954,7 +959,7 @@ mod tests {
         let offline = FakeFetch::new();
         offline.fail(&good.url, FetchError::Offline);
         assert!(
-            download(offline.as_ref(), &good)
+            download(offline.as_ref(), &good, None)
                 .await
                 .unwrap_err()
                 .0
@@ -987,7 +992,7 @@ mod tests {
         fetch.answer(&newest.url, 200, changed.clone());
         fetch.answer(&newest.older[0].url, 200, b"changed too".to_vec());
         fetch.answer(&newest.older[1].url, 200, files[2].clone());
-        let got = download(fetch.as_ref(), &newest).await.unwrap();
+        let got = download(fetch.as_ref(), &newest, None).await.unwrap();
         assert_eq!(got.bytes, files[2]);
         assert_eq!(got.release.version, "1.0.0");
         // What GitHub served instead, for installing it anyway.
@@ -999,7 +1004,7 @@ mod tests {
 
         // None matches: refused, saying what happened, with the changed file to offer.
         fetch.answer(&newest.older[1].url, 200, b"and this".to_vec());
-        let (message, offer) = download(fetch.as_ref(), &newest).await.unwrap_err();
+        let (message, offer) = download(fetch.as_ref(), &newest, None).await.unwrap_err();
         assert_eq!(
             message,
             "Tiny 3.0.0 was changed after the community list recorded it, and no older version matches the list, so pallago didn't install it."
@@ -1010,10 +1015,30 @@ mod tests {
         let offline = FakeFetch::new();
         offline.fail(&newest.url, FetchError::Offline);
         offline.answer(&newest.older[0].url, 200, files[1].clone());
-        let (message, offer) = download(offline.as_ref(), &newest).await.unwrap_err();
+        let (message, offer) = download(offline.as_ref(), &newest, None).await.unwrap_err();
         assert!(message.contains("connection"));
         assert_eq!(offer, None);
         assert_eq!(offline.asked(), vec![newest.url.clone()]);
+    }
+
+    #[tokio::test]
+    async fn a_fallback_goes_only_to_versions_newer_than_the_installed_one() {
+        let (newest, files) = three_versions();
+        let fetch = FakeFetch::new();
+        fetch.answer(&newest.url, 200, b"changed".to_vec());
+        fetch.answer(&newest.older[0].url, 200, files[1].clone());
+        fetch.answer(&newest.older[1].url, 200, files[2].clone());
+        // 2.0.0 installed: no older version is newer, so only the newest is downloaded.
+        let (_, offer) = download(fetch.as_ref(), &newest, Some("2.0.0"))
+            .await
+            .unwrap_err();
+        assert!(offer.is_some());
+        assert_eq!(fetch.asked(), vec![newest.url.clone()]);
+        // 1.0.0 installed: 2.0.0 is newer, and matches.
+        let got = download(fetch.as_ref(), &newest, Some("1.0.0"))
+            .await
+            .unwrap();
+        assert_eq!(got.release.version, "2.0.0");
     }
 
     #[tokio::test]
@@ -1033,7 +1058,7 @@ mod tests {
             download_changed(fetch.as_ref(), &newest, "3.0.0", &sha)
                 .await
                 .unwrap_err()
-                .contains("changed again")
+                == Mismatch
         );
         // Only listed versions, only from GitHub releases.
         assert!(
@@ -1049,6 +1074,7 @@ mod tests {
             download_changed(fetch.as_ref(), &elsewhere, "3.0.0", &sha)
                 .await
                 .unwrap_err()
+                .message()
                 .contains("GitHub")
         );
     }
