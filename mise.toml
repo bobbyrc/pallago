@@ -12,7 +12,7 @@ run = "helper/setup-dev.sh"
 
 [tasks.test]
 description = "Run all tests: Rust, the screens, Python helper and packaging"
-depends = ["test:helper", "test:packaging", "test:rust", "test:ui"]
+depends = ["test:community-check", "test:helper", "test:packaging", "test:rust", "test:ui"]
 
 [tasks."test:helper"]
 description = "Python helper tests (needs `mise run setup`)"
@@ -22,6 +22,15 @@ run = "helper/test.sh"
 description = "packaging/fuse.py and build_runtime.py tests"
 dir = "packaging"
 run = "uv run --no-project --python 3.13 python -m unittest test_fuse test_build_runtime"  # the Python the build runs on
+
+[tasks."test:community-check"]
+description = "tools/community-check host-stage tests (no network, no Podman)"
+dir = "tools/community-check"
+run = "uv run --no-project --python 3.13 python -m unittest test_check"
+
+[tasks."community-check"]
+description = "Check every community game against pallago in Podman containers, writing the results to the temp folder (needs `mise run setup` and Podman; see tools/community-check/README.md)"
+run = "uv run --no-project --python 3.13 python tools/community-check/check.py run"
 
 [tasks."test:rust"]
 description = "Rust checks for the desktop workspace: fmt, clippy, tests"

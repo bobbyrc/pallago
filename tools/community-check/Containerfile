@@ -1,0 +1,22 @@
+# The pinned Python, Archipelago (with Universal Tracker) and pallago's helper, for in_container.py.
+# Built by `check.py run` from a context it assembles out of helper/.dev; see README.md.
+ARG PYTHON_VERSION
+FROM docker.io/library/python:${PYTHON_VERSION}-slim
+ARG UV_VERSION
+# git for the git requirements, gcc for _speedups, libtk8.6 because the app's Python has tkinter, which some worlds import.
+RUN apt-get update && apt-get install -y --no-install-recommends git gcc libc6-dev libtk8.6 && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir uv==${UV_VERSION}
+COPY requirements.txt /opt/pallago/requirements.txt
+RUN uv pip install --system --no-cache -r /opt/pallago/requirements.txt "setuptools<81"
+COPY Archipelago /opt/pallago/Archipelago
+# Archipelago's C extension, as packaging/build_runtime.py builds it for the app.
+RUN cd /opt/pallago/Archipelago && python -m Cython.Build.Cythonize -b -i _speedups.pyx
+COPY helper /opt/pallago/helper
+COPY games /opt/pallago/games
+COPY in_container.py /opt/pallago/in_container.py
+# Like the installed app: bytecode precompiled, nothing written at run time.
+RUN python -m compileall -q /opt/pallago || true
+ENV SKIP_REQUIREMENTS_UPDATE=1 PYTHONDONTWRITEBYTECODE=1 HOME=/tmp/home PALLAGO_AP_USER_DIR=/tmp/user \
+    PYTHONPATH=/opt/pallago/helper:/opt/pallago/Archipelago
+WORKDIR /opt/pallago/Archipelago
+ENTRYPOINT ["python", "/opt/pallago/in_container.py"]
