@@ -35,6 +35,7 @@ class FakeIgdb:
         self.clock, self.catalog, self.by_id = clock, catalog or {}, by_id or {}
         self.query_times, self.queries, self.token_bodies, self.headers = [], [], [], []
         self.throttle_first = 0
+        self.throttle_status = 429
 
     def __call__(self, url, headers, data):
         if url == covers.TOKEN_URL:
@@ -45,7 +46,7 @@ class FakeIgdb:
         self.headers.append(headers)
         if self.throttle_first:
             self.throttle_first -= 1
-            return 429, b""
+            return self.throttle_status, b""
         text = data.decode()
         self.queries.append(text)
         search = re.search(r'search ("(?:[^"\\]|\\.)*");', text)
@@ -109,10 +110,27 @@ class Matching(unittest.TestCase):
         mapping, stats, _ = build(catalog, ["Bare", "Odd"])
         self.assertEqual((mapping, stats.none), ({}, 2))
 
-    def test_manual_and_empty_names_are_never_looked_up(self):
+    def test_titles_are_the_names_the_app_looks_up(self):
+        # The app names a listed world by its game name, or by its id when that is empty (community.rs).
         self.assertEqual(covers.collect_titles(
-            {"games": [{"game": "A"}, {"game": ""}, {"game": "Manual_Foo_Bar"}]},
-            {"meta": {"x": {"game": "B"}, "y": {"game": "  "}, "z": {}, "w": {"game": "A"}}}), ["A", "B"])
+            {"games": [{"game": "A"}, {"game": ""}]},
+            {"meta": {"x": {"game": "B"}, "y": {"game": "  "}, "z": {}, "w": {"game": "A"},
+                      "m": {"game": "Manual_Foo_Bar"}}}), ["A", "B", "Manual_Foo_Bar", "y", "z"])
+
+    def test_an_override_names_a_title_the_list_does_not(self):
+        # An installed world is named by Archipelago, which can differ from the list; its override still lands.
+        titles = covers.collect_titles({"games": []}, {"meta": {"talos": {}}}, {"The Talos Principle": 5, "Gone": None})
+        self.assertEqual(titles, ["The Talos Principle", "talos"])
+
+    def test_a_manual_world_is_searched_and_matched_by_its_title(self):
+        self.assertEqual(covers.search_title("Manual_PowerwashSimulator_hallojasper"), "Powerwash Simulator")
+        self.assertEqual(covers.search_title("Manual_Goldeneye007_VincentsSin"), "Goldeneye 007")
+        self.assertEqual(covers.search_title("Manual_Super_Mario_Bros_author"), "Super Mario Bros")
+        self.assertEqual(covers.search_title("Hades (Steam)"), "Hades")
+        catalog = {"Powerwash Simulator": [game(1, "PowerWash Simulator", "pw1")],
+                   "Tearsofthe Kingdom": [game(2, "The Legend of Zelda: Tears of the Kingdom", "totk")]}
+        mapping, _, _ = build(catalog, ["Manual_PowerwashSimulator_hallojasper", "Manual_TearsoftheKingdom_JD"])
+        self.assertEqual(mapping, {"Manual_PowerwashSimulator_hallojasper": "pw1"})
 
 
 class Overrides(unittest.TestCase):
@@ -130,12 +148,11 @@ class Overrides(unittest.TestCase):
         self.assertEqual(igdb.queries, [])
         self.assertEqual(stats.overridden, 1)
 
-    def test_the_bundled_overrides_file_is_smz3_never_and_game_ids(self):
+    def test_the_bundled_overrides_file_is_game_ids_or_never(self):
         overrides = covers.load_overrides(covers.OVERRIDES)
         self.assertIsNone(overrides["SMZ3"])
         for name, game_id in overrides.items():
-            if name != "SMZ3":
-                self.assertTrue(isinstance(game_id, int) and game_id > 0, name)
+            self.assertTrue(game_id is None or (isinstance(game_id, int) and game_id > 0), name)
 
 
 class Requests(unittest.TestCase):
@@ -153,6 +170,14 @@ class Requests(unittest.TestCase):
         clock = Clock()
         igdb = FakeIgdb(clock, {"A": [game(1, "A", "aa")]})
         igdb.throttle_first = 2
+        client = covers.Igdb("id", "secret", igdb, clock=clock, sleep=clock.sleep)
+        mapping, _ = covers.build(client, ["A"], {})
+        self.assertEqual(mapping, {"A": "aa"})
+
+    def test_a_passing_server_error_waits_and_retries(self):
+        clock = Clock()
+        igdb = FakeIgdb(clock, {"A": [game(1, "A", "aa")]})
+        igdb.throttle_first, igdb.throttle_status = 2, 504
         client = covers.Igdb("id", "secret", igdb, clock=clock, sleep=clock.sleep)
         mapping, _ = covers.build(client, ["A"], {})
         self.assertEqual(mapping, {"A": "aa"})
