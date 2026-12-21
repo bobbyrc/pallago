@@ -6,8 +6,8 @@ Standard library only. Reads IGDB_CLIENT_ID and IGDB_CLIENT_SECRET from the envi
 ~/.config/pallago/secrets.env); they are sent only to Twitch and IGDB and never printed or written.
 
 Titles: every official game from the dev helper (helper/.dev, `mise run setup`) and every community game in
-the apworlds index. A game is matched only when an IGDB game has exactly its title after `normalise`; a wrong
-cover is worse than none. helper/covers-overrides.json settles games the rule gets wrong: game name -> IGDB
+the apworlds index, under the name the app looks it up by (see `collect_titles`). A game is matched only when
+an IGDB game has exactly its title after `normalise`; a wrong cover is worse than none. helper/covers-overrides.json settles games the rule gets wrong: game name -> IGDB
 game id, or null for "never a cover".
 
 Matching by hand: `--missing` lists the titles still without a cover; `--debug <name>...` prints IGDB's search
@@ -57,11 +57,24 @@ def normalise(title):
     return re.sub(r"[\W_]+", "", text.casefold())
 
 
-def collect_titles(official, index):
-    """The sorted, de-duplicated game names to look up; names that are empty or start "Manual_" are not games."""
+def collect_titles(official, index, overrides=None):
+    """The sorted, de-duplicated names the app looks covers up by. A listed world is named by its game name, or by
+    its id when that is empty (as community.rs does); a non-null override's name is one too, since an installed
+    world goes by the name Archipelago gives it, which the list may not have."""
     names = [g.get("game", "") for g in official.get("games", [])]
-    names += [m.get("game", "") for m in index.get("meta", {}).values()]
-    return sorted({n.strip() for n in names if n.strip() and not n.strip().startswith("Manual_")})
+    names += [(m.get("game") or "").strip() or key for key, m in index.get("meta", {}).items()]
+    names += [k for k, v in (overrides or {}).items() if v is not None]
+    return sorted({n.strip() for n in names if n.strip()})
+
+
+def search_title(name):
+    """The title IGDB is searched for and matched against: "Manual_<Title>_<author>" is a game played by hand, so
+    <Title>, split at its capitals to help the search (matching ignores spaces); any other name less a qualifier."""
+    parts = name.split("_")
+    if parts[0] == "Manual" and len(parts) > 1:
+        title = " ".join(parts[1:-1] or parts[1:])
+        return re.sub(r"(?<=[a-z])(?=[A-Z0-9])|(?<=[0-9])(?=[A-Za-z])", " ", title)
+    return strip_qualifier(name)
 
 
 def load_overrides(path):
@@ -142,14 +155,14 @@ class Igdb:
         for _ in range(5):
             self._wait_turn()
             status, reply = self._post(GAMES_URL, headers, body.encode())
-            if status == 429:
-                self._sleep(1.0)
+            if status == 429 or status >= 500:   # too fast, or IGDB's own passing trouble (it answers 504 at times)
+                self._sleep(1.0 if status == 429 else 5.0)
                 continue
             if status != 200:
                 raise ApiError(f"IGDB answered HTTP {status}.")
             self.last_reply = reply
             return json.loads(reply)
-        raise ApiError("IGDB kept answering 429 Too Many Requests.")
+        raise ApiError(f"IGDB kept answering HTTP {status}.")
 
 
 @dataclass
@@ -181,8 +194,8 @@ def build(igdb, titles, overrides):
     todo = [t for t in titles if t not in pinned]
     stats.looked_up = len(todo)
     for title in todo:
-        results = igdb.query(f"search {json.dumps(strip_qualifier(title), ensure_ascii=False)}; {FIELDS} limit 25;")
-        verdict, image = choose(title, results)
+        results = igdb.query(f"search {json.dumps(search_title(title), ensure_ascii=False)}; {FIELDS} limit 25;")
+        verdict, image = choose(search_title(title), results)
         stats.empty += not results
         if verdict == "match":
             mapping[title] = image
@@ -224,10 +237,10 @@ def run(env, titles, overrides, out, igdb, clock=time.monotonic, sleep=time.slee
 def debug_search(igdb, title, out=sys.stdout):
     """Prints what IGDB's search returns for one title: each result's name, id, game_type and cover image id,
     and what `choose` makes of them. Never prints a header or the token."""
-    results = igdb.query(f"search {json.dumps(strip_qualifier(title), ensure_ascii=False)}; {DEBUG_FIELDS} limit 25;")
+    results = igdb.query(f"search {json.dumps(search_title(title), ensure_ascii=False)}; {DEBUG_FIELDS} limit 25;")
     for r in results:
         print(_describe(r), file=out)
-    print(f"{len(results)} results; verdict: {choose(title, results)}", file=out)
+    print(f"{len(results)} results; verdict: {choose(search_title(title), results)}", file=out)
 
 
 def describe_ids(igdb, ids, out=sys.stdout):
@@ -271,8 +284,9 @@ def main():
     env = os.environ
     if sys.argv[1:] == ["--missing"]:
         with urllib.request.urlopen(INDEX_URL, timeout=60) as reply:
-            titles = collect_titles(official_titles_json(), json.load(reply))
-        print("\n".join(missing(titles, json.loads(OUT.read_text(encoding="utf-8")), load_overrides(OVERRIDES))))
+            overrides = load_overrides(OVERRIDES)
+            titles = collect_titles(official_titles_json(), json.load(reply), overrides)
+        print("\n".join(missing(titles, json.loads(OUT.read_text(encoding="utf-8")), overrides)))
         return 0
     if sys.argv[1:2] in (["--debug"], ["--ids"]) and len(sys.argv) > 2:
         if any(not env.get(k) for k in ("IGDB_CLIENT_ID", "IGDB_CLIENT_SECRET")):
@@ -293,8 +307,8 @@ def main():
         return run(env, [], {}, OUT, None)
     with urllib.request.urlopen(INDEX_URL, timeout=60) as reply:
         index = json.load(reply)
-    titles = collect_titles(official_titles_json(), index)
-    return run(env, titles, load_overrides(OVERRIDES), OUT, _http_post)
+    overrides = load_overrides(OVERRIDES)
+    return run(env, collect_titles(official_titles_json(), index, overrides), overrides, OUT, _http_post)
 
 
 if __name__ == "__main__":
