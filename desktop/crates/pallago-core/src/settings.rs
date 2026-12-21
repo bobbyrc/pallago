@@ -31,6 +31,8 @@ pub(crate) struct Settings {
     pub installed_worlds: BTreeMap<String, crate::community::InstalledRecord>,
     /// Shows games the community list marks 18+ or unrated. Off unless the player turns it on.
     pub show_after_dark: bool,
+    /// Shows listed worlds that aren't games (clients, trackers, tools). Off unless the player turns it on.
+    pub show_non_games: bool,
     // overlay:
     /// The overlay's server runs; off until the streamer turns it on.
     pub overlay_on: bool,
@@ -129,6 +131,7 @@ mod tests {
                 },
             )]),
             show_after_dark: true,
+            show_non_games: true,
             overlay_on: true,
             overlay_port: Some(40000),
             overlay_widgets: BTreeMap::from([(
@@ -162,6 +165,16 @@ mod tests {
         settings.save(&path).expect("save");
         assert!(!dir.join("nested").join("settings.json.tmp").exists());
         assert_eq!(load(&path), settings);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn settings_saved_before_a_toggle_existed_leave_it_off() {
+        let dir = temp_dir("settings-older");
+        let path = dir.join("settings.json");
+        fs::write(&path, r#"{"showAfterDark": true}"#).unwrap();
+        let settings = load(&path);
+        assert!(settings.show_after_dark && !settings.show_non_games);
         fs::remove_dir_all(&dir).unwrap();
     }
 

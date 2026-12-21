@@ -46,6 +46,25 @@ describe("CoverArt", () => {
     expect(container.querySelector<HTMLElement>(".fallback")!.style.getPropertyValue("--field")).toBe(coverColour("Super Metroid"));
   });
 
+  // The words say the lookup is over, so they never show over a game whose art is still on its way.
+  it("says the artwork is not available only once the lookup found none", async () => {
+    let finish!: (v: null) => void;
+    const { container } = render(CoverArt, { name: "Tiny", platform: "snes", load: () => new Promise<null>((r) => { finish = r; }) });
+    expect(container.querySelector(".fallback .title")?.textContent).toBe("Tiny");
+    expect(container.querySelector(".missing")).toBeNull();
+    finish(null);
+    await waitFor(() => expect(container.querySelector(".fallback .missing")?.textContent).toBe("Artwork not available"));
+    expect(container.querySelector(".fallback")?.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("says so when the image it was given doesn't load", async () => {
+    const { container } = render(CoverArt, { name: "Tiny", platform: "snes", load: async () => ({ image: "data:broken", source: "igdb" as const }) });
+    await waitFor(() => expect(container.querySelector("img")).not.toBeNull());
+    expect(container.querySelector(".missing")).toBeNull();
+    await fireEvent.error(container.querySelector("img")!);
+    await waitFor(() => expect(container.querySelector(".missing")?.textContent).toBe("Artwork not available"));
+  });
+
   it("tags PC games and leaves games of no known console untagged", async () => {
     const pc = render(CoverArt, { name: "Stardew Valley", platform: "pc", load: none });
     await waitFor(() => expect(pc.container.querySelector(".short")?.textContent).toBe("PC"));

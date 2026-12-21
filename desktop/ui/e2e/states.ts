@@ -339,7 +339,10 @@ export const states: State[] = [
     reach: async (p) => { await section(p, "Community games"); await expect(p.getByRole("button", { name: /^A Hat in Time/ })).toBeVisible();
       // igdb-covers: a community game the list covers shows its cover, and one it doesn't keeps the placeholder.
       await expect(p.getByRole("button", { name: /^A Hat in Time/ }).locator("img")).toBeVisible();
-      await expect(p.getByRole("button", { name: /^SBURBelago/ }).locator(".fallback")).toBeVisible(); } },
+      await expect(p.getByRole("button", { name: /^SBURBelago/ }).getByText("Artwork not available")).toBeVisible(); } },
+  { name: "library-community-tools", query: "screen=home&scenario=libraryCommunity",
+    reach: async (p) => { await section(p, "Community games"); await p.getByLabel("Show tools and add-ons").click();
+      await expect(p.getByRole("button", { name: /^Universal Tracker/ }).getByText("Artwork not available")).toBeVisible(); } },
   { name: "library-console-menu", query: "screen=home&scenario=libraryCommunity",
     reach: async (p) => {
       await expect(p.getByRole("button", { name: /^A Hat in Time/ })).toBeVisible();
@@ -371,6 +374,8 @@ export const states: State[] = [
   // community:
   { name: "community-list", query: "screen=community&scenario=community",
     reach: (p) => expect(p.getByRole("button", { name: "Install SBURBelago" })).toBeVisible() },
+  { name: "community-list-tools", query: "screen=community&scenario=community",
+    reach: async (p) => { await p.getByLabel("Show tools and add-ons").click(); await p.getByText("Universal Tracker").scrollIntoViewIfNeeded(); await expect(p.getByText("Universal Tracker")).toBeVisible(); } },
   { name: "community-confirm", query: "screen=community&scenario=community",
     reach: async (p) => {
       await p.getByRole("button", { name: "Install SBURBelago" }).click();

@@ -433,6 +433,7 @@ export interface CommunityView {
   installed: InstalledWorld[];
   list: CommunityList;
   showAfterDark: boolean;
+  showNonGames: boolean;
   /** The game being installed, while it downloads and installs. */
   busy: string | null;
   /** True while Archipelago is loading the installed worlds to see which work. */
@@ -555,6 +556,8 @@ export interface Backend {
   /** Deletes an installed world, or one Pallago set aside. */
   communityRemove(path: string): Promise<CommunityView>;
   communityShowAfterDark(on: boolean): Promise<CommunityView>;
+  /** Shows or hides listed worlds that aren't games; installed ones always show. */
+  communityShowNonGames(on: boolean): Promise<CommunityView>;
   /** An `.apworld` file, which the Community screen installs. */
   isWorldFile(path: string): Promise<boolean>;
 

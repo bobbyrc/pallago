@@ -638,6 +638,13 @@ export class Fake {
         fake.emit({ kind: "community", value: fake.communityView });
         return structuredClone(fake.communityView);
       },
+      async communityShowNonGames(on) {
+        fake.record("communityShowNonGames", [on]);
+        fake.communityView = { ...fake.communityView, showNonGames: on };
+        fake.communityView.list = relist(fake.communityView, fake.listing);
+        fake.emit({ kind: "community", value: fake.communityView });
+        return structuredClone(fake.communityView);
+      },
       async isWorldFile(path) {
         return /\.apworld$/i.test(path);
       },
@@ -1756,8 +1763,10 @@ const LISTED: ListedWorld[] = [
   { id: "mgs", game: "Metal Gear Solid", description: "Infiltrate Shadow Moses with your gear shuffled into the multiworld.", authors: ["SDMichaud"], version: "0.7.0", repo: "SDMichaud/Archipelago-MGS", size: 89_262, installedVersion: null },
   { id: "sburbelago", game: "SBURBelago", description: "Play your AP as a SBURB session, each player only has items for themselves and a single other person in a big circular chain.", authors: ["SephDB"], version: "2.1.0", repo: "SephDB/SBURBelago", size: 4015, installedVersion: null },
   { id: "timerifters", game: "Time Rifters", description: "", authors: ["Time Rifters Archipelago"], version: "1.0.13", repo: "johnny1754/TimeRifters-Archipelago", size: 34_020, installedVersion: null },
+  { id: "tracker", game: "Universal Tracker", description: "", authors: ["qwint"], version: "0.2.34", repo: "qwint/APMinit", size: 61_300, installedVersion: null },
 ];
 const AFTER_DARK = new Set(["mgs", "velvet"]);
+const NON_GAMES = new Set(["tracker"]);
 
 // community-library: libraryCommunity's extra 18+ game, and libraryHuge's 1,200 generated ones.
 const VELVET: ListedWorld = { id: "velvet", game: "Velvet Nights", description: "A late-night dating sim.", authors: ["Rosa"], version: "0.4.0", repo: "rosa/velvet-ap", size: 52_000, installedVersion: null };
@@ -1785,9 +1794,9 @@ function readyList(view: CommunityView, nowMs: number, all: ListedWorld[]): Comm
   return { kind: "ready", worlds: listed(view, all), fetchedAt: Math.floor(nowMs / 1000), stale: false };
 }
 
-/** As the Rust side lists them: 18+ games only when the player asked for them. */
+/** As the Rust side lists them: 18+ games and tools only when the player asked for them. */
 function listed(view: CommunityView, all: ListedWorld[]): ListedWorld[] {
-  return all.filter((w) => view.showAfterDark || !AFTER_DARK.has(w.id))
+  return all.filter((w) => (view.showAfterDark || !AFTER_DARK.has(w.id)) && (view.showNonGames || !NON_GAMES.has(w.id)))
     .map((w) => ({ ...w, installedVersion: view.installed.find((i) => i.listId === w.id)?.version ?? null }));
 }
 
@@ -1826,7 +1835,7 @@ export function initialCommunity(scenario: string): CommunityView {
   const list: CommunityView["list"] = scenario === "communityOffline" || scenario === "libraryCommunityOffline"
     ? { kind: "failed", message: "Couldn't download the community list. Check your connection and try again." }
     : { kind: "loading" };
-  return { installed, list: list, showAfterDark: false, busy: null, checking: false, changed: null };
+  return { installed, list: list, showAfterDark: false, showNonGames: false, busy: null, checking: false, changed: null };
 }
 
 // overlay:

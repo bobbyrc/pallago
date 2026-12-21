@@ -50,7 +50,7 @@
   const load = artLoader((game) => backend.libraryArt(game));
 
   // community-library: the community list and installed community games. The list loads without holding up the rest.
-  let community = $state<CommunityView>({ installed: [], list: { kind: "loading" }, showAfterDark: false, busy: null, checking: false, changed: null });
+  let community = $state<CommunityView>({ installed: [], list: { kind: "loading" }, showAfterDark: false, showNonGames: false, busy: null, checking: false, changed: null });
   let communitySeen = false;
   let confirm = $state<Confirm<CommunityView> | null>(null);
   let problems = $state<Record<string, string>>({});   // by entry key: the last install's or removal's error
@@ -358,8 +358,12 @@
         <!-- community-library: -->
         <ConsoleMenu options={consoleOptions} total={inList.length} selected={platform} onSelect={(v) => (platform = v)} />
         {#if section === "community"}
-          <label class="toggle"><input type="checkbox" checked={community.showAfterDark}
-            onchange={(e) => backend.communityShowAfterDark(e.currentTarget.checked)} /> Show 18+ games</label>
+          <span class="toggles">
+            <label class="toggle"><input type="checkbox" checked={community.showAfterDark}
+              onchange={(e) => backend.communityShowAfterDark(e.currentTarget.checked)} /> Show 18+ games</label>
+            <label class="toggle"><input type="checkbox" checked={community.showNonGames}
+              onchange={(e) => backend.communityShowNonGames(e.currentTarget.checked)} /> Show tools and add-ons</label>
+          </span>
         {/if}
         <span class="count muted">{count(visible.length)}</span>
       </div>
@@ -494,7 +498,7 @@
   .rline { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .rename { padding: 2px 6px; font-size: 13px; width: 100%; box-sizing: border-box; }
   .mini { width: 42px; flex: none; }
-  .mini :global(.short), .mini :global(.title), .mini :global(svg) { display: none; }
+  .mini :global(.short), .mini :global(.title), .mini :global(.missing), .mini :global(svg) { display: none; }
   .rtext { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
   .rtext b { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .rtext small { font-size: 11.5px; }
@@ -530,6 +534,7 @@
   .toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .toolbar .count { font-size: 12px; margin-left: auto; }
   /* community-library: */
+  .toggles { display: inline-flex; flex-wrap: wrap; gap: 6px 16px; }
   .toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; cursor: pointer; }
   .status-line { display: inline-flex; align-items: center; gap: 6px; }
   .banner {

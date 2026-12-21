@@ -1621,6 +1621,12 @@ impl Backend for App {
         self.inner.community_view()
     }
 
+    async fn community_show_non_games(&self, on: bool) -> api::CommunityView {
+        self.inner.update_settings(|s| s.show_non_games = on);
+        self.inner.emit_community();
+        self.inner.community_view()
+    }
+
     async fn is_world_file(&self, path: String) -> bool {
         room_link::is_world_file(Path::new(&path))
     }
@@ -2752,9 +2758,13 @@ impl Inner {
 
     fn community_view(&self) -> api::CommunityView {
         use crate::community::{WorldSource, inspect_path, version_key, world_files};
-        let (records, show_after_dark) = {
+        let (records, show_after_dark, show_non_games) = {
             let settings = lock(&self.settings);
-            (settings.installed_worlds.clone(), settings.show_after_dark)
+            (
+                settings.installed_worlds.clone(),
+                settings.show_after_dark,
+                settings.show_non_games,
+            )
         };
         let state = lock(&self.community);
         let releases: &[crate::community::Release] = match &state.index {
@@ -2869,6 +2879,7 @@ impl Inner {
                 worlds: releases
                     .iter()
                     .filter(|r| show_after_dark || !r.after_dark)
+                    .filter(|r| show_non_games || !r.non_game)
                     .filter(|r| !r.unready || listed_versions.contains_key(&r.id))
                     // shortcut: the list's id stands in for the file's package name, which is known only after download.
                     .filter(|r| !state.builtin.contains(&r.id))
@@ -2891,6 +2902,7 @@ impl Inner {
             installed,
             list,
             show_after_dark,
+            show_non_games,
             busy: state.busy.clone(),
             checking: state.checking,
             changed: state.changed.clone(),
@@ -4942,7 +4954,7 @@ mod tests {
         zip.finish().unwrap().into_inner()
     }
 
-    /// An index with "tiny" at `version`, an 18+ game and an unfinished one.
+    /// An index with "tiny" at `version`, an 18+ game, an unfinished one and a tool.
     fn community_index(fetch: &FakeFetch, version: &str, bytes: &[u8]) {
         fetch.answer(crate::community::INDEX_URL, 200, index_json(version, bytes));
         fetch.answer(
@@ -4963,8 +4975,10 @@ mod tests {
             entry("tiny", version, bytes, &[]),
             entry("late", "1.0.0", b"late", &["after_dark"]),
             entry("shy", "1.0.0", b"shy", &["unready"]),
+            entry("tracker", "1.0.0", b"tracker", &[]),
         ], "meta": {"tiny": {"game": "Tiny", "description": "A tiny game.", "authors": ["Ann"]},
-                    "late": {"game": "Late Night"}, "shy": {"game": "Shy"}}});
+                    "late": {"game": "Late Night"}, "shy": {"game": "Shy"},
+                    "tracker": {"game": "Universal Tracker"}}});
         index.to_string()
     }
 
@@ -5065,6 +5079,53 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         panic!("the community list never loaded");
+    }
+
+    #[tokio::test]
+    async fn community_tools_are_hidden_until_asked_but_stay_when_installed() {
+        let dir = temp_dir("app-community-tools");
+        let parts = Parts::new(&dir);
+        community_index(&parts.fetch, "1.0.0", &community_world("tiny", "1.0.0"));
+        let tracker = community_world("tracker", "1.0.0");
+        let index = index_json("1.0.0", b"tiny").replace(
+            &crate::community::sha256_hex(b"tracker"),
+            &crate::community::sha256_hex(&tracker),
+        );
+        let mut index: serde_json::Value = serde_json::from_str(&index).unwrap();
+        index["worlds"][3]["size"] = json!(tracker.len());
+        parts
+            .fetch
+            .answer(crate::community::INDEX_URL, 200, index.to_string());
+        parts.fetch.answer(
+            "https://github.com/o/tracker/releases/download/v1.0.0/tracker.apworld",
+            200,
+            tracker,
+        );
+        let app = new_app(
+            &dir.join("data"),
+            Some(community_helper(&dir)),
+            &Recorder::new(),
+            &parts,
+        );
+        let ids = |list: Vec<api::ListedWorld>| list.into_iter().map(|w| w.id).collect::<Vec<_>>();
+
+        assert_eq!(ids(ready_list(&app).await), vec!["tiny"]);
+        assert!(!app.community().await.show_non_games);
+        let view = app.community_show_non_games(true).await;
+        assert!(view.show_non_games && !view.show_after_dark);
+        assert_eq!(ids(ready_list(&app).await), vec!["tiny", "tracker"]);
+
+        // Installed, it stays among the installed worlds whatever the setting says.
+        app.community_install("tracker".into()).await.unwrap();
+        let view = app.community_show_non_games(false).await;
+        assert_eq!(ids(ready_list(&app).await), vec!["tiny"]);
+        let installed: Vec<_> = view
+            .installed
+            .iter()
+            .map(|w| w.list_id.as_deref())
+            .collect();
+        assert_eq!(installed, vec![Some("tracker")]);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[tokio::test]
