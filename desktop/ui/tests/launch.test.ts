@@ -442,6 +442,24 @@ describe("the app around the launch (fake)", () => {
     expect(count(fake, "games")).toBe(before + 1);
   });
 
+  it("a search that hides the live row leaves its drawer working, and the row is right when it is back", async () => {
+    const fake = app("runsPlaying", "runs");
+    await details("Sleepy Lantern");
+    const box = screen.getByRole("searchbox", { name: "Search runs", hidden: true });
+    await fireEvent.input(box, { target: { value: "Rainy" } });
+    await waitFor(() => expect(rowOfRun("r1")).toBeNull());
+    expect(lastPlayed()).toBe("Playing now");
+    fake.closeGame();
+    expect(await button("Launch game")).toBeTruthy();
+    await fireEvent.input(box, { target: { value: "" } });
+    await waitFor(() => expect(rowOfRun("r1")?.textContent).toMatch(/By myself · .* ago/));
+    await fireEvent.input(box, { target: { value: "Rainy" } });
+    await waitFor(() => expect(rowOfRun("r1")).toBeNull());
+    fireEvent.click(await button("Launch game"));
+    await untilHeading(RAN);
+    expect(count(fake, "gameLaunch")).toBe(1);
+  });
+
   it("the launch keeps the session: activity and chat unchanged, and no join", async () => {
     const fake = app("runsLive");
     const snapshot = () => JSON.stringify([(fake as any).session.activity, (fake as any).session.chat]);
