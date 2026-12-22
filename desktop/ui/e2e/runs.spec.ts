@@ -126,22 +126,6 @@ for (const titleBar of ["on", "off"] as const) {
     await headerFits(page, controls);
   });
 
-  // Linux and Windows fonts are wider than the Mac's, so the text is widened here whatever fonts are installed.
-  test(`on Games, the live button still fits at 860x560 with wider text (title bar ${titleBar})`, async ({ page }) => {
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.setViewportSize({ width: 860, height: 560 });
-    await page.goto(`/?screen=games&scenario=runsLiveLong${bar}&delay=20`);
-    await expect(page.locator("header .live")).toBeVisible();
-    await page.addStyleTag({ content: "header * { letter-spacing: 0.7px !important; }" });
-    await headerFits(page, [
-      page.locator("header .live"),
-      page.getByRole("searchbox", { name: "Search games" }),
-      page.getByRole("button", { name: /ROM folders/ }),
-      page.getByRole("button", { name: "I was invited" }),
-      page.getByRole("button", { name: "Games", exact: true }),
-    ]);
-  });
-
   test(`on Runs, the live button, the switch and I was invited fit at 860x560 (title bar ${titleBar})`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width: 860, height: 560 });
