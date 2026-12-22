@@ -45,6 +45,7 @@ use uuid::Uuid;
 const NO_HELPER_PATCH: &str = "pallago's helper isn't installed, so it can't read patch files.";
 const GENERIC_PLAY_ERROR: &str = "Something went wrong inside pallago.";
 const LOOK_UP_PROBLEM: &str = "That doesn't look like a room link. It should look like https://archipelago.gg/room/… or archipelago.gg:38281.";
+const JOIN_REPLACED: &str = "The tracker joined another game instead. Try again.";
 const ROOM_SILENT: &str =
     "The room didn't answer. Check the address with your host, then try again.";
 const JOIN_POLL: Duration = Duration::from_millis(100);
@@ -664,10 +665,20 @@ impl Inner {
         if self.join_generation.load(SeqCst) != mine {
             return;
         }
-        let (address, room) = match resolved {
-            Ok(pair) => pair,
-            Err(message) => return self.refuse(&target, message),
-        };
+        match resolved {
+            Ok((address, room)) => self.join_resolved(address, room, name, password).await,
+            Err(message) => self.refuse(&target, message),
+        }
+    }
+
+    /// Connects to `address`; `room` (its link, if it has one) is what Recent rooms remembers.
+    async fn join_resolved(
+        &self,
+        address: String,
+        room: String,
+        name: String,
+        password: Option<String>,
+    ) {
         *lock(&self.pending) = Some((room, name.clone()));
         let password = password.filter(|p| !p.is_empty());
         // recipes:
@@ -1278,24 +1289,33 @@ impl Inner {
                     }
                     let room = address.trim().to_string();
                     let connecting = client.clone();
-                    tokio::spawn(async move {
+                    let connect = tokio::spawn(async move {
                         connecting
                             .connect(&address, &player, password.as_deref())
                             .await
                     });
                     let mut waited = Duration::ZERO;
-                    // An old connection still up is not this join's: a Connected counts once this room was reached.
+                    // An old connection may still be up at first; once this room was reached, another
+                    // room means a newer join replaced this one.
                     let mut begun = false;
                     while waited < timeout {
                         tokio::time::sleep(JOIN_POLL).await;
                         waited += JOIN_POLL;
+                        // Read before the state: a connect that has returned did reach its room.
+                        begun |= connect.is_finished();
                         let (status, current) = {
                             let state = lock(&store);
                             (state.status.clone(), state.room.clone())
                         };
-                        begun |= current == room;
+                        if current != room {
+                            if begun {
+                                return Some(JOIN_REPLACED.to_string());
+                            }
+                            continue;
+                        }
+                        begun = true;
                         match status {
-                            ConnectionStatus::Connected if begun => return None,
+                            ConnectionStatus::Connected => return None,
                             ConnectionStatus::Refused { message } => return Some(message),
                             _ => {}
                         }

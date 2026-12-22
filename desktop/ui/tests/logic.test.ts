@@ -254,6 +254,22 @@ describe("guardJoins", () => {
     await g.backend.recipePlay("stardew-valley", "archipelago.gg:38281", "Mara", "");
     expect(g.asked.map((q) => q.yes)).toEqual(["Leave and start"]);
   });
+  it("does not ask before a recipe play by the link of the connected game", async () => {
+    const g = await guarded(false);
+    g.fake.connect("Pokemon Emerald", "Bridge", "archipelago.gg:38281");
+    await g.sync();
+    await g.backend.recipePlay("stardew-valley", "https://archipelago.gg/room/aBcD123", "Bridge", "");
+    expect(g.asked).toEqual([]);
+    expect(g.names()).toContain("recipePlay");
+  });
+  it("rejects a recipe play by a dead link before it asks", async () => {
+    const g = await guarded(true);
+    g.fake.connect("Pokemon Emerald", "Bridge", "archipelago.gg:38281");
+    await g.sync();
+    await expect(g.backend.recipePlay("stardew-valley", "https://archipelago.gg/room/missing", "Bridge", "")).rejects.toThrow("doesn't exist");
+    expect(g.asked).toEqual([]);
+    expect(g.names()).not.toContain("recipePlay");
+  });
   it("hostStop disconnects first when the live game is hosted here, and not for another game", async () => {
     const hosted = { kind: "hosted" as const, game: { link: "", address: "127.0.0.1:38281", joinAddress: "127.0.0.1:38281", password: null, onThisComputer: true } };
     const g = await guarded(true, "", hosted);

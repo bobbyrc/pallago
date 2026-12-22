@@ -19,16 +19,19 @@ export function guardJoins(backend: Backend, session: () => SessionView | null, 
     const yes = verb === "join" ? "Leave and join" : "Leave and start";
     if (!(await ask({ message: `You're playing ${name()}. Leave it and ${verb} this game?`, yes }))) throw new Error("");
   };
+  // The same for a target that may be a link; a dead one rejects here, so it never costs the live connection.
+  const mayLeaveFor = async (target: string, player: string, verb: "join" | "start") => {
+    const s = session();
+    if (!s || !inRoom(s.status)) return;
+    const room = await backend.lookUpRoom(target);
+    if (!inside(room.address, player)) await mayLeave(verb);
+  };
   let view: PlayView | null = null;
   let openPath = "";
   let typed = "";
   return Object.assign(Object.create(backend), {
     async join(target: string, player: string, password: string | null) {
-      const s = session();
-      if (s && inRoom(s.status)) {
-        const room = await backend.lookUpRoom(target); // a dead link rejects here, so it never costs the live connection
-        if (!inside(room.address, player)) await mayLeave("join");
-      }
+      await mayLeaveFor(target, player, "join");
       return backend.join(target, player, password);
     },
     async playOpen(path: string) {
@@ -49,7 +52,7 @@ export function guardJoins(backend: Backend, session: () => SessionView | null, 
       return backend.playStart();
     },
     async recipePlay(id: string, address: string, slot: string, password: string) {
-      if (!inside(address, slot)) await mayLeave("start");
+      await mayLeaveFor(address, slot, "start");
       return backend.recipePlay(id, address, slot, password);
     },
     // The tracker must not sit reconnecting to a game this computer has stopped.

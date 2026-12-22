@@ -67,6 +67,8 @@ pub struct SessionState {
     pub status: ConnectionStatus,
     /// The address the user connected to.
     pub room: String,
+    /// The multiworld's own name, from RoomInfo: another game at the same address has another one.
+    pub seed_name: String,
     pub game: String,
     pub slot_name: String,
     pub slot: i64,
@@ -116,6 +118,7 @@ impl Default for SessionState {
         SessionState {
             status: ConnectionStatus::Idle,
             room: String::new(),
+            seed_name: String::new(),
             game: String::new(),
             slot_name: String::new(),
             slot: 0,
@@ -230,7 +233,7 @@ fn apply_packet(packet: &ServerPacket, state: &mut SessionState, now_ms: i64) {
         }
     }
     match packet {
-        ServerPacket::RoomInfo { .. } => {}
+        ServerPacket::RoomInfo { seed_name, .. } => state.seed_name = seed_name.clone(),
 
         ServerPacket::DataPackage { games } => {
             for (name, data) in games {
@@ -259,7 +262,12 @@ fn apply_packet(packet: &ServerPacket, state: &mut SessionState, now_ms: i64) {
             state.slot_games = slot_games.clone();
             state.slot_data = slot_data.clone();
             state.game = slot_games.get(slot).cloned().unwrap_or_default();
-            state.slot_name = state.players.get(slot).cloned().unwrap_or_default();
+            // The player's real name: the alias of one who set one is "Alias (Name)".
+            state.slot_name = players
+                .iter()
+                .find(|p| p.team == *team && p.slot == *slot)
+                .map(|p| p.name.clone())
+                .unwrap_or_default();
             state.checked = checked.iter().copied().collect();
             state.all_locations = missing.iter().chain(checked.iter()).copied().collect();
             state.status = ConnectionStatus::Connected;
@@ -515,7 +523,12 @@ fn hint_views(state: &SessionState) -> Vec<HintView> {
             item: item_name(h.item, game(h.receiving_player), &state.data),
             location: location_name(h.location, game(h.finding_player), &state.data),
             receiver: state.player_name(h.receiving_player),
-            finder: state.player_name(h.finding_player),
+            // The screen compares this with the slot's name to say "your world".
+            finder: if h.finding_player == state.slot {
+                state.slot_name.clone()
+            } else {
+                state.player_name(h.finding_player)
+            },
             entrance: h.entrance.clone(),
             found: h.found,
             mine: h.receiving_player == state.slot,
@@ -737,6 +750,46 @@ pub(crate) fn make_base() -> SessionState {
 mod tests {
     use super::*;
     use crate::packets::NetworkItem;
+
+    /// The slot's name is the player's own, never "Alias (Name)"; a hint in their world still
+    /// names them by it, which is how the screen says "your world".
+    #[test]
+    fn an_alias_does_not_change_the_slot_name() {
+        let mut state = make_base();
+        apply(
+            &ServerPacket::Connected {
+                team: 0,
+                slot: 1,
+                players: vec![crate::packets::NetworkPlayer {
+                    team: 0,
+                    slot: 1,
+                    alias: "Cool (Bridge)".to_string(),
+                    name: "Bridge".to_string(),
+                }],
+                missing: vec![11, 12],
+                checked: vec![10],
+                slot_games: state.slot_games.clone(),
+                slot_data: Value::Null,
+            },
+            &mut state,
+            0,
+        );
+        assert_eq!(state.slot_name, "Bridge");
+        assert_eq!(state.player_name(1), "Cool (Bridge)");
+        state.hints = vec![Hint {
+            receiving_player: 2,
+            finding_player: 1,
+            location: 11,
+            item: 5,
+            found: false,
+            entrance: String::new(),
+            item_flags: None,
+        }];
+        assert_eq!(
+            session_view(&state, TrackerFilter::All).hints[0].finder,
+            "Bridge"
+        );
+    }
 
     fn item(item: i64, location: i64, player: i64, flags: i64) -> NetworkItem {
         NetworkItem {

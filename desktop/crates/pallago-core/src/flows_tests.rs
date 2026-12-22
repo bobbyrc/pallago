@@ -2452,6 +2452,7 @@ async fn another_player_in_the_same_room_does_not_finish_the_run() {
     let mara = HANDSHAKE[2]
         .replace("\"slot\":1", "\"slot\":2")
         .replace("\"alias\":\"Bridge\"", "\"alias\":\"Mara\"")
+        .replace("\"name\":\"Bridge\"", "\"name\":\"Mara\"")
         .replace("\"slot_info\":{\"1\"", "\"slot_info\":{\"2\"");
     let other = FakeTransport::new(&[HANDSHAKE[0], HANDSHAKE[1], &mara], false);
     other.push(&status_frame(2, 30));
@@ -3840,6 +3841,7 @@ async fn another_player_in_the_same_room_is_not_live() {
     let mara = HANDSHAKE[2]
         .replace("\"slot\":1", "\"slot\":2")
         .replace("\"alias\":\"Bridge\"", "\"alias\":\"Mara\"")
+        .replace("\"name\":\"Bridge\"", "\"name\":\"Mara\"")
         .replace("\"slot_info\":{\"1\"", "\"slot_info\":{\"2\"");
     let other = FakeTransport::new(&[HANDSHAKE[0], HANDSHAKE[1], &mara], false);
     let flow = tracked_start(&dir, vec![FakeTransport::new(&HANDSHAKE, false), other]).await;
@@ -3869,7 +3871,15 @@ async fn a_run_is_not_live_in_another_room() {
 
 /// Run A: a game hosted on this computer, played through and connected to its room (live).
 async fn live_hosted_run(dir: &Path, transports: Vec<Arc<FakeTransport>>) -> (Flow, String) {
-    let flow = flow_app_with(dir, Host::works(), Vec::new(), transports);
+    live_hosted_run_on(dir, Host::works(), transports).await
+}
+
+async fn live_hosted_run_on(
+    dir: &Path,
+    host: Host,
+    transports: Vec<Arc<FakeTransport>>,
+) -> (Flow, String) {
+    let flow = flow_app_with(dir, host, Vec::new(), transports);
     find_recipe(&flow.app, dir).await;
     flow.app.recipe_install("fake".into()).await.unwrap();
     let id = flow
@@ -4229,4 +4239,286 @@ async fn a_join_by_hand_during_a_shuffle_is_asked_about_once() {
     let session = flow.app.session().await;
     assert_eq!((session.status, session.room.as_str()), (ConnectionStatus::Connected, "archipelago.gg:38999"));
     assert_eq!(flow.connector.urls().len(), 1);
+}
+
+// ---------- Another connection taking over ----------
+
+/// The room of the game joined by hand in these tests.
+const ELSEWHERE: &str = "archipelago.gg:38999";
+
+fn answers() -> Arc<FakeTransport> {
+    FakeTransport::new(&HANDSHAKE, false)
+}
+
+/// Joins `address` by hand as Bridge and waits until the tracker is connected there.
+async fn join_by_hand(app: &App, address: &str) {
+    app.join(address.into(), "Bridge".into(), None).await;
+    wait_for_store(app, |s| s.room == address && s.status == ConnectionStatus::Connected).await;
+}
+
+fn asks_to_leave(v: &StartView) -> bool {
+    matches!(v.ask, Some(StartAsk::Leave { .. }))
+}
+
+/// A run whose join is in flight when the player joins another game by hand: the run's Room step
+/// fails at once and can be retried, whatever the other room answers.
+async fn replaced_join(name: &str, after_ms: u64, other: Arc<FakeTransport>) -> Flow {
+    let dir = temp_dir(name);
+    let silent = FakeTransport::new(&[], false);
+    let flow = flow_app_with(&dir, Host::works(), Vec::new(), vec![silent, other]);
+    flow.app
+        .game_join(ADDRESS.into(), "Bridge".into(), String::new(), None)
+        .await
+        .unwrap();
+    wait_for_store(&flow.app, |s| s.room == ADDRESS && s.status == ConnectionStatus::Connecting).await;
+    tokio::time::sleep(Duration::from_millis(after_ms)).await;
+    let began = tokio::time::Instant::now();
+    flow.app.join(ELSEWHERE.into(), "Bridge".into(), None).await;
+    let view = wait_for_start(&flow.app, |v| !v.running).await;
+    assert!(began.elapsed() < Duration::from_secs(1), "it ends at once");
+    let room = step_of(&view, StartStep::Room);
+    assert_eq!(
+        room.state,
+        StepState::Failed { message: "The tracker joined another game instead. Try again.".into() }
+    );
+    assert_eq!(room.fix, Some(StartFix::Retry));
+    flow
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_rooms_connection_is_not_a_joins_success() {
+    // Before the join's first look at the session, and after it has seen its own room.
+    for after_ms in [0, 250] {
+        let flow = replaced_join(&format!("join-replaced-{after_ms}"), after_ms, answers()).await;
+        let session = flow.app.session().await;
+        assert_eq!((session.status, session.room.as_str()), (ConnectionStatus::Connected, ELSEWHERE));
+        let run = flow.app.games().await.remove(0);
+        assert_eq!(run.game, "", "the other game's title is not saved to this run");
+        assert!(!run.live);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_rooms_refusal_is_not_a_joins_refusal() {
+    let refuses = FakeTransport::new(&[ROOM_INFO, DATA_PACKAGE, REFUSED], false);
+    let flow = replaced_join("join-replaced-refused", 250, refuses).await;
+    assert_eq!(flow.app.session().await.room, ELSEWHERE);
+}
+
+/// Run A is ready, then the player joins another game by hand. Launch game asks; Stay changes
+/// nothing and can be pressed again; Leave starts the game and brings the tracker back to A.
+async fn launch_asks_first(flow: &Flow, id: &str, started: impl Fn() -> bool) {
+    let app = &flow.app;
+    wait_for_start(app, |v| v.ready).await;
+    let room = app.session().await.room;
+    join_by_hand(app, ELSEWHERE).await;
+
+    app.game_launch(id.to_string()).await.unwrap();
+    wait_for_start(app, asks_to_leave).await;
+    app.game_answer(false).await;
+    let stayed = wait_for_start(app, |v| !v.running).await;
+    assert!(stayed.ready && !stayed.done && stayed.ask.is_none());
+    assert_eq!(step_of(&stayed, StartStep::Launch).state, StepState::Waiting);
+    assert!(!started(), "no game starts");
+    let session = app.session().await;
+    assert_eq!((session.status, session.room.as_str()), (ConnectionStatus::Connected, ELSEWHERE));
+    assert_eq!(flow.connector.urls().len(), 2);
+
+    app.game_launch(id.to_string()).await.unwrap();
+    wait_for_start(app, asks_to_leave).await;
+    app.game_answer(true).await;
+    wait_for_start(app, |v| v.done).await;
+    wait_for_store(app, |s| s.room == room && s.status == ConnectionStatus::Connected).await;
+    assert!(started());
+    let title = title_of(app, id).await;
+    assert_eq!(
+        leave_asks(&flow.sink),
+        vec![format!("You're playing Pokemon Emerald. Leave it and start {title}?"); 2]
+    );
+    assert_eq!(live_runs(app).await, vec![id.to_string()]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn launching_a_pc_game_asks_before_leaving_another_game() {
+    let dir = temp_dir("launch-asks-pc");
+    let flow = flow_app_with(&dir, Host::works(), Vec::new(), vec![answers(), answers(), answers()]);
+    find_recipe(&flow.app, &dir).await;
+    flow.app.recipe_install("fake".into()).await.unwrap();
+    let id = flow
+        .app
+        .game_new("Fake Game".into(), Some("fake".into()), "Bridge".into(), Map::new(), None)
+        .await
+        .unwrap()
+        .id;
+    launch_asks_first(&flow, &id, || *lock(&flow.spawns) > 0).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn launching_a_rom_game_asks_before_leaving_another_game() {
+    let dir = temp_dir("launch-asks-rom");
+    remember_rom(&dir, "Pokemon Emerald");
+    let flow = flow_app_with(&dir, Host::works(), rom_ready(&dir), vec![answers(), answers(), answers()]);
+    flow.app.play_choose_retroarch(RETROARCH.into()).await;
+    let id = flow
+        .app
+        .game_new("Pokemon Emerald".into(), None, "Bridge".into(), Map::new(), None)
+        .await
+        .unwrap()
+        .id;
+    launch_asks_first(&flow, &id, || !flow.launcher.play_calls("client").is_empty()).await;
+}
+
+/// With no connection to leave, Launch game asks nothing.
+#[tokio::test(start_paused = true)]
+async fn launching_after_a_disconnect_asks_nothing() {
+    let dir = temp_dir("launch-idle");
+    let flow = flow_app_with(&dir, Host::works(), Vec::new(), vec![answers(), answers()]);
+    find_recipe(&flow.app, &dir).await;
+    flow.app.recipe_install("fake".into()).await.unwrap();
+    let id = flow
+        .app
+        .game_new("Fake Game".into(), Some("fake".into()), "Bridge".into(), Map::new(), None)
+        .await
+        .unwrap()
+        .id;
+    wait_for_start(&flow.app, |v| v.ready).await;
+    flow.app.disconnect().await;
+    launch_when_ready(&flow.app, &id).await;
+    assert!(leave_asks(&flow.sink).is_empty());
+}
+
+/// A yes about one game is not a yes about a game joined after it: the start asks again.
+#[tokio::test(start_paused = true)]
+async fn a_yes_covers_only_the_connection_it_was_asked_about() {
+    let dir = temp_dir("leave-yes-once");
+    let host = Host { generate: Answer::Late, ..Host::works() };
+    let (flow, _) = live_hosted_run_on(&dir, host, vec![answers(), answers()]).await;
+    let b = flow
+        .app
+        .game_new("Fake Game".into(), Some("fake".into()), "Bridge".into(), Map::new(), None)
+        .await
+        .unwrap();
+    wait_for_start(&flow.app, asks_to_leave).await;
+    flow.app.game_answer(true).await;
+    wait_for_start(&flow.app, |v| step_of(v, StartStep::Shuffle).state == StepState::Running).await;
+    join_by_hand(&flow.app, ELSEWHERE).await;
+    wait_for_start(&flow.app, asks_to_leave).await;
+    flow.app.game_answer(false).await;
+    wait_for_start(&flow.app, |v| !v.running).await;
+    let asks = leave_asks(&flow.sink);
+    assert_eq!(asks.len(), 2);
+    assert_eq!(asks[1], format!("You're playing Pokemon Emerald. Leave it and start {}?", b.title));
+    let session = flow.app.session().await;
+    assert_eq!((session.status, session.room.as_str()), (ConnectionStatus::Connected, ELSEWHERE));
+}
+
+/// A player who set an alias is still the run's player: the server sends "Alias (Name)" for them.
+#[tokio::test(start_paused = true)]
+async fn a_player_with_an_alias_is_still_the_runs_player() {
+    let dir = temp_dir("live-alias");
+    let connected = HANDSHAKE[2].replace("\"alias\":\"Bridge\"", "\"alias\":\"Cool (Bridge)\"");
+    let tracker = FakeTransport::new(&[HANDSHAKE[0], HANDSHAKE[1], &connected], false);
+    // Waits for the first check to be saved, so the progress reaches the run.
+    let flow = tracked_start(&dir, vec![tracker.clone()]).await;
+    assert_eq!(flow.app.session().await.slot_name, "Bridge");
+    let runs = live_runs(&flow.app).await;
+    assert_eq!(runs.len(), 1);
+    tracker.push(&status_frame(1, 30));
+    wait_for_saved(&flow.app, |g| g.finished).await;
+}
+
+/// This computer's address and the player's name are often used again: another game there is not
+/// the run, so it gets none of its progress and forgetting the run leaves that game connected.
+#[tokio::test(start_paused = true)]
+async fn another_game_at_the_same_address_is_not_the_run() {
+    let dir = temp_dir("live-other-seed");
+    let info = HANDSHAKE[0].replace("\"seed_name\":\"S\"", "\"seed_name\":\"T\"");
+    let other = FakeTransport::new(&[&info, HANDSHAKE[1], HANDSHAKE[2]], false);
+    other.push(&status_frame(1, 30));
+    other.push(ONE_CHECK);
+    let flow = tracked_start(&dir, vec![answers(), other]).await;
+    wait_for_start(&flow.app, |v| v.ask.is_some()).await;
+    flow.app.game_answer(false).await;
+    wait_for_start(&flow.app, |v| !v.running).await;
+    flow.app.disconnect().await;
+    join_by_hand(&flow.app, "127.0.0.1:38281").await;
+    wait_for_store(&flow.app, |s| s.done_count() == 2 && s.client_status.get(&1) == Some(&30)).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let run = flow.app.games().await.remove(0);
+    assert!(!run.live && !run.finished);
+    assert_eq!(run.done, 1);
+    flow.app.game_forget(run.id).await.unwrap();
+    assert_eq!(flow.app.session().await.status, ConnectionStatus::Connected);
+}
+
+/// Reconnecting to the same game keeps the run live and its progress saved.
+#[tokio::test(start_paused = true)]
+async fn a_run_is_live_again_after_a_reconnect() {
+    let dir = temp_dir("live-reconnected");
+    let (first, second) = (answers(), answers());
+    let flow = tracked_start(&dir, vec![first.clone(), second.clone()]).await;
+    first.close();
+    wait_for_store(&flow.app, |s| s.status == ConnectionStatus::Reconnecting).await;
+    wait_for_store(&flow.app, |s| s.status == ConnectionStatus::Connected).await;
+    assert_eq!(live_runs(&flow.app).await.len(), 1);
+    second.push(ONE_CHECK);
+    wait_for_saved(&flow.app, |g| g.done == 2).await;
+}
+
+/// The Recipe screen given the link of the game the tracker is in keeps the connection.
+#[tokio::test(start_paused = true)]
+async fn playing_a_recipe_by_the_link_of_the_connected_game_keeps_the_connection() {
+    for (name, link) in [("full", ROOM_PAGE), ("short", "archipelago.gg/room/abc")] {
+        let dir = temp_dir(&format!("recipe-link-{name}"));
+        let flow = flow_app_with(&dir, Host::works(), Vec::new(), vec![answers(), answers()]);
+        find_recipe(&flow.app, &dir).await;
+        flow.app.recipe_install("fake".into()).await.unwrap();
+        room_up(&flow, EMERALD_ROOM, 38281);
+        join_by_hand(&flow.app, ADDRESS).await;
+        flow.app
+            .recipe_play("fake".into(), link.into(), "Bridge".into(), String::new())
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(flow.connector.urls().len(), 1, "{link}");
+    }
+}
+
+/// The live run's link now leads to another port: continuing it follows the link and asks nothing.
+#[tokio::test(start_paused = true)]
+async fn continuing_the_live_run_on_a_new_port_asks_nothing() {
+    let dir = temp_dir("live-new-port");
+    let flow = flow_app_with(&dir, Host::works(), Vec::new(), vec![answers(), answers()]);
+    room_up(&flow, EMERALD_ROOM, 38281);
+    let id = flow
+        .app
+        .game_join(ROOM_PAGE.into(), "Bridge".into(), "Pokemon Emerald".into(), None)
+        .await
+        .unwrap()
+        .id;
+    wait_for_start(&flow.app, |v| !v.running).await;
+    assert_eq!(live_runs(&flow.app).await, vec![id.clone()]);
+    room_up(&flow, EMERALD_ROOM, 38999);
+    flow.app.game_start(id.clone()).await.unwrap();
+    wait_for_start(&flow.app, |v| !v.running || v.ask.is_some()).await;
+    assert!(leave_asks(&flow.sink).is_empty());
+    assert_eq!(flow.app.session().await.room, ELSEWHERE);
+    assert_eq!(live_runs(&flow.app).await, vec![id]);
+}
+
+/// From a link, the tracker joins the address it leads to, and the link is what is remembered.
+#[tokio::test(start_paused = true)]
+async fn playing_a_recipe_by_link_remembers_the_link() {
+    let dir = temp_dir("recipe-link-idle");
+    let flow = flow_app_with(&dir, Host::works(), Vec::new(), vec![answers()]);
+    find_recipe(&flow.app, &dir).await;
+    flow.app.recipe_install("fake".into()).await.unwrap();
+    room_up(&flow, EMERALD_ROOM, 38281);
+    flow.app
+        .recipe_play("fake".into(), ROOM_PAGE.into(), "Bridge".into(), String::new())
+        .await
+        .unwrap();
+    wait_for_store(&flow.app, |s| s.room == ADDRESS && s.status == ConnectionStatus::Connected).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(flow.app.recent_rooms().await[0].target, ROOM_PAGE);
 }
