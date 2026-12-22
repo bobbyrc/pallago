@@ -179,13 +179,13 @@ for (const titleBar of ["on", "off"] as const) {
     await expect(search).toBeVisible();
     const row = [page.getByRole("radiogroup", { name: "Show" }), search, page.locator("label.sort"), page.getByRole("button", { name: "New run" })];
     const measure = () => Promise.all(row.map(async (c) => (await c.boundingBox())!));
-    const oneLine = (boxes: Box[]) => {
+    const oneLine = (boxes: Box[], right = 840) => {
       const middle = (b: Box) => b.y + b.height / 2;
       for (const [i, b] of boxes.entries()) {
         expect(Math.abs(middle(b) - middle(boxes[0]))).toBeLessThan(2);
         if (i > 0) expect(b.x).toBeGreaterThanOrEqual(boxes[i - 1].x + boxes[i - 1].width + 8);
       }
-      expect(boxes[3].x + boxes[3].width).toBeLessThanOrEqual(840);
+      expect(boxes[3].x + boxes[3].width).toBeLessThanOrEqual(right + 0.5);
     };
     const before = await measure();
     oneLine(before);
@@ -199,12 +199,14 @@ for (const titleBar of ["on", "off"] as const) {
     expect(await search.boundingBox()).toEqual(before[1]);   // the counts changed too
     await search.fill("");
 
-    // Much wider text than any system's fonts: the search box gives way, and nothing else does.
-    await page.addStyleTag({ content: ".tabs-row { letter-spacing: 6px; } .tabs-row :is(select, button, input) { letter-spacing: inherit; }" });
-    const wide = await measure();
-    oneLine(wide);
-    expect(wide[1].width).toBeLessThan(before[1].width);
-    expect(wide[1].width).toBeGreaterThanOrEqual(104);
+    // A row 60px too narrow for everything, whatever the system's fonts: the search box gives way, and nothing else does.
+    const spare = before[1].x - (before[0].x + before[0].width) - 10;
+    const width = 820 - spare - 60;
+    await page.addStyleTag({ content: `.tabs-row { width: ${width}px; }` });
+    const narrow = await measure();
+    oneLine(narrow, 20 + width);
+    expect(Math.abs(before[1].width - 60 - narrow[1].width)).toBeLessThan(1);
+    for (const k of [0, 2, 3]) expect(narrow[k].width).toBe(before[k].width);
     expect(await page.locator(".page").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   });
 }
