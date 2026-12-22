@@ -16,16 +16,19 @@
   import { type CommunityGame, type Entry, PLATFORMS } from "../lib/platforms";
   import { consoles, inSection, libraryEntries, matches, type Section, SECTIONS } from "../lib/library";
   import type { HomePage, Pick } from "../lib/routing";
+  import type { Live } from "../lib/runs";
   import { relativeTime } from "../lib/time";
 
   // Every game Archipelago patches a ROM for, and which ROMs Pallago found in the player's folders.
-  let { backend, shell, onPlay, onRecipe, onPage, onInvited, onSolo, onFriends, onPatch, onWorld, onHostFile }: {
+  let { backend, shell, onPlay, onRecipe, onPage, onInvited, onSolo, onFriends, onPatch, onWorld, onHostFile, live, onTracker }: {
     backend: Backend; shell: Shell;
     onPlay: (patch: string) => void;     // opens Play with this patch file
     onRecipe: (id: string) => void;     // opens the PC game setup screen
     // library-home:
     onPage: (page: HomePage) => void;   // the Runs page's switch, or New run and Pick a game
     onInvited: () => void;              // "I was invited"
+    live: Live | null;                  // the live connection, for the header button
+    onTracker: () => void;              // back to the tracker for it
     onSolo: (pick: Pick) => void;       // Play by myself with this game picked
     onFriends: (pick: Pick) => void;    // Play with friends with this game picked
     onPatch: (path: string) => void;    // a patch file dropped on the screen
@@ -199,7 +202,7 @@
   const count = (n: number) => `${n} game${n === 1 ? "" : "s"}`;
 </script>
 
-<HomeShell page="games" label="Your games" {backend} {shell} {onPage} {onInvited} {onPatch} {onWorld} {onHostFile}>
+<HomeShell page="games" label="Your games" {backend} {shell} {onPage} {onInvited} {onPatch} {onWorld} {onHostFile} {live} {onTracker}>
   {#snippet tools()}
     <input class="field search" type="search" placeholder="Search games" aria-label="Search games" bind:value={query} />
     <button class="chip" bind:this={chip} onclick={openFolders}>
@@ -327,7 +330,8 @@
 </HomeShell>
 
 <style>
-  .search { flex: 0 1 200px; min-width: 120px; }
+  /* The search gives way first when the header is full: the live connection's name needs the room. */
+  .search { flex: 0 100 200px; min-width: 104px; }
   .chip {
     flex: none; font-size: 12px; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--separator); background: var(--panel);
     display: inline-flex; align-items: center; gap: 6px; color: var(--text); white-space: nowrap; cursor: pointer;

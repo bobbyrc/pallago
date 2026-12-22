@@ -2,9 +2,9 @@
 //! computer, set up, launch, each step reported as an `Event::Start`. A child of `app`, so it
 //! shares `Inner`.
 
-use super::{App, Inner, JOIN_POLL, lock, now_ms};
+use super::{App, Inner, JOIN_POLL, in_room_as, lock, now_ms};
 use crate::api::{
-    ChecklistRow, ConnectionStatus, Event, FriendFile, GameDetails, GameStart, HostPhase,
+    Backend, ChecklistRow, ConnectionStatus, Event, FriendFile, GameDetails, GameStart, HostPhase,
     HostPlayer, HostRoute, HostedGame, InGameStep, RecipeProgress, RecipeStatus, RoomLookup,
     SavedGame, SiteFiles, StartAsk, StartFix, StartStep, StartStepView, StartView, StepState,
 };
@@ -444,6 +444,22 @@ impl Inner {
         }
     }
 
+    /// The tracker is connected (or reconnecting) to `room`.
+    fn tracker_in(&self, room: &str) -> bool {
+        let state = lock(&self.store);
+        matches!(
+            state.status,
+            ConnectionStatus::Connected | ConnectionStatus::Reconnecting
+        ) && state.room == room.trim()
+    }
+
+    /// The tracker is connected to game `g`'s room as its player now.
+    fn is_live(&self, g: &GameRecord) -> bool {
+        // The flows lock is dropped first: in_room_as takes the store lock.
+        let tracking = lock(&self.flows).tracking.clone();
+        matches!(tracking, Some((id, room)) if id == g.id && in_room_as(&self.store, &room, &g.name))
+    }
+
     /// Keeps the hosted game's checks count and goal current in games.json, once one changes.
     pub(super) fn flows_session_changed(&self) {
         let Some((id, room)) = lock(&self.flows).tracking.clone() else {
@@ -505,6 +521,7 @@ impl App {
     /// while the game's players can still change.
     fn listed(&self, g: &GameRecord, starting: bool) -> SavedGame {
         let mut view = g.view(starting);
+        view.live = self.inner.is_live(g);
         if let (true, Ok(folder), Some(shown), Some(kept)) = (
             g.collecting(),
             games::folder(&self.inner.data_dir, &g.id),
@@ -807,6 +824,12 @@ impl App {
             .is_some_and(|v| v.running && v.game_id == id);
         if starting {
             return Err("That game is starting. Stop it first.".into());
+        }
+        // The live game's connection ends with it.
+        if let Some(record) = self.inner.load_games().into_iter().find(|g| g.id == id)
+            && self.inner.is_live(&record)
+        {
+            self.disconnect().await;
         }
         let was_hosting = {
             let mut flows = lock(&self.inner.flows);
@@ -1338,6 +1361,14 @@ impl App {
             None if record.website => record.link.clone().map(|link| (link, true)),
             None => None,
         };
+        // The live connection is left only once the player says yes.
+        let (agreed, asked) = self
+            .flows_leave(
+                mine,
+                &record,
+                remote.as_ref().map(|(target, _)| target.as_str()),
+            )
+            .await?;
         let address = match remote {
             Some((target, owner)) => {
                 let friends = record.friends.is_some();
@@ -1369,7 +1400,7 @@ impl App {
             }
             None => {
                 let address = self
-                    .flows_hosted(id, mine, &mut record, &folder, &yaml)
+                    .flows_hosted(id, mine, &mut record, &folder, &yaml, agreed.as_deref())
                     .await?;
                 self.flows_friend_files(mine, &record, &folder);
                 address
@@ -1388,12 +1419,17 @@ impl App {
         self.inner.flows_view(mine, |v| v.details = Some(details));
         // Tracked before the join, so the Connected count is saved; only while the tracker is in
         // this game's room, so no other join is credited to it.
+        if !asked {
+            self.flows_leave_at_join(mine, &record, &address).await?;
+        }
         let tracking = (id.to_string(), address.trim().to_string());
-        self.inner.flows_edit(mine, |flows| {
+        if !self.inner.flows_edit(mine, |flows| {
             flows.tracking = Some(tracking);
             flows.progress = None;
             flows.joining = true;
-        });
+        }) {
+            return Err(Halt);
+        }
         let join = (self.inner.join_fn())(
             address.clone(),
             record.name.clone(),
@@ -1574,6 +1610,112 @@ impl App {
         Ok(())
     }
 
+    /// The name the Leave question gives the game the tracker is playing: the live run's title,
+    /// else the session's game.
+    fn playing(&self, game: String) -> String {
+        self.inner
+            .load_games()
+            .into_iter()
+            .find(|g| self.inner.is_live(g))
+            .map(|g| g.title)
+            .or_else(|| (!game.is_empty()).then_some(game))
+            .unwrap_or_else(|| "another game".to_string())
+    }
+
+    /// Asks before a start leaves the tracker's live connection. Returns the address of the room
+    /// this computer hosts that the player agreed to stop, if the tracker is connected to it, and
+    /// whether it asked. `target` is the remote run's room (`None`: hosted here).
+    async fn flows_leave(
+        &self,
+        mine: u64,
+        record: &GameRecord,
+        target: Option<&str>,
+    ) -> Result<(Option<String>, bool), Halt> {
+        let (status, room, slot, game) = {
+            let state = lock(&self.inner.store);
+            (
+                state.status.clone(),
+                state.room.clone(),
+                state.slot_name.clone(),
+                state.game.clone(),
+            )
+        };
+        let connected = matches!(
+            status,
+            ConnectionStatus::Connected | ConnectionStatus::Reconnecting
+        );
+        if !connected || self.inner.is_live(record) {
+            return Ok((None, false));
+        }
+        // The same player in the room this run is, joined by hand: already connected, nothing to leave.
+        let same_player = slot == record.name && (game == record.game || record.game.is_empty());
+        if same_player && let Some(target) = target {
+            let found = self.inner.look_up_room(target.to_string()).await;
+            self.inner.flows_live(mine)?;
+            if found.is_ok_and(|found| found.address.trim() == room.as_str()) {
+                return Ok((None, false));
+            }
+        }
+        let live = self.playing(game);
+        let hosted = match self.inner.host.view().phase {
+            HostPhase::Hosted { game }
+                if target.is_none()
+                    && lock(&self.inner.flows).hosting.as_deref() != Some(record.id.as_str())
+                    && game.join_address.trim() == room =>
+            {
+                Some(game)
+            }
+            _ => None,
+        };
+        let message = match &hosted {
+            Some(game) if game.on_this_computer => format!(
+                "You're playing {live}, which runs on this computer. Leave it, stop it and start {}?",
+                record.title
+            ),
+            _ => format!(
+                "You're playing {live}. Leave it and start {}?",
+                record.title
+            ),
+        };
+        self.flows_ask(mine, StartAsk::Leave { message }).await?;
+        Ok((hosted.map(|game| game.join_address), true))
+    }
+
+    /// The question for a join by hand that began during this start, asked once the start knows
+    /// its room. Nothing when the tracker is already in this room as this player.
+    async fn flows_leave_at_join(
+        &self,
+        mine: u64,
+        record: &GameRecord,
+        address: &str,
+    ) -> Result<(), Halt> {
+        let (status, room, slot, game) = {
+            let state = lock(&self.inner.store);
+            (
+                state.status.clone(),
+                state.room.clone(),
+                state.slot_name.clone(),
+                state.game.clone(),
+            )
+        };
+        let connected = matches!(
+            status,
+            ConnectionStatus::Connected | ConnectionStatus::Reconnecting
+        );
+        if !connected
+            || self.inner.is_live(record)
+            || (room == address.trim() && slot == record.name)
+        {
+            return Ok(());
+        }
+        let live = self.playing(game);
+        let message = format!(
+            "You're playing {live}. Leave it and start {}?",
+            record.title
+        );
+        self.flows_ask(mine, StartAsk::Leave { message }).await
+    }
+
     /// pallago's own room for game `id`: asks before replacing another game's room, then
     /// shuffles and hosts it (or finds it already up). Returns where the tracker joins it.
     async fn flows_hosted(
@@ -1583,6 +1725,7 @@ impl App {
         record: &mut GameRecord,
         folder: &Path,
         yaml: &Path,
+        agreed: Option<&str>,
     ) -> Result<String, Halt> {
         // Only one game is hosted here at a time: ask before stopping another's room.
         let hosting = lock(&self.inner.flows).hosting.clone();
@@ -1596,20 +1739,31 @@ impl App {
             HostPhase::Hosted { .. } | HostPhase::Creating { .. } | HostPhase::Reading
         );
         if ours.is_none() && (hv.busy || busy || !hv.players.is_empty()) {
-            let other = hosting
-                .as_deref()
-                .and_then(|other| self.inner.load_games().into_iter().find(|g| g.id == other))
-                .map(|g| g.game);
-            let message = match other {
-                Some(title) => {
-                    format!(
-                        "{title}'s game is running on this computer. Stop it and start this one?"
-                    )
-                }
-                None => "Another game is running on this computer. Stop it and start this one?"
-                    .to_string(),
-            };
-            self.flows_ask(mine, StartAsk::Replace { message }).await?;
+            // The player already agreed to stop this room when the start asked about the live game.
+            let agreed_already = matches!(&hv.phase, HostPhase::Hosted { game } if Some(game.join_address.as_str()) == agreed);
+            if !agreed_already {
+                let other = hosting
+                    .as_deref()
+                    .and_then(|other| self.inner.load_games().into_iter().find(|g| g.id == other))
+                    .map(|g| g.game);
+                let message = match other {
+                    Some(title) => {
+                        format!(
+                            "{title}'s game is running on this computer. Stop it and start this one?"
+                        )
+                    }
+                    None => "Another game is running on this computer. Stop it and start this one?"
+                        .to_string(),
+                };
+                self.flows_ask(mine, StartAsk::Replace { message }).await?;
+            }
+            // The tracker leaves a room on this computer before it stops, so it doesn't reconnect to nothing.
+            if let HostPhase::Hosted { game } = &hv.phase
+                && game.on_this_computer
+                && self.inner.tracker_in(&game.join_address)
+            {
+                self.disconnect().await;
+            }
             self.inner.host.reset();
             self.inner.flows_edit(mine, |flows| flows.hosting = None);
         }

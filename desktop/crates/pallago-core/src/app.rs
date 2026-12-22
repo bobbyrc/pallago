@@ -555,6 +555,8 @@ impl Inner {
 
     fn on_session_changed(&self) {
         self.save_pending_room();
+        // flows: before the snapshot, so the screens that re-read the saved games see the goal saved.
+        self.flows_session_changed();
         self.emit_session();
         // overlay:
         self.overlay_tick();
@@ -565,8 +567,6 @@ impl Inner {
         }
         // twitch:
         self.twitch_room();
-        // flows:
-        self.flows_session_changed();
     }
 
     /// Remembers the room once the first join of it reaches Connected.
@@ -1276,6 +1276,7 @@ impl Inner {
                     if in_room_as(&store, &address, &player) {
                         return None;
                     }
+                    let room = address.trim().to_string();
                     let connecting = client.clone();
                     tokio::spawn(async move {
                         connecting
@@ -1283,17 +1284,26 @@ impl Inner {
                             .await
                     });
                     let mut waited = Duration::ZERO;
+                    // An old connection still up is not this join's: a Connected counts once this room was reached.
+                    let mut begun = false;
                     while waited < timeout {
                         tokio::time::sleep(JOIN_POLL).await;
                         waited += JOIN_POLL;
-                        let status = lock(&store).status.clone();
+                        let (status, current) = {
+                            let state = lock(&store);
+                            (state.status.clone(), state.room.clone())
+                        };
+                        begun |= current == room;
                         match status {
-                            ConnectionStatus::Connected => return None,
+                            ConnectionStatus::Connected if begun => return None,
                             ConnectionStatus::Refused { message } => return Some(message),
                             _ => {}
                         }
                     }
-                    client.disconnect();
+                    // Only our own connection: a newer join may have taken the tracker meanwhile.
+                    if lock(&store).room == room {
+                        client.disconnect();
+                    }
                     Some(ROOM_SILENT.to_string())
                 })
             },

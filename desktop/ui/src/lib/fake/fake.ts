@@ -57,6 +57,8 @@ export class Fake {
   private hostView: HostView = { players: [], problems: [], phase: { kind: "collecting" }, busy: false };
   private playView: PlayView | null = null;
   private roomAddress = "";
+  // The saved run the tracker is connected to, and its room: the run is live while the session is in that room.
+  private tracking: { id: string; room: string } | null = null;
   // library:
   private libraryView: LibraryView;
   // community:
@@ -131,11 +133,17 @@ export class Fake {
     this.gameCount = this.savedGames.length;
     this.backend = this.makeBackend();
     this.shell = this.makeShell();
+    // runs: a live connection the Runs and Games pages show. runsUnsaved is connected to a game that is not remembered.
+    if (this.scenario === "runsLive" || this.scenario === "runsReconnecting") this.trackRun("r1", "Stardew Valley", "Robin", "127.0.0.1:38281");
+    if (this.scenario === "runsUnsaved") this.connect("Pokemon Emerald", "Bridge");
+    if (this.scenario === "runsLiveLong") { const l1 = this.savedGames.find((g) => g.id === "l1")!; this.trackRun("l1", l1.game, l1.name, "archipelago.gg:38281"); }
   }
 
   /** Puts the session in a room, as the tracker scenarios start. */
   connect(game = "Pokemon Emerald", slotName = "Bridge", room = "archipelago.gg:38281") {
     const s = this.scenario;
+    // As the core does for a new connection while in a room.
+    if (this.inRoomNow()) this.setStatus({ kind: "connecting" });
     const regions = emeraldRegions({ finished: s === "finished" });
     const availability: SessionView["availability"] =
       s === "working" ? { kind: "working" }
@@ -146,7 +154,7 @@ export class Fake {
     const doneCount = regions.reduce((n, r) => n + r.done, 0);
     const totalCount = regions.reduce((n, r) => n + r.total, 0);
     this.session = {
-      status: s === "reconnecting" ? { kind: "reconnecting" } : { kind: "connected" },
+      status: s === "reconnecting" || s === "runsReconnecting" ? { kind: "reconnecting" } : { kind: "connected" },
       room, game, slotName, doneCount, totalCount, finished: doneCount === totalCount,
       availability, filter: this.sessionFilter,
       regions: [], activity: s === "quiet" ? [] : emeraldActivity(this.now()),
@@ -233,6 +241,28 @@ export class Fake {
       this.moment({ kind: "goal", game: s.game || "Pokemon Emerald", slotName: s.slotName || "Bridge",
         checks: s.totalCount || 194, total: s.totalCount || 194, itemsSent: 87 });
     }
+  }
+
+  private inRoomNow(): boolean {
+    return this.session.status.kind === "connected" || this.session.status.kind === "reconnecting";
+  }
+
+  /** A saved run is live when the session is in its room as its player, and it is the run being tracked. */
+  private isLive(g: SavedGame): boolean {
+    return this.tracking?.id === g.id && this.inRoomNow() && this.session.room === this.tracking.room && this.session.slotName === g.name;
+  }
+
+  /** Connects to a saved run's room, unless the session is already there as that player. */
+  private trackRun(id: string, title: string, player: string, room: string) {
+    if (this.inRoomNow() && this.session.room === room && this.session.slotName === player) return;
+    this.tracking = { id, room };
+    this.connect(title, player, room);
+  }
+
+  /** "Disconnect" without stopping the timers: the session goes idle, as the tracker shows after a leave. */
+  private hangUp() {
+    this.session = idleSession();
+    this.emit({ kind: "session", value: this.session });
   }
 
   /** Stops every pending scripted step. */
@@ -870,7 +900,7 @@ export class Fake {
         const saved: SavedGame = {
           id: `g${fake.gameCount}`, game, start: recipe ? { kind: "recipe", id: recipe } : { kind: "rom" }, name, title: runTitle,
           createdMs: fake.now(), playedMs: null, done: 0, total: 0, starting: false, joined: false,
-          friends: null, collecting: false, website: false, finished: false, link: null,
+          friends: null, collecting: false, website: false, finished: false, link: null, live: false,
         };
         fake.savedGames = [...fake.savedGames, saved];
         fake.startGame(saved);
@@ -897,6 +927,8 @@ export class Fake {
         fake.record("gameForget", [id]);
         if (fake.scenario === "runsDeleteFails") throw new Error("Couldn't forget the game: the disk is full.");
         if (fake.startView?.running && fake.startView.gameId === id) throw new Error("That game is starting. Stop it first.");
+        const gone = fake.savedGames.find((g) => g.id === id);
+        if (gone && fake.isLive(gone)) fake.hangUp();
         fake.savedGames = fake.savedGames.filter((g) => g.id !== id);
       },
       async gameStartView() { return fake.startView ? structuredClone(fake.startView) : null; },
@@ -975,7 +1007,7 @@ export class Fake {
         const saved: SavedGame = {
           id: `g${fake.gameCount}`, game, start: { kind: "rom" }, name: "Ash", title: runTitle,
           createdMs: fake.now(), playedMs: null, done: 0, total: 0, starting: false, joined: false,
-          friends: friends ? [] : null, collecting: friends, website: false, finished: false, link: null,
+          friends: friends ? [] : null, collecting: friends, website: false, finished: false, link: null, live: false,
         };
         fake.siteRoms.add(saved.id);
         fake.savedGames = [...fake.savedGames, saved];
@@ -992,7 +1024,7 @@ export class Fake {
         const saved: SavedGame = {
           id: `g${fake.gameCount}`, game, start: recipe ? { kind: "recipe", id: recipe } : { kind: "rom" }, name, title: runTitle,
           createdMs: fake.now(), playedMs: null, done: 0, total: 0, starting: false, joined: false,
-          friends: [], collecting: true, website: false, finished: false, link: null,
+          friends: [], collecting: true, website: false, finished: false, link: null, live: false,
         };
         fake.savedGames = [...fake.savedGames, saved];
         return fake.savedCopy(saved);
@@ -1172,7 +1204,7 @@ export class Fake {
 
   // flows:
   private savedCopy(g: SavedGame): SavedGame {
-    return structuredClone({ ...g, starting: this.startView?.running === true && this.startView.gameId === g.id });
+    return structuredClone({ ...g, starting: this.startView?.running === true && this.startView.gameId === g.id, live: this.isLive(g) });
   }
 
   /** True the first time a named scenario step is reached, so a retry goes on. */
@@ -1246,7 +1278,7 @@ export class Fake {
     const saved: SavedGame = {
       id: `g${this.gameCount}`, game, start: game === "Stardew Valley" ? { kind: "recipe", id: RECIPE_ID } : { kind: "rom" }, name, title,
       createdMs: this.now(), playedMs: null, done: 0, total: 0, starting: false, joined: true,
-      friends: null, collecting: false, website: false, finished: false, link: null,
+      friends: null, collecting: false, website: false, finished: false, link: null, live: false,
     };
     if (withFile) this.friendFiles.add(saved.id);
     this.savedGames = [...this.savedGames, saved];
@@ -1277,7 +1309,7 @@ export class Fake {
     const title = this.savedGames.find((g) => g.id === game.id)!.game;
     this.setStep("room", { state: { kind: "done" } });
     this.setStart({ details: { address: "archipelago.gg:38281", slot: game.name, password: this.passwords.get(game.id) ?? "", seed: "" } });
-    this.connect(title, game.name, "archipelago.gg:38281");
+    this.trackRun(game.id, title, game.name, "archipelago.gg:38281");
     return true;
   }
 
@@ -1291,6 +1323,21 @@ export class Fake {
   /** The scripted start: four steps, each waiting on `wait`, stopping when a newer start or a cancel bumps the run. */
   private async runStart(id: string, run: number) {
     const live = () => this.startRun === run;
+    // Connected to another run: ask before this start leaves it. A run hosted here stops with it.
+    const first = this.savedGames.find((g) => g.id === id)!;
+    if (this.inRoomNow() && !this.isLive(first)) {
+      const from = this.savedGames.find((g) => this.isLive(g))?.title || this.session.game;
+      const hostedHere = this.tracking?.room.startsWith("127.0.0.1") && !first.joined && !first.website;
+      const hostsHere = !first.joined && !first.website;
+      const message = hostedHere && hostsHere
+        ? `You're playing ${from}, which runs on this computer. Leave it, stop it and start ${first.title}?`
+        : `You're playing ${from}. Leave it and start ${first.title}?`;
+      const yes = await this.ask({ kind: "leave", message });
+      if (!live()) return;
+      if (!yes) return this.stopStart();
+      this.setStart({ ask: null });
+      if (hostedHere && hostsHere) this.hangUp();
+    }
     // invited: someone else's game is joined, not shuffled or hosted here.
     if (this.savedGames.find((g) => g.id === id)!.joined && !(await this.joinStep(this.savedGames.find((g) => g.id === id)!, live))) return;
     const game = this.savedGames.find((g) => g.id === id)!;
@@ -1345,7 +1392,7 @@ export class Fake {
           .map((f) => ({ name: f.name, path: `/home/player/.local/share/pallago/games/${game.id}/AP_48213207_P2_${f.name}.aplttp` }));
         this.setStart({ friendFiles });
       }
-      this.connect(title, player, address);
+      this.trackRun(id, title, player, address);
     }
 
     this.setStep("setUp", { state: { kind: "running" } });
@@ -2095,13 +2142,13 @@ function initialGames(scenario: string, nowMs: number): SavedGame[] {
   const bridge: SavedGame = {
     id: "g1", game: "Stardew Valley", start: { kind: "recipe", id: RECIPE_ID }, name: "Bridge", title: "Sleepy Lantern",
     createdMs: nowMs - 3 * day, playedMs: nowMs - day, done: 62, total: 480, starting: false, joined: false,
-    friends: null, collecting: false, website: false, finished: false, link: null,
+    friends: null, collecting: false, website: false, finished: false, link: null, live: false,
   };
   // invited: a game a friend runs, as Continue lists it.
   const friends: SavedGame = {
     id: "g5", game: "Stardew Valley", start: { kind: "recipe", id: RECIPE_ID }, name: "Bridge", title: "Merry Orchard",
     createdMs: nowMs - 2 * day, playedMs: nowMs - 2 * 60 * 60 * 1000, done: 30, total: 480, starting: false, joined: true,
-    friends: null, collecting: false, website: false, finished: false, link: null,
+    friends: null, collecting: false, website: false, finished: false, link: null, live: false,
   };
   // friends: one game with two friends in its "Who's in" list, still collecting.
   if (scenario === "friendsCollecting" || scenario === "friendsMissing" || scenario === "friendsNeedsRom" || scenario === "friendsNeedsRomUnlisted") {
@@ -2116,7 +2163,7 @@ function initialGames(scenario: string, nowMs: number): SavedGame[] {
         // friends: Sam's kept file is gone, so the start sends the player back to Invite.
         { name: "Sam", game: "Pokemon Emerald", missing: scenario === "friendsMissing", needsRom: false, romAddable: true },
       ],
-      collecting: true, website: false, finished: false, link: null,
+      collecting: true, website: false, finished: false, link: null, live: false,
     }];
   }
   if (scenario === "inviteGone") return [friends, bridge];
@@ -2125,7 +2172,7 @@ function initialGames(scenario: string, nowMs: number): SavedGame[] {
   const runFriend = (name: string, game: string): Friend => ({ name, game, missing: false, needsRom: false, romAddable: true });
   const run = (o: Partial<SavedGame> & Pick<SavedGame, "id" | "game" | "title" | "createdMs">): SavedGame => ({
     start: { kind: "rom" }, name: "Robin", playedMs: null, done: 0, total: 0, starting: false, joined: false,
-    friends: null, collecting: false, website: false, finished: false, link: null, ...o,
+    friends: null, collecting: false, website: false, finished: false, link: null, live: false, ...o,
   });
   const siteLink = "https://archipelago.gg/room/aBcD123";
   const runList = [
@@ -2139,7 +2186,7 @@ function initialGames(scenario: string, nowMs: number): SavedGame[] {
       friends: [runFriend("Mara", "A Link to the Past"), runFriend("Jo", "Super Metroid"), runFriend("Sam", "Pokemon Emerald"), runFriend("Kit", "Zillion")] }),
     run({ id: "r7", game: "Super Metroid", title: "Quiet Harbor", createdMs: nowMs - 20 * day, playedMs: nowMs - 14 * day, done: 91, total: 100, finished: true }),
   ];
-  if (scenario === "runsAll" || scenario === "runsDeleteFails") return runList;
+  if (["runsAll", "runsDeleteFails", "runsLive", "runsReconnecting", "runsUnsaved"].includes(scenario)) return runList;
   if (scenario === "runsFinished") return runList.filter((g) => g.id === "r7");
   if (scenario === "runsFail") return runList.filter((g) => g.id === "r2" || g.id === "r7");
   if (scenario === "runsMany") {
@@ -2147,7 +2194,7 @@ function initialGames(scenario: string, nowMs: number): SavedGame[] {
     return Array.from({ length: 40 }, (_, i) => run({ id: `m${i + 1}`, game: games[i % 4], title: `Run number ${i + 1}`,
       createdMs: nowMs - (i + 2) * day, playedMs: nowMs - (i + 1) * day, done: i + 1, total: 100 }));
   }
-  if (scenario === "runsLong") {
+  if (scenario === "runsLong" || scenario === "runsLiveLong") {
     const longFriend = (last: string) => runFriend("W".repeat(15) + last, "A Link to the Past");
     return [
       run({ id: "l1", game: "Yu-Gi-Oh! Ultimate Masters: World Championship Tournament 2006", name: "W".repeat(16), title: "W".repeat(40),

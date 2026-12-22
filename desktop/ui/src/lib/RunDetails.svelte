@@ -5,18 +5,23 @@
   import { artLoader } from "./art";
   import CoverArt from "./CoverArt.svelte";
   import ProgressBar from "./ProgressBar.svelte";
-  import { actionOf, runsOn } from "./runs";
+  import { actionOf, runsOn, type Live } from "./runs";
   import { exactTime, relativeTime } from "./time";
 
-  let { backend, shell, run, load, onopen, onrenamed, onrenamefailed, ondeleted }: {
+  // live is set only when this run is the live connection.
+  let { backend, shell, run, load, live, onopen, onrenamed, onrenamefailed, ondeleted, ontracker, ondisconnect, ondeletefailed }: {
     backend: Backend; shell: Shell; run: SavedGame;
     load: ReturnType<typeof artLoader>;
-    onopen: () => void; onrenamed: (run: SavedGame) => void; onrenamefailed: (message: string) => void; ondeleted: () => void;
+    live: Live | null;
+    onopen: () => void; onrenamed: (run: SavedGame) => void; onrenamefailed: (id: string, message: string) => void;
+    ondeleted: (run: SavedGame) => void; ontracker: () => void; ondisconnect: () => void; ondeletefailed: (id: string, message: string) => void;
   } = $props();
 
   let error = $state("");
   const now = Date.now();
-  const action = $derived(actionOf(run));
+  const playing = $derived(live !== null && !run.starting);
+  let primary = $state<HTMLButtonElement>();
+  const action = $derived(actionOf(run, playing));
   const players = $derived([run.name, ...(run.friends ?? []).map((f) => f.name)].join(", "));
   const when = (ms: number) => ({ iso: new Date(ms).toISOString(), exact: exactTime(ms), rel: relativeTime(ms, now) });
   const made = $derived(when(run.createdMs));
@@ -29,14 +34,15 @@
   async function saveRename() {
     if (renaming === null) return;
     const typed = renaming.trim();
+    const mine = run;   // the drawer may show another run by the time the save returns
     renaming = null;
-    if (typed === run.title) return;
+    if (typed === mine.title) return;
     try {
-      onrenamed(await backend.gameRename(run.id, typed));
+      onrenamed(await backend.gameRename(mine.id, typed));
       error = "";
     } catch (e) {
       error = (e as Error).message;
-      onrenamefailed(error);   // the drawer may be closed by now, so the page shows it too
+      onrenamefailed(mine.id, error);   // the drawer may be closed by now, so the page shows it too
     }
   }
   async function renameKey(e: KeyboardEvent) {
@@ -72,11 +78,13 @@
     if (e.key === "Escape") { e.stopPropagation(); void closeAsk(); }
   }
   async function confirmDelete() {
+    const mine = run;   // the drawer may show another run by the time the delete returns
     busy = true;
     deleteError = "";
-    try { await backend.gameForget(run.id); ondeleted(); } catch (e) {
+    try { await backend.gameForget(mine.id); ondeleted(mine); } catch (e) {
       // Re-enable first: a disabled button drops focus, so the refusal is shown and Keep it takes focus.
       deleteError = (e as Error).message;
+      ondeletefailed(mine.id, deleteError);   // the drawer may be closed by now, so the page shows it too
       busy = false;
       await tick();
       keep?.focus();
@@ -104,7 +112,10 @@
   </div>
 {/if}
 
-<button class="accent-button wide" aria-label={action.name} onclick={onopen}>{action.text}</button>
+<button class="accent-button wide" bind:this={primary} aria-label={action.name} onclick={playing ? ontracker : onopen}>{action.text}</button>
+{#if playing}
+  <button class="second wide" onclick={() => { primary?.focus(); ondisconnect(); }}>Disconnect</button>
+{/if}
 
 <dl>
   <dt>Players</dt><dd>{players}</dd>
@@ -116,7 +127,9 @@
   <dt>Made</dt>
   <dd><time datetime={made.iso} title={made.exact}>{made.rel}</time></dd>
   <dt>Last played</dt>
-  {#if played}
+  {#if playing}
+    <dd>Playing now</dd>
+  {:else if played}
     <dd><time datetime={played.iso} title={played.exact}>{played.rel}</time></dd>
   {:else}
     <dd>Not yet</dd>
@@ -140,6 +153,8 @@
   {/if}
   {#if run.starting}
     <p class="muted small">This run is starting. Stop it before you delete it.</p>
+  {:else if live}
+    <p class="muted small">Disconnect before you delete it.</p>
   {:else if !asking}
     <button class="plain link delete" bind:this={deleteLink} onclick={askDelete}>Delete run…</button>
   {:else}

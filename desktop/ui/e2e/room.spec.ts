@@ -106,3 +106,30 @@ test("a key item from the room arrives highlighted in the activity", async ({ pa
   await expect(page.locator(".banner")).toContainText("Surf");
   await expect(page.locator(".activity li.arrived")).toHaveCount(1);   // the entries already there stay as they were
 });
+
+// Opened from a live run's row at the smallest window: the status card stays in the window, the back button stays on
+// one line, and no part of the sidebar sits on another.
+for (const titleBar of ["on", "off"] as const) {
+  test(`the tracker opened from a live row fits at 860x560 (title bar ${titleBar})`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 860, height: 560 });
+    await page.goto(`/?screen=runs&scenario=runsLiveLong${titleBar === "off" ? "&titleBar=off" : ""}&delay=20`);
+    await page.getByRole("button", { name: /^Open tracker for W/ }).click();
+    await expect(page.locator(".sidebar .status")).toBeVisible();
+    const found = await page.evaluate(() => {
+      const kids = [...document.querySelectorAll(".sidebar > *")].map((el) => ({ name: el.className, box: el.getBoundingClientRect() }));
+      const apart = (a: DOMRect, b: DOMRect) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+      const overlaps = kids.flatMap((a, i) => kids.slice(i + 1).filter((b) => !apart(a.box, b.box)).map((b) => `${a.name} / ${b.name}`));
+      const home = document.querySelector(".sidebar .home")!;
+      const line = parseFloat(getComputedStyle(home).lineHeight) || 18;
+      return {
+        overlaps,
+        statusInside: document.querySelector(".sidebar .status")!.getBoundingClientRect().bottom <= window.innerHeight + 0.5,
+        homeOneLine: home.getBoundingClientRect().height <= Math.max(line * 1.6, 40),
+      };
+    });
+    expect(found.overlaps).toEqual([]);
+    expect(found.statusInside).toBe(true);
+    expect(found.homeOneLine).toBe(true);
+  });
+}

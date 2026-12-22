@@ -102,6 +102,7 @@ impl GameRecord {
             website: self.website,
             link: self.link.clone(),
             finished: self.finished,
+            live: false,
         }
     }
 

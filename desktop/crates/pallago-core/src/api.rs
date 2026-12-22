@@ -1084,6 +1084,8 @@ pub struct SavedGame {
     /// The archipelago.gg link of a game pallago set up there; null before it opens there, and for
     /// every other run.
     pub link: Option<String>,
+    /// The tracker is connected (or reconnecting) to this run now. Never stored.
+    pub live: bool,
 }
 
 // friends:
@@ -1162,6 +1164,8 @@ pub struct StartStepView {
 pub enum StartAsk {
     /// Another game runs on this computer (or waits on the Host screen): stop it and go on?
     Replace { message: String },
+    /// The tracker is connected to another game: leave it and go on?
+    Leave { message: String },
     /// Setting the PC game up changes its folder: allow this plan?
     Allow { plan: RecipePlan },
     // rom-onboarding:
