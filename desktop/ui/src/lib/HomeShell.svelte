@@ -141,6 +141,9 @@
   @media (max-width: 900px) {
     .sep { display: none; }
     .live { padding: 6px 8px; }   /* 10px left the name at 47px at 860; 8px gives it 51px */
+    /* With Advanced floating in the header too, wide Linux and Windows fonts need more room than that. */
+    :global(.no-title-bar) .pages button { padding-inline: 10px; }
+    :global(.no-title-bar) .invited :global(svg) { display: none; }
   }
   .live:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .live-dot { flex: none; box-sizing: border-box; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
