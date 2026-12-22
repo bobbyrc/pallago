@@ -927,6 +927,8 @@ export interface SavedGame {
   finished: boolean;
   /** The archipelago.gg link of a game pallago set up there; null before it opens there, and for every other run. */
   link: string | null;
+  /** The tracker is connected (or reconnecting) to this run now. Never stored. */
+  live: boolean;
 }
 
 export type StartStep = "shuffle" | "room" | "setUp" | "launch";
@@ -951,7 +953,7 @@ export interface StartStepView {
 
 /** A question the start waits on; `gameAnswer` answers it. */
 // rom-onboarding: installRetroArch asks before pallago downloads RetroArch for a ROM game; size is in bytes.
-export type StartAsk = { kind: "replace"; message: string } | { kind: "allow"; plan: RecipePlan }
+export type StartAsk = { kind: "replace"; message: string } | { kind: "allow"; plan: RecipePlan } | { kind: "leave"; message: string }
   | { kind: "installRetroArch"; version: string; size: number; folder: string }
   // snes-sni: installSni asks before pallago downloads SNI for an SNES game; retroarch is set when RetroArch is missing too, so one question covers both. Sizes in bytes.
   | { kind: "installSni"; version: string; size: number; folder: string; retroarch: { version: string; size: number; folder: string } | null };

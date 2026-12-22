@@ -1,10 +1,10 @@
 // The Runs page and the first screen's header at the smallest window sizes: nothing spills sideways, no action or switch
 // label wraps, and the header's buttons keep apart when the title bar is off (Windows and Linux).
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 for (const [width, height] of [[860, 560], [900, 588]]) {
   for (const appearance of ["light", "dark"] as const) {
-    for (const scenario of ["runsAll", "runsLong", "runsMany"]) {
+    for (const scenario of ["runsAll", "runsLong", "runsMany", "runsLive", "runsLiveLong"]) {
       for (const details of [false, true]) {
         const name = `${scenario} fits at ${width}x${height} (${appearance}${details ? ", details open" : ""})`;
         test(name, async ({ page }) => {
@@ -85,6 +85,81 @@ test("with no title bar, Advanced, the search, ROM folders and I was invited sta
   for (let i = 0; i < boxes.length; i++) {
     for (let j = i + 1; j < boxes.length; j++) expect(apart(boxes[i]!, boxes[j]!)).toBe(true);
   }
+});
+
+// The header at the smallest window with a live connection: each control stays in the window and apart from the others,
+// the live button's text is not cut, and nothing spills sideways.
+async function headerFits(page: Page, controls: Locator[]) {
+  const boxes = await Promise.all(controls.map((c) => c.boundingBox()));
+  for (const box of boxes) expect(box).not.toBeNull();
+  for (const box of boxes) {
+    expect(box!.x >= 0 && box!.y >= 0 && box!.x + box!.width <= 860 && box!.y + box!.height <= 560).toBe(true);
+  }
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) expect(apart(boxes[i]!, boxes[j]!)).toBe(true);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  const live = page.locator("header .live");
+  const name = await live.locator(".live-name").boundingBox();
+  expect(name!.width).toBeGreaterThanOrEqual(40);
+  expect(await live.locator(".live-act").evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  expect(await live.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  expect(await live.locator(".live-act").evaluate((el) => el.getBoundingClientRect().height)).toBeLessThan(30);
+}
+
+for (const titleBar of ["on", "off"] as const) {
+  const bar = titleBar === "off" ? "&titleBar=off" : "";
+  test(`on Games, the live button, search, ROM folders, I was invited and the switch fit at 860x560 (title bar ${titleBar})`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 860, height: 560 });
+    await page.goto(`/?screen=games&scenario=runsLiveLong${bar}&delay=20`);
+    await expect(page.getByRole("heading", { name: "Your games" })).toBeVisible();
+    const controls = [
+      page.locator("header .live"),
+      page.getByRole("searchbox", { name: "Search games" }),
+      page.getByRole("button", { name: /ROM folders/ }),
+      page.getByRole("button", { name: "I was invited" }),
+      page.getByRole("button", { name: "Runs", exact: true }),
+      page.getByRole("button", { name: "Games", exact: true }),
+    ];
+    if (titleBar === "off") controls.push(page.getByRole("button", { name: "Advanced" }));
+    await headerFits(page, controls);
+  });
+
+  test(`on Runs, the live button, the switch and I was invited fit at 860x560 (title bar ${titleBar})`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 860, height: 560 });
+    await page.goto(`/?screen=runs&scenario=runsUnsaved${bar}&delay=20`);
+    await expect(page.locator("header .live")).toBeVisible();
+    const controls = [
+      page.locator("header .live"),
+      page.getByRole("button", { name: "Runs", exact: true }),
+      page.getByRole("button", { name: "Games", exact: true }),
+      page.getByRole("button", { name: "I was invited" }),
+    ];
+    if (titleBar === "off") controls.push(page.getByRole("button", { name: "Advanced" }));
+    await headerFits(page, controls);
+  });
+}
+
+test("on Runs with a live connection, the header button shows only when its row is off screen", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/?screen=runs&scenario=runsLive&delay=20");
+  await expect(page.locator(".run").first()).toBeVisible();
+  await expect(page.locator("header .live")).toHaveCount(0);
+  await page.getByText("Finished 1", { exact: true }).click();
+  await expect(page.locator("header .live")).toBeVisible();
+  await page.getByText("Active 6", { exact: true }).click();
+  await expect(page.locator("header .live")).toHaveCount(0);
+});
+
+test("on Runs with a live connection, its row is first with the session's counts", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/?screen=runs&scenario=runsLive&delay=20");
+  const first = page.locator(".run").first();
+  await expect(first).toHaveAttribute("data-run", "r1");
+  const { doneCount, totalCount } = await page.evaluate(() => (globalThis as any).pallagoFake.session);
+  await expect(first).toContainText(`${doneCount} of ${totalCount}`);
 });
 
 // The press-and-drag tests: a row's progress bar and the Delete link, at the smallest window.

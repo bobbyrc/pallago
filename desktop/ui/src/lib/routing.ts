@@ -44,19 +44,40 @@ export type Section = "tracker" | "items" | "hints" | "chat";
 
 export const inRoom = (status: ConnectionStatus) => status.kind === "connected" || status.kind === "reconnecting";
 
-/** An open destination first; otherwise the tracker while in a room, and Home the rest of the time. */
-export function screenFor(destination: Destination | null, status: ConnectionStatus): "destination" | "tracker" | "home" {
+/** An open destination first; then the tracker while in a room the player has not left for a page; Home the rest of the time. */
+export function screenFor(destination: Destination | null, status: ConnectionStatus, away: boolean): "destination" | "tracker" | "home" {
   if (destination) return "destination";
-  return inRoom(status) ? "tracker" : "home";
+  return inRoom(status) && !away ? "tracker" : "home";
 }
 
-/** A destination that joins a room (Join, Host, Play) closes once the connection is made, so the tracker shows. */
-export function afterStatusChange(destination: Destination | null, before: ConnectionStatus, after: ConnectionStatus) {
+/** Where the player is: an open destination, the first screen's page, and whether they left the tracker while connected. */
+export interface Where { destination: Destination | null; page: HomePage | null; away: boolean }
+
+/**
+ * A destination that joins a room (Join, Host, Play) closes once the connection is made, so the tracker shows.
+ * Leaving the room from the tracker lands on Runs, where the run just played is.
+ */
+export function afterStatusChange(where: Where, before: ConnectionStatus, after: ConnectionStatus): Where {
+  const { destination, page, away } = where;
   const joined = after.kind === "connected" && before.kind !== "connected" && before.kind !== "reconnecting";
   // flows: the Play step stays open while its game finishes starting; "Open the tracker" leaves it.
-  return joined && destination && destination.kind !== "playerFile" && destination.kind !== "starting" && destination.kind !== "inviting" ? null : destination;
+  if (joined) {
+    const closes = destination && destination.kind !== "playerFile" && destination.kind !== "starting" && destination.kind !== "inviting";
+    return { destination: closes ? null : destination, page, away: false };
+  }
+  if (inRoom(before) && !inRoom(after) && screenFor(destination, before, away) === "tracker") return { ...where, page: "runs" };
+  return where;
 }
+
+/** The open chat marks its lines seen; a message that arrives while the player is on another page is not seen. */
+export const chatOnScreen = (screen: ReturnType<typeof screenFor>, section: Section) => screen === "tracker" && section === "chat";
 
 // twitch-screen:
 /** A screen opened over the tracker goes back to it, so its back control says Back there and Home elsewhere. */
-export const backLabel = (status: ConnectionStatus) => (inRoom(status) ? "Back" : "Home");
+export const backLabel = (status: ConnectionStatus, away: boolean) => (inRoom(status) && !away ? "Back" : "Home");
+
+/** What to do when RetroArch has just closed: Play comes back only over a tracker the player has not left. */
+export function onRetroarchClosed(destination: Destination | null, away: boolean): "open" | "remember" | "nothing" {
+  if (away) return "remember";
+  return destination ? "nothing" : "open";
+}

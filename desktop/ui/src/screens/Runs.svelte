@@ -12,12 +12,17 @@
   import Segmented from "../lib/Segmented.svelte";
   import Spinner from "../lib/Spinner.svelte";
   import type { HomePage } from "../lib/routing";
-  import { actionOf, metaOf, pillOf } from "../lib/runs";
+  import { type Live, actionOf, metaOf, pillOf, withLive } from "../lib/runs";
 
   // runs is null until the first list arrives; App keeps the last good list, so a return to this page shows it at once.
-  let { backend, shell, runs = $bindable(null), onOpen, onPage, onInvited, onPatch, onWorld, onHostFile }: {
+  // failed and onRefresh come from App, which does the reading.
+  let { backend, shell, runs = $bindable(null), failed, onRefresh, live, onTracker, onDisconnect, onOpen, onPage, onInvited, onPatch, onWorld, onHostFile }: {
     backend: Backend; shell: Shell;
     runs: SavedGame[] | null;
+    failed: boolean;
+    onRefresh: () => Promise<void> | void;
+    live: Live | null;                  // the live connection: its row shows Open tracker
+    onTracker: () => void; onDisconnect: () => void;
     onOpen: (id: string) => void;       // the row's action: App decides Inviting or Starting
     onPage: (page: HomePage) => void; onInvited: () => void; onPatch: (path: string) => void;
     onWorld: (path: string) => void; onHostFile: (path: string) => void;
@@ -25,34 +30,23 @@
 
   const load = artLoader((game) => backend.libraryArt(game));
 
-  // A failed read keeps the last good list; only the newest read counts.
-  let failed = $state(false);
-  let reads = 0;
-  async function refresh() {
-    const mine = ++reads;
-    try {
-      const list = await backend.games();
-      if (mine !== reads) return;
-      runs = list;
-      failed = false;
-    } catch {
-      if (mine === reads) failed = true;
-    }
-  }
   onMount(() => {
-    void refresh();
-    return backend.onEvent((e) => { if (e.kind === "start") void refresh(); });
+    void onRefresh();
+    return backend.onEvent((e) => { if (e.kind === "start") void onRefresh(); });
   });
 
-  const activeRuns = $derived(runs?.filter((g) => !g.finished) ?? []);
-  const finishedRuns = $derived(runs?.filter((g) => g.finished) ?? []);
+  const all = $derived(runs ? withLive(runs, live) : null);
+  const activeRuns = $derived(all?.filter((g) => !g.finished) ?? []);
+  const finishedRuns = $derived(all?.filter((g) => g.finished) ?? []);
   let tab = $state<"active" | "finished">("active");
   // Nothing finished means no tabs: the active list shows whatever tab was picked before.
   const shown = $derived(tab === "finished" && finishedRuns.length > 0 ? finishedRuns : activeRuns);
+  // The header button stands in for the live row only when that row is not on screen.
+  const headerLive = $derived(live && !(live.run && shown.some((g) => g.id === live.run?.id)) ? live : null);
 
   // The drawer shows one run, looked up again by id so it stays fresh; closing puts focus back on its row.
   let openedId = $state<string | null>(null);
-  const opened = $derived(runs?.find((g) => g.id === openedId) ?? null);
+  const opened = $derived(all?.find((g) => g.id === openedId) ?? null);
   let pageEl = $state<HTMLElement>();
   const openerOf = (id: string) => pageEl?.querySelector<HTMLElement>(`[data-run="${id}"] .open`) ?? null;
   function close() {
@@ -62,37 +56,38 @@
   }
   $effect(() => { if (openedId !== null && !opened) close(); });
 
-  // A deleted run leaves the list at once; focus goes to the next row shown, else the previous, else the fresh button.
+  // A deleted run leaves the list at once and reads again. Focus moves only when its drawer is still the one open.
   function deleted(g: SavedGame) {
     const list = shown;
     const i = list.findIndex((x) => x.id === g.id);
     const next = list[i + 1] ?? list[i - 1];
     runs = runs?.filter((x) => x.id !== g.id) ?? null;
+    void onRefresh();
+    if (openedId !== g.id) return;
     openedId = null;
-    void refresh();
     void tick().then(() => (next ? openerOf(next.id) : pageEl?.querySelector<HTMLElement>(".fresh"))?.focus());
   }
   // A rename also reads again, so an older read still in flight cannot bring back the old title.
-  const renamed = (r: SavedGame) => { runs = runs?.map((x) => (x.id === r.id ? r : x)) ?? null; renameError = ""; void refresh(); };
-  // A rename that fails after its drawer closed has no field to show it, so the page does.
-  let renameError = $state("");
-  const renameFailed = (id: string, message: string) => { if (openedId !== id) renameError = message; };
-  function openRun(id: string) { openedId = id; renameError = ""; }
+  const renamed = (r: SavedGame) => { runs = runs?.map((x) => (x.id === r.id ? r : x)) ?? null; lateError = ""; void onRefresh(); };
+  // A rename or delete that fails after its drawer closed has no field to show it, so the page does.
+  let lateError = $state("");
+  const lateFailed = (id: string, message: string) => { if (openedId !== id) lateError = message; };
+  function openRun(id: string) { openedId = id; lateError = ""; }
 </script>
 
-<HomeShell page="runs" label="Your runs" {backend} {shell} {onPage} {onInvited} {onPatch} {onWorld} {onHostFile}>
+<HomeShell page="runs" label="Your runs" {backend} {shell} {onPage} {onInvited} {onPatch} {onWorld} {onHostFile} live={headerLive} {onTracker}>
   {#snippet children(notes)}
     <div class="body">
       <div class="page" bind:this={pageEl}>
         {@render notes()}
-        {#if renameError}<p class="hint small" role="alert">{renameError}</p>{/if}
+        {#if lateError}<p class="hint small" role="alert">{lateError}</p>{/if}
         {#if runs === null && !failed}
           <p class="muted" aria-live="polite"><Spinner label="Loading" /> Getting your runs…</p>
         {:else}
           {#if failed}
             <div class="banner">
               <p class="hint" role="alert">{runs === null ? "pallago couldn't read your runs." : "pallago couldn't refresh your runs, so this list may be out of date."}</p>
-              <button class="second retry" onclick={refresh}>Try again</button>
+              <button class="second retry" onclick={() => onRefresh()}>Try again</button>
             </div>
           {/if}
           {#if runs && runs.length === 0}
@@ -115,17 +110,18 @@
             {:else}
               <ul class="runs" role="list">
                 {#each shown as g (g.id)}
-                  {@const action = actionOf(g)}
-                  {@const pill = pillOf(g)}
-                  <li class="run" data-run={g.id}>
+                  {@const playing = live?.run?.id === g.id}
+                  {@const action = actionOf(g, playing)}
+                  {@const pill = pillOf(g, live)}
+                  <li class="run" class:is-live={playing} data-run={g.id}>
                     <button class="open" aria-label="Details for {g.title}" aria-describedby="run-meta-{g.id}" onclick={() => openRun(g.id)}></button>
                     <span class="mini"><CoverArt name={g.game} platform="other" {load} /></span>
                     <span class="text">
                       <span class="title-line">
                         <b class="title">{g.title}</b>
-                        {#if pill}<Pill text={pill.text} icon={pill.icon} />{/if}
+                        {#if pill}<Pill text={pill.text} icon={pill.icon} style={pill.style} dot={pill.dot} />{/if}
                       </span>
-                      <span class="meta" id="run-meta-{g.id}">{metaOf(g, Date.now())}</span>
+                      <span class="meta" id="run-meta-{g.id}">{metaOf(g, Date.now(), playing)}</span>
                       {#if g.total > 0}
                         <span class="progress">
                           <span class="bar"><ProgressBar done={g.done} total={g.total} /></span>
@@ -133,7 +129,11 @@
                         </span>
                       {/if}
                     </span>
-                    <button class="second act" aria-label={action.name} onclick={() => onOpen(g.id)}>{action.text}</button>
+                    {#if playing && !g.starting}
+                      <button class="accent-button act" aria-label={action.name} onclick={onTracker}>{action.text}</button>
+                    {:else}
+                      <button class="second act" aria-label={action.name} onclick={() => onOpen(g.id)}>{action.text}</button>
+                    {/if}
                   </li>
                 {/each}
               </ul>
@@ -145,8 +145,12 @@
     {#if opened}
       {@const run = opened}
       <GameDrawer label={run.title} onclose={close}>
-        <RunDetails {backend} {shell} {run} {load} onopen={() => onOpen(run.id)} onrenamed={renamed}
-            onrenamefailed={(m) => renameFailed(run.id, m)} ondeleted={() => deleted(run)} />
+        <!-- Keyed by run: a drawer switched to another run must not keep the old run's pending rename, delete or callbacks. -->
+        {#key run.id}
+          <RunDetails {backend} {shell} {run} {load} live={live?.run?.id === run.id ? live : null} onopen={() => onOpen(run.id)} onrenamed={renamed}
+              onrenamefailed={lateFailed} ondeleted={deleted} ontracker={onTracker} ondisconnect={onDisconnect}
+              ondeletefailed={lateFailed} />
+        {/key}
       </GameDrawer>
     {/if}
   {/snippet}
@@ -177,7 +181,7 @@
     padding: 10px 14px 10px 10px; background: var(--panel); border: 1px solid var(--separator); border-radius: 12px;
     box-shadow: var(--shadow-rest); transition: border-color var(--dur-base) var(--ease-out);
   }
-  .run:hover { border-color: var(--accent); }
+  .run:hover, .run.is-live { border-color: var(--accent); }
   /* Covers the row so a click anywhere opens its details; the action button sits above it. */
   .open { position: absolute; inset: 0; border: 0; border-radius: 12px; padding: 0; background: none; cursor: pointer; }
   .text { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }

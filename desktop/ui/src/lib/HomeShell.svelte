@@ -9,14 +9,17 @@
   import mark from "../assets/mark.png";
   import Icon from "./Icon.svelte";
   import type { HomePage } from "./routing";
+  import type { Live } from "./runs";
 
   // The first screen's frame: the two pages (Runs and Games) share its header and its file drops.
-  let { backend, shell, page, label, onPage, onInvited, onPatch, onWorld, onHostFile, tools, children }: {
+  let { backend, shell, page, label, onPage, onInvited, onPatch, onWorld, onHostFile, live, onTracker, tools, children }: {
     backend: Backend; shell: Shell;
     page: HomePage;
     label: string;                      // the hidden h1 and the region's name
     onPage: (page: HomePage) => void;
     onInvited: () => void;              // "I was invited"
+    live: Live | null;                  // the live connection's button; null shows none
+    onTracker: () => void;              // back to the tracker for the live connection
     onPatch: (path: string) => void;    // a patch file dropped on the screen
     onWorld: (path: string) => void;    // an .apworld dropped on the screen
     onHostFile: (path: string) => void; // "Host a game with this" for a dropped .yaml
@@ -84,6 +87,14 @@
       <button class="rounded" aria-current={page === "games" ? "page" : undefined} onclick={() => onPage("games")}>Games</button>
     </nav>
     <span class="spacer"></span>
+    {#if live}
+      <button class="live" onclick={onTracker} title={live.name}>
+        <span class="live-dot" class:ring={live.reconnecting} aria-hidden="true"></span>
+        <span class="live-name">{live.name}</span>
+        <span class="live-act"><span class="sep" aria-hidden="true">· </span>Open tracker</span>
+        {#if live.reconnecting}<span class="sr-only">, reconnecting</span>{/if}
+      </button>
+    {/if}
     {@render tools?.()}
     <!-- library-home: -->
     <button class="invited" onclick={onInvited}><Icon name="envelope" size={14} /> I was invited</button>
@@ -117,6 +128,28 @@
   }
   .invited:hover { border-color: var(--accent); }
   .invited:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .live {
+    /* shrink 0.001: the search gives way first; the name only shrinks once the search is at its minimum. */
+    flex: 0 0.001 auto; min-width: 0; max-width: 300px; display: inline-flex; align-items: center; gap: 6px;
+    font-size: 12.5px; font-weight: 600; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--accent);
+    background: var(--panel); color: var(--text); cursor: pointer; white-space: nowrap; position: relative;
+  }
+  .live:hover { background: color-mix(in srgb, var(--accent) 8%, var(--panel)); }
+  /* Room for the name: the button's own margins take back the gaps around it, so the logo and the Runs and Games switch stay put. */
+  .spacer:has(+ .live) { margin-left: -12px; }
+  .live ~ :global(*) { margin-left: -4px; }
+  @media (max-width: 900px) {
+    .sep { display: none; }
+    .live { padding: 6px 8px; }   /* 10px left the name at 47px at 860; 8px gives it 51px */
+    /* With Advanced floating in the header too, wide Linux and Windows fonts need more room than that. */
+    :global(.no-title-bar) .pages button { padding-inline: 10px; }
+    :global(.no-title-bar) .invited :global(svg) { display: none; }
+  }
+  .live:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .live-dot { flex: none; box-sizing: border-box; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+  .live-dot.ring { background: transparent; border: 2px solid var(--amber); }
+  .live-name { min-width: 40px; overflow: hidden; text-overflow: ellipsis; }
+  .live-act { flex: none; color: var(--accent-text); }
   .library.targeted { outline: 2px dashed var(--accent); outline-offset: -6px; }
   .note-panel { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
   .row { display: flex; align-items: center; gap: 10px; }

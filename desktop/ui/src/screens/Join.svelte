@@ -19,6 +19,7 @@
   let name = $state("");
   let password = $state("");   // never persisted
   let error = $state("");
+  let joining = $state(false);   // true while a join this screen sent is in flight or connected
 
   const connecting = $derived(status.kind === "connecting");
   const trimmedName = $derived(name.trim());
@@ -27,7 +28,7 @@
 
   // Only a new refusal replaces the message, not every session snapshot.
   const refusal = $derived(status.kind === "refused" ? status.message : "");
-  $effect(() => { if (refusal) error = refusal; });
+  $effect(() => { if (refusal) { error = refusal; joining = false; } });
   // polish-setup: a new error shakes the form that failed, once.
   let form = $state<HTMLFormElement>();
   $effect(() => { if (error) shake(untrack(() => form)); });
@@ -63,11 +64,12 @@
   async function join() {
     if (!canJoin || step.kind !== "name") return;
     error = "";
-    try { await backend.join(step.target, trimmedName, password === "" ? null : password); }
+    try { await backend.join(step.target, trimmedName, password === "" ? null : password); joining = true; }
     catch (e) { error = (e as Error).message; }
   }
 
-  function home() { backend.disconnect(); onDone(); }
+  // Home must not hang up the game the player is connected to: only a join this screen sent is ours to drop.
+  function home() { if (joining) backend.disconnect(); onDone(); }
 </script>
 
 <div class="center">
@@ -116,7 +118,7 @@
           <button class="accent-button" type="submit" disabled={!canJoin}>Join</button>
           {#if connecting}
             <Spinner label="Joining" />
-            <button type="button" class="plain muted" onclick={() => backend.disconnect()}>Cancel</button>
+            <button type="button" class="plain muted" onclick={() => { joining = false; backend.disconnect(); }}>Cancel</button>
           {:else}
             <button type="button" class="plain muted" onclick={() => { step = { kind: "link" }; error = ""; }}>Back</button>
           {/if}

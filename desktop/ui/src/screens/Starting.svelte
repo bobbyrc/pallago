@@ -318,6 +318,14 @@
           <button class="plain small muted" onclick={() => answer(false)}>Not now</button>
         </div>
       </div>
+    {:else if ask.kind === "leave"}
+      <div class="ask" role="group" aria-label={ask.message}>
+        <b>{ask.message}</b>
+        <div class="row">
+          <button class="accent-button" onclick={() => answer(true)}>Leave and start</button>
+          <button class="plain small muted" onclick={() => answer(false)}>Stay</button>
+        </div>
+      </div>
     {:else if ask.kind === "allow"}
       {@const plan = ask.plan}
       <div class="ask" role="group" aria-label="pallago needs to add files to your {game} folder.">

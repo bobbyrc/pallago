@@ -4,16 +4,18 @@
 use super::{App, Inner, lock};
 use crate::api::RecentRoom;
 use crate::api::{
-    self, Backend, ConnectionStatus, Event, HostPhase, HostView, RecipeGame, RecipeLeft,
-    RecipePlan, RecipeProgress, RecipeRemoval, RecipeRow, RecipeRowKind, RecipeRunView,
-    RecipeStatus, RecipeView,
+    self, ConnectionStatus, Event, HostPhase, HostView, RecipeGame, RecipeLeft, RecipePlan,
+    RecipeProgress, RecipeRemoval, RecipeRow, RecipeRowKind, RecipeRunView, RecipeStatus,
+    RecipeView,
 };
 use crate::recipe::{self, Recipe, RecipeError, world_matches};
 use crate::recipe_setup::{self, Folders, Loader, Room};
+use crate::room_link::{JoinTarget, parse_join_target};
 use crate::session::session_view;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::Ordering::SeqCst;
 
 /// What the screens see change while recipes work.
 #[derive(Default)]
@@ -661,14 +663,16 @@ impl App {
             if !(check.complete && check.mod_ready) {
                 return Err("Set the game up first.".into());
             }
-            // A room link becomes the host:port the game needs.
-            let room_address = if address.contains("://") {
-                inner.look_up_room(address.clone()).await?.address
-            } else {
-                address.clone()
+            // A room link becomes the host:port the game needs; the link is what is remembered.
+            let (target, address) = match parse_join_target(&address) {
+                Some(JoinTarget::Link(_)) => {
+                    let found = inner.look_up_room(address).await?;
+                    (found.target, found.address)
+                }
+                _ => (address.clone(), address),
             };
             let room = Room {
-                address: room_address,
+                address: address.clone(),
                 slot: slot.clone(),
                 password: password.clone(),
             };
@@ -689,7 +693,16 @@ impl App {
             let password = (!password.is_empty()).then_some(password);
             // flows: a tracker already in this room as this slot keeps its connection.
             if !super::in_room_as(&inner.store, &address, &slot) {
-                self.join(address, slot, password).await;
+                // As in `join`: a new join starts the tracker's filter over.
+                *lock(&inner.filter) = None;
+                let mine = inner.join_generation.fetch_add(1, SeqCst) + 1;
+                let inner = inner.clone();
+                tokio::spawn(async move {
+                    // Disconnect or a newer join came first: this one is over.
+                    if inner.join_generation.load(SeqCst) == mine {
+                        inner.join_resolved(address, target, slot, password).await;
+                    }
+                });
             }
             Ok(())
         })

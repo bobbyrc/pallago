@@ -662,6 +662,48 @@ export const states: State[] = [
       await last.scrollIntoViewIfNeeded();
       await expect(last).toBeInViewport();
     } },
+  // runs-live: a live connection the Runs and Games pages show, and the question asked before a join or a start leaves it.
+  { name: "runs-live", query: "screen=runs&scenario=runsLive",
+    reach: (p) => expect(p.getByText("Connected", { exact: true })).toBeVisible() },
+  { name: "runs-reconnecting", query: "screen=runs&scenario=runsReconnecting",
+    reach: (p) => expect(p.getByText("Reconnecting…", { exact: true })).toBeVisible() },
+  { name: "runs-live-details", query: "screen=runs&scenario=runsLive",
+    reach: async (p) => { await openDetails(p, "Sleepy Lantern"); await expect(p.getByText("Disconnect before you delete it.")).toBeVisible(); } },
+  { name: "runs-live-long", query: "screen=runs&scenario=runsLiveLong",
+    reach: (p) => expect(p.locator(".run").first()).toBeVisible() },
+  { name: "runs-live-long-details", query: "screen=runs&scenario=runsLiveLong",
+    reach: (p) => openDetails(p, "W".repeat(40)) },
+  { name: "runs-unsaved", query: "screen=runs&scenario=runsUnsaved",
+    reach: (p) => expect(p.getByRole("button", { name: "Pokemon Emerald Open tracker" })).toBeVisible() },
+  { name: "games-live", query: "screen=games&scenario=runsLive",
+    reach: async (p) => {
+      await expect(p.getByRole("button", { name: "Sleepy Lantern Open tracker" })).toBeVisible();
+      await expect(p.getByRole("heading", { name: "Your games" })).toBeVisible();
+    } },
+  { name: "games-live-long", query: "screen=games&scenario=runsLiveLong",
+    reach: (p) => expect(p.getByRole("heading", { name: "Your games" })).toBeVisible() },
+  { name: "games-reconnecting", query: "screen=games&scenario=runsReconnecting",
+    reach: (p) => expect(p.getByRole("button", { name: /^Sleepy Lantern Open tracker\s*, reconnecting$/ })).toBeVisible() },
+  { name: "leave-run", query: "screen=runs&scenario=runsLive",
+    reach: async (p) => {
+      await p.getByRole("button", { name: "Continue Rainy Day Run" }).click();
+      await expect(p.getByRole("button", { name: "Leave and start" })).toBeVisible();
+    } },
+  { name: "leave-join", query: "screen=runs&scenario=runsLive",
+    reach: async (p) => {
+      await p.getByRole("button", { name: "Advanced" }).click();
+      await p.getByRole("menuitem", { name: "Join by address" }).click();
+      await pickJoin(p, "localhost:38281");
+      await p.getByLabel("Your player name").fill("Bridge");
+      await p.getByRole("button", { name: "Join" }).click();
+      await expect(p.getByRole("button", { name: "Leave and join" })).toBeVisible();
+    } },
+  { name: "tracker-run", query: "screen=runs&scenario=runsLive",
+    reach: async (p) => {
+      await p.getByRole("button", { name: "Open tracker for Sleepy Lantern" }).click();
+      await expect(p.getByRole("button", { name: "Runs and games" })).toBeVisible();
+      await expect(p.locator(".sidebar").getByText("Sleepy Lantern", { exact: true })).toBeVisible();
+    } },
 
   // invited:
   { name: "invited-box", query: "screen=invited" },

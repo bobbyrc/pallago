@@ -424,3 +424,52 @@ test("runs: delete a run by keyboard", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Details for Calm River" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Details for Misty Pebble" })).toBeFocused();
 });
+
+// live: the tracker, out to Runs and back with the keyboard, by the live row and then by the header button.
+test("live: back to Runs, the live row opens the tracker", async ({ page }) => {
+  await page.goto("/?screen=runs&scenario=runsLive&delay=20");
+  await tabTo(page, page.getByRole("button", { name: "Open tracker for Sleepy Lantern" }), 60);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Runs and games" })).toBeVisible();
+  await tabTo(page, page.getByRole("button", { name: "Runs and games" }), 60);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Your runs" })).toBeVisible();
+  await tabTo(page, page.getByRole("button", { name: "Runs", exact: true }), 60);
+  await tabTo(page, page.getByRole("button", { name: "Open tracker for Sleepy Lantern" }), 60);
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".sidebar .pair-tracker")).toBeFocused();
+});
+
+test("live: back to Games, the header button opens the tracker", async ({ page }) => {
+  await page.goto("/?screen=games&scenario=runsLive&delay=20");
+  await tabTo(page, page.locator("header .live"), 60);
+  await page.keyboard.press("Enter");
+  // The tracker's Runs and games returns to the page the player left, which is Games here.
+  await tabTo(page, page.getByRole("button", { name: "Runs and games" }), 60);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Your games" })).toBeVisible();
+  await tabTo(page, page.locator("header .live"), 60);
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".sidebar .pair-tracker")).toBeFocused();
+});
+
+// live: a join that would leave the connection asks first; Escape answers Stay, so the join form stays and nothing changes.
+test("live: Escape on the leave question keeps the connection and the join form", async ({ page }) => {
+  await page.goto("/?screen=runs&scenario=runsLive&delay=20");
+  await openAdvanced(page, "Join by address");
+  await expect(page.getByLabel("Room link")).toBeFocused();
+  await page.keyboard.type("localhost:38281");
+  await page.keyboard.press("Enter");
+  await page.getByLabel("Your player name").fill("Bridge");
+  await tabTo(page, page.getByRole("button", { name: "Join" }));
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Stay" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(page.getByLabel("Your player name")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Join" })).toBeVisible();
+  const session = await page.evaluate(() => (globalThis as any).pallagoFake.session);
+  expect(session.status.kind).toBe("connected");
+  expect(session.slotName).toBe("Robin");
+});

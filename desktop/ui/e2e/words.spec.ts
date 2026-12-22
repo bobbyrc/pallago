@@ -133,7 +133,7 @@ test("Pokemon Emerald, picked to done, says no machinery words", async ({ page }
 
 // invited: every state of "I was invited", the file for a friend, and a joined game on Runs.
 // runs: every state of the Runs page.
-for (const state of states.filter((s) => /^(invited|no-link|continue-gone|runs)/.test(s.name))) {
+for (const state of states.filter((s) => /^(invited|no-link|continue-gone|runs|games-live|games-reconnecting|leave-run)/.test(s.name))) {
   test(`${state.name} says no machinery words`, async ({ page }) => {
     await open(page, state.query);
     await state.reach?.(page);

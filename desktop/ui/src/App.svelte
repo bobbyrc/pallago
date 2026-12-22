@@ -3,7 +3,10 @@
   import type { SavedGame, SessionView } from "./lib/api";
   import { inTauri, params, type Connection } from "./lib/backend";
   import { currentOs } from "./lib/os";
-  import { afterStatusChange, inRoom, screenFor, type Destination, type HomePage, type Section } from "./lib/routing";
+  import { afterStatusChange, chatOnScreen, inRoom, onRetroarchClosed, screenFor, type Destination, type HomePage, type Section } from "./lib/routing";
+  import { guardJoins, type Leave } from "./lib/leave";
+  import LeaveQuestion from "./lib/LeaveQuestion.svelte";
+  import { liveOf } from "./lib/runs";
   import Join from "./screens/Join.svelte";
   import PlayerFile from "./screens/PlayerFile.svelte";
   import Host from "./screens/Host.svelte";
@@ -76,21 +79,57 @@
   // svelte-ignore state_referenced_locally
   let page = $state<HomePage | null>(screen === "runs" || screen === "games" ? screen : null);
   let runs = $state<SavedGame[] | null>(null);   // the last good list the Runs page has, kept while a refresh fails
+  let failed = $state(false);                    // the last read of the runs failed
+  let reads = 0;                                 // only the newest read counts, so an older one still in flight cannot win
+  async function refreshRuns() {
+    const mine = ++reads;
+    try {
+      const list = await backend.games();
+      if (mine !== reads) return;
+      runs = list;
+      failed = false;
+    } catch {
+      if (mine !== reads) return;
+      failed = true;
+    }
+    // The first read that counts picks the first page, so an overtaken one cannot choose from an empty list.
+    page ??= runs?.length ? "runs" : "games";
+  }
+  const live = $derived(liveOf(session, runs));
+  // A page opened by hand (screen=runs or games) shows even when the fake starts connected.
+  // svelte-ignore state_referenced_locally
+  let away = $state(screen === "runs" || screen === "games");   // the player left the tracker for a page while connected
+  // The Play screen to come back to when RetroArch closes while the player is away: remembered until they open the tracker.
+  let closedPatch: string | null = null;
+  // A question about leaving the live connection, and the join or start waiting on its answer.
+  let leaving = $state<{ q: Leave; answer: (yes: boolean) => void } | null>(null);
+  function ask(q: Leave): Promise<boolean> {
+    leaving?.answer(false);
+    return new Promise((answer) => { leaving = { q, answer }; });
+  }
+  // Joins and starts made from Join, Host, Play and Recipe ask before they leave the live connection.
+  const joins = guardJoins(backend, () => session, () => live?.name ?? "", ask);
 
   // chat: the middle pane, and the last chat message seen there (lines from players since then count as unread).
   let section = $state<Section>("tracker");
   let seenChat = $state(-1);
 
   function apply(next: SessionView) {
-    if (session) destination = afterStatusChange(destination, session.status, next.status);
-    // Leaving a room lands on Runs, where the run just played is.
-    if (session && inRoom(session.status) && !inRoom(next.status)) page = "runs";
+    const prev = session;
+    if (prev) ({ destination, page, away } = afterStatusChange({ destination, page, away }, prev.status, next.status));
+    // A new connection is not a patch the player closed RetroArch on.
+    if (next.status.kind === "connected" && !(prev && inRoom(prev.status))) closedPatch = null;
     if (!inRoom(next.status)) { section = "tracker"; seenChat = -1; }
     session = next;
+    const changed = prev
+      ? prev.status.kind !== next.status.kind || prev.room !== next.room || prev.slotName !== next.slotName || prev.finished !== next.finished
+      : inRoom(next.status);
+    // Once the room is left, no run is live until the list is read again, so the next connection starts clean.
+    if (changed && !inRoom(next.status)) runs = runs?.map((g) => (g.live ? { ...g, live: false } : g)) ?? null;
+    if (changed) void refreshRuns();
   }
 
   const lastChat = $derived(session?.chat.at(-1)?.id ?? -1);
-  $effect(() => { if (section === "chat") seenChat = lastChat; });
   const unread = $derived(session ? session.chat.filter((m) => m.id > seenChat && m.kind === "Chat").length : 0);
 
   onMount(() => {
@@ -103,15 +142,19 @@
         if (await backend.isWorldFile(path)) { destination = { kind: "community", file: path }; return; }
       }
     });
-    backend.session().then((s) => { session ??= s; });
-    if (page === null) {
-      backend.games().then((g) => { runs ??= g; page ??= g.length > 0 ? "runs" : "games"; }, () => { page ??= "games"; });
-    }
-    // play: when the player closes RetroArch, Play comes back so they can start the game again.
+    // The first answer also reads the runs when a connection is already up, so the header button can name the run.
+    backend.session().then((s) => { if (!session) { session = s; if (inRoom(s.status)) void refreshRuns(); } });
+    if (page === null) void refreshRuns();
+    // play: when the player closes RetroArch, Play comes back so they can start the game again, unless they are away on a page.
     let closed = false;
     const stopPlay = backend.onEvent((e) => {
       if (e.kind !== "play") return;
-      if (e.value.retroarchClosed && !closed && !destination) destination = { kind: "play", path: e.value.patch.path };
+      if (e.value.retroarchClosed && !closed) {
+        const next = onRetroarchClosed(destination, away);
+        if (next === "open") destination = { kind: "play", path: e.value.patch.path };
+        else if (next === "remember") closedPatch = e.value.patch.path;
+      }
+      if (!e.value.retroarchClosed) closedPatch = null;
       closed = e.value.retroarchClosed;
     });
     return () => { stopEvents(); stopFiles(); stopPlay(); };
@@ -120,10 +163,39 @@
   const status = $derived(session?.status ?? { kind: "idle" as const });
   // The game's name in a room, else "pallago"; the address is under Details. The strip shows it, and so does the native window title.
   // flows: while Starting is open, the bar stays "pallago" so the session address does not show there.
-  const title = $derived(inRoom(status) && session?.game && destination?.kind !== "starting" ? session.game : "pallago");
+  const title = $derived(inRoom(status) && !away && session?.game && destination?.kind !== "starting" ? session.game : "pallago");
   $effect(() => { void shell.setWindowTitle(title); });
-  const which = $derived(screenFor(destination, status));
+  const which = $derived(screenFor(destination, status, away));
+  $effect(() => { if (chatOnScreen(which, section)) seenChat = lastChat; });
   const back = () => { destination = null; };
+  // Home from the tracker's Back: the first screen shows, and the tracker stays connected behind it.
+  async function toHome() {
+    away = true;
+    page ??= "runs";
+    await tick();
+    document.querySelector<HTMLElement>(".pages [aria-current='page']")?.focus();
+  }
+  // Header button, row, details and Starting's "Open the tracker": back to the tracker, or to the RetroArch Play screen if it closed.
+  async function openTracker() {
+    away = false;
+    destination = closedPatch ? { kind: "play", path: closedPatch } : null;
+    closedPatch = null;
+    // A run whose game was joined by hand starts with no session event, so the sidebar reads its title here.
+    void refreshRuns();
+    await tick();
+    document.querySelector<HTMLElement>(".sidebar [aria-current='page'], .play .back")?.focus();
+  }
+  // Starting's Done: the run is on Runs, and a connected tracker stays one step away.
+  function leaveStarting() {
+    destination = null;
+    page = "runs";
+    away = inRoom(status);
+  }
+  // A screen opened from the first screen's menu or Starting is not the tracker, so its Home goes to the first screen while connected.
+  function openFrom(d: Destination) {
+    away = inRoom(status);
+    destination = d;
+  }
   // library-home: a run being started or invited to is on the Runs page, so Home shows it there.
   $effect.pre(() => { if (destination?.kind === "starting" || destination?.kind === "inviting") page = "runs"; });
   // The Runs and Games switch moves focus to the page it chose, since the pressed switch is replaced.
@@ -183,36 +255,36 @@
       <span data-tauri-drag-region>{title}</span>
       <!-- flows: the menu for people who know Archipelago. It is not a drag region. -->
       {#if which !== "tracker"}
-        <div class="advanced-slot"><AdvancedMenu {backend} onOpen={(d) => (destination = d)} /></div>
+        <div class="advanced-slot"><AdvancedMenu {backend} onOpen={openFrom} /></div>
       {/if}
     </header>
   {/if}
   <div class="drift" aria-hidden="true"></div>
   <!-- flows: with no title bar (Windows and Linux), the menu floats over Home instead. -->
   {#if !showTitleBar && which === "home"}
-    <div class="advanced-floating"><AdvancedMenu {backend} onOpen={(d) => (destination = d)} /></div>
+    <div class="advanced-floating"><AdvancedMenu {backend} onOpen={openFrom} /></div>
   {/if}
   <main class="content">
     {#key view}
     <div class="view" in:arrive out:leave>
     {#if which === "destination" && destination}
       {#if destination.kind === "join"}
-        <Join {backend} {status} resume={destination.resume} onDone={back} />
+        <Join backend={joins} {status} resume={destination.resume} onDone={back} />
       {:else if destination.kind === "playerFile"}
         <PlayerFile {backend} {shell} onDone={back} />
       {:else if destination.kind === "host"}
-        <Host {backend} {shell} {status} onDone={back} />
+        <Host backend={joins} {shell} {status} onDone={back} />
       {:else if destination.kind === "community"}
         <!-- A new file opened while here asks again. -->
         {#key destination}
           <Community {backend} {shell} file={destination.file} onDone={back} />
         {/key}
       {:else if destination.kind === "overlay"}
-        <Overlay {backend} {shell} onDone={back} backLabel={backLabel(status)} />
+        <Overlay {backend} {shell} onDone={back} backLabel={backLabel(status, away)} />
       <!-- recipes: -->
       {:else if destination.kind === "recipe"}
         <!-- library-home: Recipe's Play by myself picks its own game. -->
-        <Recipe {backend} {shell} id={destination.id} onDone={back}
+        <Recipe backend={joins} {shell} id={destination.id} onDone={back}
           onSolo={async () => { const id = destination?.kind === "recipe" ? destination.id : ""; const r = (await backend.recipes().catch(() => [])).find((x) => x.id === id); if (r) destination = { kind: "solo", pick: { game: r.game, recipe: r.id } }; }} /><!-- runfix-setup: onSolo -->
       <!-- flows: -->
       {:else if destination.kind === "solo"}
@@ -228,8 +300,8 @@
         <PlayAlone {backend} {shell} forFriend onDone={() => (destination = { kind: "invited", file: null })}
           onStarted={() => {}} onLibrary={back} />
       {:else if destination.kind === "starting"}
-        <Starting {backend} {shell} id={destination.id} fromSolo={destination.fromSolo} onDone={back} onTracker={() => (destination = null)} labels={destination.labels}
-          onInvite={(id) => (destination = { kind: "inviting", id })} onRecipe={(r) => (destination = { kind: "recipe", id: r })} /><!-- friends: onInvite --><!-- runfix-flow: onRecipe -->
+        <Starting {backend} {shell} id={destination.id} fromSolo={destination.fromSolo} onDone={leaveStarting} onTracker={openTracker} labels={destination.labels}
+          onInvite={(id) => openFrom({ kind: "inviting", id })} onRecipe={(r) => openFrom({ kind: "recipe", id: r })} /><!-- friends: onInvite --><!-- runfix-flow: onRecipe -->
       <!-- friends: -->
       {:else if destination.kind === "friendsPick"}
         <PlayAlone {backend} {shell} withFriends pick={destination.pick} onDone={back}
@@ -239,14 +311,14 @@
           onStarted={(id) => (destination = { kind: "starting", id, fromSolo: true, labels: FRIENDS_STEPS })} />
       <!-- twitch-screen: -->
       {:else if destination.kind === "twitch"}
-        <Twitch {backend} {shell} onDone={back} backLabel={backLabel(status)} />
+        <Twitch {backend} {shell} onDone={back} backLabel={backLabel(status, away)} />
       {:else}
-        <Play {backend} {shell} path={destination.path} onDone={back} />
+        <Play backend={joins} {shell} path={destination.path} onDone={back} />
       {/if}
     {:else if which === "tracker" && session}
       <div class="tracker-window">
         <Sidebar {session} {section} {unread} onSection={(s) => (section = s)} onDisconnect={() => backend.disconnect()}
-          onOpen={(d) => (destination = d)} />
+          onOpen={(d) => (destination = d)} run={live?.run ?? null} onHome={toHome} />
         {#if section === "items"}
           <Items items={session.items} />
         {:else if section === "hints"}
@@ -261,9 +333,9 @@
     {:else}
       <!-- library-home: the first screen is Runs or Games; the Games drawer starts Play by myself and Play with friends. -->
       {#if page === "runs"}
-        <Runs {backend} {shell} bind:runs {...home} onOpen={openRun} />
+        <Runs {backend} {shell} bind:runs {failed} onRefresh={refreshRuns} {live} onTracker={openTracker} onDisconnect={() => backend.disconnect()} {...home} onOpen={openRun} />
       {:else if page === "games"}
-        <Library {backend} {shell} {...home}
+        <Library {backend} {shell} {live} onTracker={openTracker} {...home}
           onPlay={(path) => (destination = { kind: "play", path })}
           onRecipe={(id) => (destination = { kind: "recipe", id })}
           onSolo={(pick) => (destination = { kind: "solo", pick })}
@@ -274,6 +346,7 @@
     {/key}
   </main>
   <Celebration {backend} />
+  <LeaveQuestion question={leaving?.q ?? null} onanswer={(yes) => { const l = leaving; leaving = null; l?.answer(yes); }} />
 </div>
 
 <style>

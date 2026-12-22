@@ -1,15 +1,19 @@
 <script lang="ts">
-  import type { SessionView } from "../lib/api";
+  import type { SavedGame, SessionView } from "../lib/api";
   import Icon from "../lib/Icon.svelte";
   import Pill from "../lib/Pill.svelte";
   import Tile from "../lib/Tile.svelte";
   import type { Destination, Section } from "../lib/routing";
 
-  let { session, section, unread, onSection, onDisconnect, onOpen }: {
-    session: SessionView; section: Section; unread: number; onSection: (s: Section) => void; onDisconnect: () => void;
+  let { session, run, section, unread, onSection, onDisconnect, onOpen, onHome }: {
+    session: SessionView; run: SavedGame | null; section: Section; unread: number; onSection: (s: Section) => void; onDisconnect: () => void;
     // twitch-screen: opens a stream screen over the tracker.
     onOpen: (d: Destination) => void;
+    onHome: () => void;                 // back to the Runs and games pages, still connected
   } = $props();
+
+  // The live connection's saved run names the game; the second line says which game and slot.
+  const asText = $derived(run ? `${run.game} · as ${session.slotName}` : session.slotName ? `Playing as ${session.slotName}` : "");
 
   const itemCount = $derived(session.items.reduce((n, i) => n + i.count, 0));
   const openHints = $derived(session.hints.filter((h) => !h.found).length);
@@ -26,11 +30,17 @@
 </script>
 
 <nav class="sidebar" aria-label="Game">
+  <button class="plain home" onclick={onHome}><Icon name="chevronLeft" size={12} /> Runs and games</button>
   <div class="game">
     <span class="glow"><Tile size={34} radius={12} /></span>
     <div class="who">
-      <div class="rounded name">{session.game || "Archipelago"}</div>
-      {#if session.slotName}<div class="as">Playing as {session.slotName}</div>{/if}
+      <div class="rounded name" title={run?.title ?? (session.game || "Archipelago")}>{run?.title ?? (session.game || "Archipelago")}</div>
+      {#if run}
+        <!-- The game takes its ellipsis; "as Robin" moves to a line of its own when the two do not fit. -->
+        <div class="as as-run" title={asText}><span class="as-game"><span class="as-name">{run.game}</span><span class="as-sep">{" "}·</span></span> <span class="as-slot">as {session.slotName}</span></div>
+      {:else if asText}
+        <div class="as" title={asText}>{asText}</div>
+      {/if}
     </div>
   </div>
   <div class="sections">
@@ -92,10 +102,22 @@
     animation: drift 14s ease-in-out infinite alternate; pointer-events: none;
   }
   @keyframes drift { to { transform: translate(60px, -90px); } }
+  .home {
+    display: flex; align-items: center; gap: 6px; box-sizing: border-box; width: 100%; height: 32px; margin-bottom: 10px; padding: 0 10px;
+    border: 1px solid var(--status-border); border-radius: 10px; font-size: 12.5px; font-weight: 600; color: var(--sidebar-text);
+    transition: background-color var(--dur-base) var(--ease-out);
+  }
+  .home:hover { background: color-mix(in srgb, var(--sidebar-text) 7%, transparent); }
+  .home:focus-visible { outline: 2px solid var(--sidebar-text); outline-offset: 2px; }
   .game { display: flex; align-items: center; gap: 10px; padding: 0 8px 14px; }
   .who { min-width: 0; }
   /* A long game name takes two lines at most, so the status card always fits at the window's minimum height. */
   .name { font-size: 13px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
+  .as-run { display: flex; flex-wrap: wrap; column-gap: 3px; }
+  .as-game { display: flex; min-width: 0; max-width: 100%; }
+  .as-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .as-sep { flex: none; white-space: pre; }
+  .as-slot { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .as { font-size: 11px; color: var(--sidebar-muted); margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* The game's chip glows slowly: a fixed shadow whose opacity breathes, so only opacity animates. */
   .glow { position: relative; display: inline-flex; flex: none; }
