@@ -1761,6 +1761,7 @@ async fn forget_refuses_ids_pallago_never_makes() {
             friends: None,
             website: false,
             link: None,
+            finished: false,
         })
         .collect();
     games::save(&data.join("games.json"), &records).unwrap();
@@ -2314,6 +2315,143 @@ async fn a_start_saves_the_check_count_the_tracker_joins_with() {
         assert_eq!((listed[0].done, listed[0].total), (1, 3), "joined: {joined}");
         assert_eq!(session.status, ConnectionStatus::Connected);
     }
+}
+
+/// A status change for `slot` in the tracker's team, as the server sends it on SetReply.
+fn status_frame(slot: i64, value: i64) -> String {
+    format!(r#"[{{"cmd":"SetReply","key":"_read_client_status_0_{slot}","value":{value}}}]"#)
+}
+
+/// Checks location 11 in the tracker's room: one more of the three.
+const ONE_CHECK: &str = r#"[{"cmd":"RoomUpdate","checked_locations":[11]}]"#;
+/// Checks locations 11 and 12: every check of the three is done.
+const ALL_CHECKS: &str = r#"[{"cmd":"RoomUpdate","checked_locations":[11,12]}]"#;
+
+/// Polls the saved games on the paused clock until the first one satisfies `done`.
+async fn wait_for_saved(app: &App, done: impl Fn(&crate::api::SavedGame) -> bool) -> crate::api::SavedGame {
+    for _ in 0..2000 {
+        if let Some(game) = app.games().await.into_iter().next()
+            && done(&game)
+        {
+            return game;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the saved game never reached the expected state: {:?}", app.games().await);
+}
+
+/// Polls the session store on the paused clock until `done` holds, so a frame's effect is seen.
+async fn wait_for_store(app: &App, done: impl Fn(&crate::session::SessionState) -> bool) {
+    for _ in 0..2000 {
+        if done(&lock(&app.inner.store)) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the session never reached the expected state");
+}
+
+/// Starts a hosted game whose tracker connects through `transports` in turn, and waits for its
+/// first check to be saved.
+async fn tracked_start(dir: &Path, transports: Vec<Arc<FakeTransport>>) -> Flow {
+    let flow = flow_app_with(dir, Host::works(), Vec::new(), transports);
+    find_recipe(&flow.app, dir).await;
+    flow.app
+        .game_new("Fake Game".into(), Some("fake".into()), "Bridge".into(), Map::new(), None)
+        .await
+        .unwrap();
+    wait_for_start(&flow.app, is_allow).await;
+    wait_for_saved(&flow.app, |g| g.done == 1).await;
+    flow
+}
+
+/// The goal is the player's client status of 30, not every check done; once reached it stays.
+#[tokio::test(start_paused = true)]
+async fn the_goal_marks_the_run_finished_and_it_stays_finished() {
+    let dir = temp_dir("finished-goal");
+    let tracker = FakeTransport::new(&HANDSHAKE, false);
+    let flow = tracked_start(&dir, vec![tracker.clone()]).await;
+    tracker.push(&status_frame(1, 30));
+    let game = wait_for_saved(&flow.app, |g| g.finished).await;
+    assert_eq!((game.done, game.total), (1, 3));
+    tracker.push(&status_frame(1, 20));
+    tracker.push(ONE_CHECK);
+    let game = wait_for_saved(&flow.app, |g| g.done == 2).await;
+    assert!(game.finished);
+}
+
+/// Every check done, without the goal, is not finished.
+#[tokio::test(start_paused = true)]
+async fn every_check_done_without_the_goal_is_not_finished() {
+    let dir = temp_dir("finished-checks-only");
+    let tracker = FakeTransport::new(&HANDSHAKE, false);
+    let flow = tracked_start(&dir, vec![tracker.clone()]).await;
+    tracker.push(ALL_CHECKS);
+    let game = wait_for_saved(&flow.app, |g| g.done == 3).await;
+    assert!(!game.finished);
+}
+
+/// Another player's goal in the same room does not finish this player's run.
+#[tokio::test(start_paused = true)]
+async fn another_players_goal_does_not_finish_the_run() {
+    let dir = temp_dir("finished-other-slot");
+    let tracker = FakeTransport::new(&HANDSHAKE, false);
+    let flow = tracked_start(&dir, vec![tracker.clone()]).await;
+    tracker.push(&status_frame(2, 30));
+    tracker.push(ONE_CHECK);
+    let game = wait_for_saved(&flow.app, |g| g.done == 2).await;
+    assert!(!game.finished);
+}
+
+/// A goal reached in another room, after the tracker moved on, does not finish the saved run.
+#[tokio::test(start_paused = true)]
+async fn a_goal_in_another_room_does_not_finish_the_run() {
+    let dir = temp_dir("finished-other-room");
+    let other = FakeTransport::new(&HANDSHAKE, false);
+    other.push(&status_frame(1, 30));
+    let tracker = FakeTransport::new(&HANDSHAKE, false);
+    let flow = tracked_start(&dir, vec![tracker, other]).await;
+    flow.app.disconnect().await;
+    flow.app.join("archipelago.gg:38999".into(), "Bridge".into(), None).await;
+    wait_for_store(&flow.app, |s| {
+        s.room == "archipelago.gg:38999" && s.client_status.get(&1) == Some(&30)
+    })
+    .await;
+    // A few more ticks for the session change that follows the goal to be handled.
+    for _ in 0..3 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let game = wait_for_saved(&flow.app, |g| g.done == 1).await;
+    assert!(!game.finished);
+}
+
+/// Another player's goal in the same room, after the tracker reconnects as that player, does not
+/// finish the saved run: the run is the one whose name the room gives the slot.
+#[tokio::test(start_paused = true)]
+async fn another_player_in_the_same_room_does_not_finish_the_run() {
+    let dir = temp_dir("finished-other-player");
+    // The same room's Connected packet, for slot 2 named Mara instead of slot 1 named Bridge.
+    let mara = HANDSHAKE[2]
+        .replace("\"slot\":1", "\"slot\":2")
+        .replace("\"alias\":\"Bridge\"", "\"alias\":\"Mara\"")
+        .replace("\"slot_info\":{\"1\"", "\"slot_info\":{\"2\"");
+    let other = FakeTransport::new(&[HANDSHAKE[0], HANDSHAKE[1], &mara], false);
+    other.push(&status_frame(2, 30));
+    let tracker = FakeTransport::new(&HANDSHAKE, false);
+    let flow = tracked_start(&dir, vec![tracker, other]).await;
+    flow.app.disconnect().await;
+    // The address the run was started on: the same room, only another player in it.
+    flow.app.join("127.0.0.1:38281".into(), "Bridge".into(), None).await;
+    wait_for_store(&flow.app, |s| {
+        s.slot_name == "Mara" && s.client_status.get(&2) == Some(&30)
+    })
+    .await;
+    for _ in 0..3 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let game = wait_for_saved(&flow.app, |g| g.done == 1).await;
+    assert_eq!((game.done, game.total), (1, 3));
+    assert!(!game.finished);
 }
 
 /// The game folders on disk, by id.

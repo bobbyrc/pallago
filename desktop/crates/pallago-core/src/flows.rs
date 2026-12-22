@@ -216,8 +216,8 @@ pub(super) struct FlowState {
     answer: Option<oneshot::Sender<bool>>,
     /// The game whose room this computer's host serves.
     hosting: Option<String>,
-    /// done/total last saved, so a session change writes games.json only when they change.
-    progress: Option<(usize, usize)>,
+    /// done, total and goal last saved, so a session change writes games.json only when one changes.
+    progress: Option<(usize, usize, bool)>,
     // invited:
     /// The running start joins a room someone else runs, so it never touches this computer's host.
     joined: bool,
@@ -341,6 +341,7 @@ fn joined_record(
         friends: None,
         website: false,
         link: None,
+        finished: false,
     }
 }
 
@@ -443,7 +444,7 @@ impl Inner {
         }
     }
 
-    /// Keeps the hosted game's checks count current in games.json, once it changes.
+    /// Keeps the hosted game's checks count and goal current in games.json, once one changes.
     pub(super) fn flows_session_changed(&self) {
         let Some((id, room)) = lock(&self.flows).tracking.clone() else {
             return;
@@ -455,14 +456,15 @@ impl Inner {
                 (
                     state.done_count(),
                     state.total_count(),
+                    state.client_status.get(&state.slot) == Some(&crate::overlay::CLIENT_GOAL),
                     state.slot_name.clone(),
                 )
             })
         };
-        let Some((done, total, slot)) = counts else {
+        let Some((done, total, goal, slot)) = counts else {
             return;
         };
-        if lock(&self.flows).progress == Some((done, total)) {
+        if lock(&self.flows).progress == Some((done, total, goal)) {
             return;
         }
         let name = self
@@ -473,10 +475,12 @@ impl Inner {
         if name.as_deref() != Some(slot.as_str()) {
             return;
         }
-        lock(&self.flows).progress = Some((done, total));
+        lock(&self.flows).progress = Some((done, total, goal));
         if let Err(e) = self.edit_game(&id, |g| {
             g.done = done;
             g.total = total;
+            // once finished, always finished
+            g.finished |= goal;
         }) {
             eprintln!("pallago: couldn't save the game's progress: {e}");
         }
@@ -680,6 +684,7 @@ impl App {
             friends,
             website: false,
             link: None,
+            finished: false,
         };
         let saved = record.clone();
         if let Err(e) = self.inner.edit_games(|list| list.push(saved)) {
