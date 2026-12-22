@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import App from "../src/App.svelte";
 import { Fake } from "../src/lib/fake/fake";
 import type { SavedGame } from "../src/lib/api";
-import { actionOf, metaOf, pillOf, runsOn, whoWith } from "../src/lib/runs";
+import { actionOf, foundBy, metaOf, pillOf, runsOn, sortRuns, whoWith, withLive } from "../src/lib/runs";
 import "./jsdom-motion";
 
 const fakes: Fake[] = [];
@@ -289,5 +289,223 @@ describe("the Runs page", () => {
     runs("runsAll");
     await details("Rainy Day Run");
     expect(document.querySelectorAll("button button").length).toBe(0);
+  });
+});
+
+describe("sortRuns and foundBy", () => {
+  const ids = (list: SavedGame[]) => list.map((g) => g.id).join(" ");
+
+  it("Most recent: last played, else made, newest first; ties keep their order", () => {
+    const list = [run({ id: "a", playedMs: 5 }), run({ id: "b", createdMs: 9 }), run({ id: "c", createdMs: 99, playedMs: 1 }), run({ id: "d", playedMs: 5 })];
+    expect(ids(sortRuns(list, "recent"))).toBe("b a d c");
+    expect(ids(list)).toBe("a b c d");   // the list it was given is left alone
+  });
+
+  it("Progress: the largest share first, then the most recent; no counts yet comes last, after 0 done", () => {
+    const list = [
+      run({ id: "none", playedMs: 99 }), run({ id: "zero", total: 10, playedMs: 1 }), run({ id: "half-old", done: 1, total: 2, playedMs: 1 }),
+      run({ id: "all", done: 3, total: 3 }), run({ id: "half-new", done: 50, total: 100, playedMs: 2 }), run({ id: "none-newer", playedMs: 100 }),
+    ];
+    expect(ids(sortRuns(list, "progress"))).toBe("all half-new half-old zero none-newer none");
+  });
+
+  it("Name: ignores case and accents, and puts numbers in number order", () => {
+    const titled = (...titles: string[]) => titles.map((title, i) => run({ id: title, title, playedMs: i }));
+    expect(sortRuns(titled("Run 10", "zebra", "\u00c9clair", "run 2", "Eagle", "apple"), "name").map((g) => g.title))
+      .toEqual(["apple", "Eagle", "\u00c9clair", "run 2", "Run 10", "zebra"]);
+    // The same name but for case and accents is a tie, so the most recent is first.
+    expect(sortRuns(titled("Cafe", "CAF\u00c9", "cafe\u0301"), "name").map((g) => g.playedMs)).toEqual([2, 1, 0]);
+  });
+
+  it("Game: by the game's title, then the most recent; a game not known yet comes last", () => {
+    const list = [run({ id: "?", game: "", playedMs: 99 }), run({ id: "z", game: "Zillion" }), run({ id: "p-old", game: "Pok\u00e9mon", playedMs: 1 }), run({ id: "p-new", game: "pokemon", playedMs: 2 })];
+    expect(ids(sortRuns(list, "game"))).toBe("p-new p-old z ?");
+  });
+
+  it("keeps the live run first in every order", () => {
+    const list = [run({ id: "a", title: "A", game: "A", done: 9, total: 10, playedMs: 9 }), run({ id: "live", title: "Z", game: "" })];
+    const live = { run: list[1], name: "Z", reconnecting: false, done: 0, total: 0 };
+    for (const sort of ["recent", "progress", "name", "game"] as const) expect(ids(withLive(sortRuns(list, sort), live))).toBe("live a");
+  });
+
+  it("finds a run by its title or its game, ignoring case, accents and surrounding spaces", () => {
+    const g = run({ title: "Caf\u00e9 Crew", game: "Pok\u00e9mon Emerald" });
+    for (const q of ["", "  ", "cafe", " CR\u00c9W ", "pokemon", "emerald"]) expect(foundBy(g, q), q).toBe(true);
+    expect(foundBy(g, "zelda")).toBe(false);
+  });
+});
+
+describe("sorting and searching the Runs page", () => {
+  const titles = () => [...document.querySelectorAll(".run b.title")].map((el) => el.textContent);
+  const search = () => screen.findByRole("searchbox", { name: "Search runs" });
+  const type = async (value: string) => fireEvent.input(await search(), { target: { value } });
+  const sortBy = async (value: string) => fireEvent.change(await screen.findByRole("combobox", { name: "Sort" }), { target: { value } });
+  const focused = () => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent;
+
+  it("offers four orders, starts at Most recent, and shares the choice between the tabs", async () => {
+    const fake = runs("runsAll");
+    const menu = await screen.findByRole("combobox", { name: "Sort" }) as HTMLSelectElement;
+    expect([...menu.options].map((o) => o.text)).toEqual(["Most recent", "Progress", "Name", "Game"]);
+    expect(menu.value).toBe("recent");
+    expect(titles()).toEqual(["Sleepy Lantern", "Rainy Day Run", "Lucky Kettle", "Calm River", "Misty Pebble", "Friday Crew"]);
+    await sortBy("name");
+    expect(titles()).toEqual(["Calm River", "Friday Crew", "Lucky Kettle", "Misty Pebble", "Rainy Day Run", "Sleepy Lantern"]);
+    await fireEvent.click(screen.getByRole("radio", { name: "Finished 1" }));
+    expect((screen.getByRole("combobox", { name: "Sort" }) as HTMLSelectElement).value).toBe("name");
+    await waitFor(() => expect(fake.calls.filter((c) => c.method === "setRunsSort").map((c) => c.args)).toEqual([["name"]]));
+  });
+
+  it("opens in the stored order after a restart, with no other order shown first", async () => {
+    const fake = runs("runsAll");
+    await sortBy("progress");
+    await waitFor(async () => expect(await fake.backend.runsSort()).toBe("progress"));
+    cleanup();
+    // The stored order answers after the list does; the rows must wait for it.
+    fake.backend.runsSort = () => new Promise((r) => setTimeout(() => r("progress"), 30));
+    const seen = new Set<string>();
+    const watch = new MutationObserver(() => { if (titles().length) seen.add(titles().join()); });
+    watch.observe(document.body, { childList: true, subtree: true });
+    render(App, { connection: { backend: fake.backend, shell: fake.shell, fake }, screen: "runs" });
+    await button("Continue Rainy Day Run");
+    watch.disconnect();
+    expect([...seen]).toEqual(["Rainy Day Run,Sleepy Lantern,Calm River,Friday Crew,Lucky Kettle,Misty Pebble"]);
+  });
+
+  it("a failed read means Most recent, and a failed save keeps the order for the session and says nothing", async () => {
+    const fake = new Fake({ scenario: "runsAll", delayMs: 0, now: () => 0 });
+    fakes.push(fake);
+    fake.backend.runsSort = () => Promise.reject(new Error("no"));
+    fake.backend.setRunsSort = () => Promise.reject(new Error("disk full"));
+    render(App, { connection: { backend: fake.backend, shell: fake.shell, fake }, screen: "runs" });
+    expect((await screen.findByRole("combobox", { name: "Sort" }) as HTMLSelectElement).value).toBe("recent");
+    await sortBy("name");
+    await fireEvent.click(await button("Games"));
+    await fireEvent.click(await button("Runs"));
+    expect((await screen.findByRole("combobox", { name: "Sort" }) as HTMLSelectElement).value).toBe("name");
+    expect(titles()[0]).toBe("Calm River");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("filters as you type, counts the matches in both tabs, keeps the tabs at 0, and stays while switching", async () => {
+    runs("runsAll");
+    await type("  SUPER ");
+    expect(titles()).toEqual(["Misty Pebble"]);
+    expect(screen.getByRole("radio", { name: "Active 1" })).toBeTruthy();
+    await fireEvent.click(screen.getByRole("radio", { name: "Finished 1" }));
+    expect(titles()).toEqual(["Quiet Harbor"]);
+    expect((await search() as HTMLInputElement).value).toBe("  SUPER ");
+    await type("misty");
+    expect(screen.getByRole("radio", { name: "Finished 0" })).toBeTruthy();
+    expect(screen.getByText("No finished run matches \u201cmisty\u201d.")).toBeTruthy();
+    expect(titles()).toEqual([]);
+  });
+
+  it("says when nothing matches, politely, and Clear search puts focus back in the box", async () => {
+    runs("runsAll");
+    await search();
+    const status = document.querySelector(".page > [role=status]")!;   // there before it has anything to say, so the words are announced
+    expect(status.textContent?.trim()).toBe("");
+    await type(" zelda ");
+    expect(status.textContent?.trim()).toBe("No active run matches \u201czelda\u201d.");
+    await fireEvent.click(await button("Clear search"));
+    expect((await search() as HTMLInputElement).value).toBe("");
+    expect(titles().length).toBe(6);
+    expect(focused()).toBe("Search runs");
+    expect(status.textContent?.trim()).toBe("");
+  });
+
+  it("forgets the search on leaving the page", async () => {
+    runs("runsAll");
+    await type("calm");
+    await fireEvent.click(await button("Games"));
+    await fireEvent.click(await button("Runs"));
+    expect((await search() as HTMLInputElement).value).toBe("");
+  });
+
+  it("hides Search and Sort under two runs, and a search in progress then no longer hides the run left", async () => {
+    runs("runsFail");   // two runs, once the first read has failed
+    await fireEvent.click(await button("Try again"));
+    await type("rainy");
+    await details("Rainy Day Run");
+    await fireEvent.click(await button("Delete run\u2026"));
+    await fireEvent.click(await button("Delete run"));
+    await waitFor(() => expect(screen.queryByRole("searchbox")).toBeNull());
+    expect(screen.queryByRole("combobox", { name: "Sort" })).toBeNull();
+    expect(screen.getByRole("radio", { name: "Finished 1" })).toBeTruthy();
+    await waitFor(() => expect(focused()).toBe("New run"));
+    await fireEvent.click(screen.getByRole("radio", { name: "Finished 1" }));
+    expect(titles()).toEqual(["Quiet Harbor"]);
+  });
+
+  it("closing the details of an only run that finished meanwhile focuses New run, as there is no search box", async () => {
+    const fake = new Fake({ scenario: "runsFinished", delayMs: 0, now: () => 0 });
+    fakes.push(fake);
+    const finish = (finished: boolean) => { const f = fake as unknown as { savedGames: SavedGame[] }; f.savedGames = f.savedGames.map((g) => ({ ...g, finished })); };
+    finish(false);
+    render(App, { connection: { backend: fake.backend, shell: fake.shell, fake }, screen: "runs" });
+    await details("Quiet Harbor");
+    finish(true);
+    await fireEvent.click(await button("Rename"));   // a rename reads the list again
+    const field = await screen.findByRole("textbox", { name: "Name for Quiet Harbor" });
+    await fireEvent.input(field, { target: { value: "Done" } });
+    await fireEvent.keyDown(field, { key: "Enter" });
+    expect(await screen.findByText("Every run here is finished.")).toBeTruthy();
+    await fireEvent.click(await button("Close"));
+    await waitFor(() => expect(focused()).toBe("New run"));
+  });
+
+  it("a hidden live run shows the header's button and leaves focus in the box", async () => {
+    runs("runsLive");
+    const box = await search();
+    box.focus();
+    expect(document.querySelector("header .live")).toBeNull();
+    await type("rainy");
+    expect(titles()).toEqual(["Rainy Day Run"]);
+    expect(document.querySelector("header .live")).toBeTruthy();
+    expect(document.activeElement).toBe(box);
+  });
+
+  const rename = async (from: string, to: string) => {
+    await details(from);
+    await fireEvent.click(await button("Rename"));
+    const field = await screen.findByRole("textbox", { name: `Name for ${from}` });
+    await fireEvent.input(field, { target: { value: to } });
+    await fireEvent.keyDown(field, { key: "Enter" });
+    expect(await screen.findByRole("dialog", { name: to })).toBeTruthy();
+  };
+
+  it("a renamed run moves to its new place, and closing its details focuses its row", async () => {
+    runs("runsAll");
+    await sortBy("name");
+    await rename("Calm River", "Zebra");
+    expect(titles().at(-1)).toBe("Zebra");
+    await fireEvent.click(await button("Close"));
+    await waitFor(() => expect(focused()).toBe("Details for Zebra"));
+  });
+
+  it("details stay open when a rename filters the run out, and closing them focuses the search box", async () => {
+    runs("runsAll");
+    await type("calm");
+    await rename("Calm River", "Zebra");
+    expect(titles()).toEqual([]);
+    await fireEvent.click(await button("Close"));
+    await waitFor(() => expect(focused()).toBe("Search runs"));
+  });
+
+  it("a delete focuses the next row shown, and the search box after the last match", async () => {
+    runs("runsAll");
+    await sortBy("name");
+    await type("r");
+    const [first, second] = titles();
+    const remove = async (title: string) => {
+      await details(title);
+      await fireEvent.click(await button("Delete run\u2026"));
+      await fireEvent.click(await button("Delete run"));
+    };
+    await remove(first!);
+    await waitFor(() => expect(focused()).toBe(`Details for ${second}`));
+    await type("misty");
+    await remove("Misty Pebble");
+    await waitFor(() => expect(focused()).toBe("Search runs"));
   });
 });

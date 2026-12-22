@@ -18,7 +18,7 @@ use pallago_core::api::{RecipeGame, RecipePlan, RecipeRemoval, RecipeView};
 // twitch:
 use pallago_core::api::{PredictionSettings, TwitchQuestion, TwitchView};
 // flows:
-use pallago_core::api::{SavedGame, StartView};
+use pallago_core::api::{RunsSort, SavedGame, StartView};
 use pallago_core::{App, AppOptions};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -548,6 +548,17 @@ async fn games(app: State<'_, App>) -> Result<Vec<SavedGame>, String> {
 }
 
 #[tauri::command]
+async fn runs_sort(app: State<'_, App>) -> Result<RunsSort, String> {
+    Ok(app.runs_sort().await)
+}
+
+#[tauri::command]
+async fn set_runs_sort(app: State<'_, App>, sort: RunsSort) -> Result<(), String> {
+    app.set_runs_sort(sort).await;
+    Ok(())
+}
+
+#[tauri::command]
 async fn game_new(
     app: State<'_, App>,
     game: String,
@@ -852,6 +863,8 @@ fn main() {
             twitch_pause,
             // flows:
             games,
+            runs_sort,
+            set_runs_sort,
             game_new,
             game_start,
             game_answer,

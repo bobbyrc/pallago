@@ -20,7 +20,7 @@ import type {
   // polish-room:
   ItemKind,
   // flows:
-  SavedGame, StartAsk, StartFix, StartStep, StartStepView, StartView, StepState,
+  RunsSort, SavedGame, StartAsk, StartFix, StartStep, StartStepView, StartView, StepState,
   // finished-rom:
   SiteFiles, SiteStep,
 } from "../api";
@@ -73,6 +73,7 @@ export class Fake {
   private twitchView: TwitchView;
   // flows:
   private savedGames: SavedGame[];
+  private runsSort: RunsSort = "recent";
   private gameCount: number;
   private startView: StartView | null = null;
   /** Counts starts; a script whose number is no longer the current one stops. */
@@ -134,7 +135,7 @@ export class Fake {
     this.backend = this.makeBackend();
     this.shell = this.makeShell();
     // runs: a live connection the Runs and Games pages show. runsUnsaved is connected to a game that is not remembered.
-    if (this.scenario === "runsLive" || this.scenario === "runsReconnecting") this.trackRun("r1", "Stardew Valley", "Robin", "127.0.0.1:38281");
+    if (this.scenario === "runsLive" || this.scenario === "runsReconnecting" || this.scenario === "runsBig") this.trackRun("r1", "Stardew Valley", "Robin", "127.0.0.1:38281");
     if (this.scenario === "runsUnsaved") this.connect("Pokemon Emerald", "Bridge");
     if (this.scenario === "runsLiveLong") { const l1 = this.savedGames.find((g) => g.id === "l1")!; this.trackRun("l1", l1.game, l1.name, "archipelago.gg:38281"); }
   }
@@ -890,6 +891,8 @@ export class Fake {
         if (fake.firstTime("runsFail")) throw new Error("pallago couldn't read your runs.");
         return fake.savedGames.map((g) => fake.savedCopy(g)).sort((a, b) => (b.playedMs ?? b.createdMs) - (a.playedMs ?? a.createdMs));
       },
+      async runsSort() { return fake.runsSort; },
+      async setRunsSort(sort) { fake.record("setRunsSort", [sort]); fake.runsSort = sort; },
       async gameNew(game, recipe, name, values, title) {
         fake.record("gameNew", [game, recipe, name, values, title]);
         const problem = playerNameProblem(name);
@@ -2193,6 +2196,11 @@ function initialGames(scenario: string, nowMs: number): SavedGame[] {
     const games = ["Pokemon Emerald", "A Link to the Past", "Super Metroid", "Zillion"];
     return Array.from({ length: 40 }, (_, i) => run({ id: `m${i + 1}`, game: games[i % 4], title: `Run number ${i + 1}`,
       createdMs: nowMs - (i + 2) * day, playedMs: nowMs - (i + 1) * day, done: i + 1, total: 100 }));
+  }
+  // A big list with both tabs and a live run (r1, connected in the constructor), for the page's fullest row.
+  if (scenario === "runsBig") {
+    return [...runList.slice(0, 1), ...Array.from({ length: 240 }, (_, i) => run({ id: `b${i + 1}`, game: "Zillion", title: `Run number ${i + 1}`,
+      createdMs: nowMs - (i + 2) * day, playedMs: nowMs - (i + 1) * day, done: i % 100, total: 100, finished: i % 2 === 1 }))];
   }
   if (scenario === "runsLong" || scenario === "runsLiveLong") {
     const longFriend = (last: string) => runFriend("W".repeat(15) + last, "A Link to the Past");

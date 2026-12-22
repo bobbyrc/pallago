@@ -4,7 +4,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 for (const [width, height] of [[860, 560], [900, 588]]) {
   for (const appearance of ["light", "dark"] as const) {
-    for (const scenario of ["runsAll", "runsLong", "runsMany", "runsLive", "runsLiveLong"]) {
+    for (const scenario of ["runsAll", "runsLong", "runsMany", "runsLive", "runsLiveLong", "runsBig"]) {
       for (const details of [false, true]) {
         const name = `${scenario} fits at ${width}x${height} (${appearance}${details ? ", details open" : ""})`;
         test(name, async ({ page }) => {
@@ -139,6 +139,75 @@ for (const titleBar of ["on", "off"] as const) {
     ];
     if (titleBar === "off") controls.push(page.getByRole("button", { name: "Advanced" }));
     await headerFits(page, controls);
+  });
+}
+
+// runs-sort: "Active 10, Finished 9" and "Active 9, Finished 10" are equally wide in all, so only the counts say to measure again.
+test("on Runs, the tabs' highlight fits its tab when a search swaps the counts' widths", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/?screen=runs&scenario=runsBig&delay=20");
+  const search = page.getByRole("searchbox", { name: "Search runs" });
+  await expect(search).toBeVisible();
+  await page.evaluate(() => {
+    const fake = (globalThis as any).pallagoFake;
+    fake.savedGames = fake.savedGames.slice(0, 38).map((g: any, i: number) => ({ ...g, live: false, title: i < 19 ? `Alpha ${i}` : `Beta ${i}`, finished: i < 19 ? i >= 10 : i >= 28 }));
+  });
+  await page.getByRole("button", { name: "Games", exact: true }).click();
+  await page.getByRole("button", { name: "Runs", exact: true }).click();
+  const spare = () => page.evaluate(() => {
+    const [thumb, on] = [".thumb", "label.on"].map((s) => document.querySelector(`[role=radiogroup] ${s}`)!.getBoundingClientRect().width);
+    return Math.abs(thumb - on);
+  });
+  await search.fill("alpha");
+  await expect(page.getByText("Active 10", { exact: true })).toBeVisible();
+  await expect.poll(spare).toBeLessThan(1);
+  await page.waitForTimeout(100);   // let the control's own resize callback pass, or it would measure for the counts below
+  await search.fill("beta");
+  await expect(page.getByText("Active 9", { exact: true })).toBeVisible();
+  await expect(page.getByText("Finished 10", { exact: true })).toBeVisible();
+  await expect.poll(spare).toBeLessThan(1);
+});
+
+// runs-sort: the tabs row at the smallest window, with big counts: in one line, in order, apart, and inside the page. Then a
+// search hides the live row, so the header's button appears: the row does not move and the box keeps focus.
+for (const titleBar of ["on", "off"] as const) {
+  test(`the tabs, search, sort and New run fit on one row at 860x560, and stay put when the live button appears (title bar ${titleBar})`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 860, height: 560 });
+    await page.goto(`/?screen=runs&scenario=runsBig${titleBar === "off" ? "&titleBar=off" : ""}&delay=20`);
+    const search = page.getByRole("searchbox", { name: "Search runs" });
+    await expect(search).toBeVisible();
+    const row = [page.getByRole("radiogroup", { name: "Show" }), search, page.locator("label.sort"), page.getByRole("button", { name: "New run" })];
+    const measure = () => Promise.all(row.map(async (c) => (await c.boundingBox())!));
+    const oneLine = (boxes: Box[], right = 840) => {
+      const middle = (b: Box) => b.y + b.height / 2;
+      for (const [i, b] of boxes.entries()) {
+        expect(Math.abs(middle(b) - middle(boxes[0]))).toBeLessThan(2);
+        if (i > 0) expect(b.x).toBeGreaterThanOrEqual(boxes[i - 1].x + boxes[i - 1].width + 8);
+      }
+      expect(boxes[3].x + boxes[3].width).toBeLessThanOrEqual(right + 0.5);
+    };
+    const before = await measure();
+    oneLine(before);
+
+    // The live run's row is on screen, so the header has no button; the search then hides the row.
+    await expect(page.locator("header .live")).toHaveCount(0);
+    await search.focus();
+    await page.keyboard.type("number 1");
+    await expect(page.locator("header .live")).toBeVisible();
+    await expect(search).toBeFocused();
+    expect(await search.boundingBox()).toEqual(before[1]);   // the counts changed too
+    await search.fill("");
+
+    // A row 60px too narrow for everything, whatever the system's fonts: the search box gives way, and nothing else does.
+    const spare = before[1].x - (before[0].x + before[0].width) - 10;
+    const width = 820 - spare - 60;
+    await page.addStyleTag({ content: `.tabs-row { width: ${width}px; }` });
+    const narrow = await measure();
+    oneLine(narrow, 20 + width);
+    expect(Math.abs(before[1].width - 60 - narrow[1].width)).toBeLessThan(1);
+    for (const k of [0, 2, 3]) expect(narrow[k].width).toBe(before[k].width);
+    expect(await page.locator(".page").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   });
 }
 

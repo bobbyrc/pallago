@@ -1784,6 +1784,14 @@ impl Backend for App {
         self.flows_games().await
     }
 
+    async fn runs_sort(&self) -> api::RunsSort {
+        lock(&self.inner.settings).runs_sort
+    }
+
+    async fn set_runs_sort(&self, sort: api::RunsSort) {
+        self.inner.update_settings(|s| s.runs_sort = sort);
+    }
+
     async fn game_new(
         &self,
         game: String,
@@ -5109,6 +5117,20 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         panic!("the community list never loaded");
+    }
+
+    #[tokio::test]
+    async fn the_runs_order_is_saved_and_read_back_after_a_restart() {
+        let dir = temp_dir("app-runs-sort");
+        let parts = Parts::new(&dir);
+        let data = dir.join("data");
+        let app = new_app(&data, None, &Recorder::new(), &parts);
+        assert_eq!(app.runs_sort().await, api::RunsSort::Recent);
+        app.set_runs_sort(api::RunsSort::Progress).await;
+        assert_eq!(app.runs_sort().await, api::RunsSort::Progress);
+        let again = new_app(&data, None, &Recorder::new(), &parts);
+        assert_eq!(again.runs_sort().await, api::RunsSort::Progress);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[tokio::test]

@@ -25,6 +25,10 @@ const openDetails = async (page: Page, title: string) => {
   await expect(page.getByRole("dialog", { name: title })).toBeVisible();
 };
 
+// runs-sort: the Runs page's Sort menu and search box.
+const sortRuns = async (page: Page, order: string) => { await page.getByRole("combobox", { name: "Sort" }).selectOption({ label: order }); };
+const searchRuns = async (page: Page, text: string) => { await page.getByRole("searchbox", { name: "Search runs" }).fill(text); };
+
 // flows: on the first screen, a game's drawer has Play by myself, which opens its settings with the game picked;
 // then its name (typed here: a new game has no name to start from).
 export const soloStart = async (page: Page, game = "Stardew Valley") => {
@@ -661,6 +665,23 @@ export const states: State[] = [
       const last = p.getByRole("button", { name: "Details for Run number 40" });
       await last.scrollIntoViewIfNeeded();
       await expect(last).toBeInViewport();
+    } },
+  // runs-sort:
+  { name: "runs-sort-progress", query: "screen=runs&scenario=runsAll",
+    reach: async (p) => { await sortRuns(p, "Progress"); await expect(p.locator(".run").first()).toContainText("Rainy Day Run"); } },
+  { name: "runs-sort-game", query: "screen=runs&scenario=runsAll",
+    reach: async (p) => { await sortRuns(p, "Game"); await expect(p.locator(".run").first()).toContainText("Lucky Kettle"); } },
+  { name: "runs-search", query: "screen=runs&scenario=runsAll",
+    reach: async (p) => { await searchRuns(p, "stardew"); await expect(p.locator(".run")).toHaveCount(2); } },
+  { name: "runs-search-none", query: "screen=runs&scenario=runsAll",
+    reach: async (p) => { await searchRuns(p, "zelda"); await expect(p.getByText("No active run matches “zelda”.")).toBeVisible(); } },
+  { name: "runs-smallest", query: "screen=runs&scenario=runsBig",
+    reach: async (p) => { await p.setViewportSize({ width: 860, height: 560 }); await sortRuns(p, "Name"); await expect(p.locator(".run")).toHaveCount(121); } },
+  { name: "runs-smallest-search-live", query: "screen=runs&scenario=runsBig&titleBar=off",
+    reach: async (p) => {
+      await p.setViewportSize({ width: 860, height: 560 });
+      await searchRuns(p, "run number");
+      await expect(p.getByRole("button", { name: "Sleepy Lantern Open tracker" })).toBeVisible();
     } },
   // runs-live: a live connection the Runs and Games pages show, and the question asked before a join or a start leaves it.
   { name: "runs-live", query: "screen=runs&scenario=runsLive",

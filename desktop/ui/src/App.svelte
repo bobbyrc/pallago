@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import type { SavedGame, SessionView } from "./lib/api";
+  import type { RunsSort, SavedGame, SessionView } from "./lib/api";
   import { inTauri, params, type Connection } from "./lib/backend";
   import { currentOs } from "./lib/os";
   import { afterStatusChange, chatOnScreen, inRoom, onRetroarchClosed, screenFor, type Destination, type HomePage, type Section } from "./lib/routing";
@@ -80,11 +80,19 @@
   let page = $state<HomePage | null>(screen === "runs" || screen === "games" ? screen : null);
   let runs = $state<SavedGame[] | null>(null);   // the last good list the Runs page has, kept while a refresh fails
   let failed = $state(false);                    // the last read of the runs failed
+  // The Runs page's order. The first list waits for the stored one, so the page never re-sorts after it opens.
+  let sort = $state<RunsSort>("recent");
+  const storedSort = backend.runsSort().then((s) => { sort = s; }, () => {});
+  let saving: Promise<unknown> = storedSort;     // one save at a time, so the last choice is the one kept
+  function chooseSort(s: RunsSort) {
+    sort = s;
+    saving = saving.then(() => backend.setRunsSort(s)).catch(() => {});
+  }
   let reads = 0;                                 // only the newest read counts, so an older one still in flight cannot win
   async function refreshRuns() {
     const mine = ++reads;
     try {
-      const list = await backend.games();
+      const [list] = await Promise.all([backend.games(), storedSort]);
       if (mine !== reads) return;
       runs = list;
       failed = false;
@@ -333,7 +341,7 @@
     {:else}
       <!-- library-home: the first screen is Runs or Games; the Games drawer starts Play by myself and Play with friends. -->
       {#if page === "runs"}
-        <Runs {backend} {shell} bind:runs {failed} onRefresh={refreshRuns} {live} onTracker={openTracker} onDisconnect={() => backend.disconnect()} {...home} onOpen={openRun} />
+        <Runs {backend} {shell} bind:runs {failed} {sort} onSort={chooseSort} onRefresh={refreshRuns} {live} onTracker={openTracker} onDisconnect={() => backend.disconnect()} {...home} onOpen={openRun} />
       {:else if page === "games"}
         <Library {backend} {shell} {live} onTracker={openTracker} {...home}
           onPlay={(path) => (destination = { kind: "play", path })}

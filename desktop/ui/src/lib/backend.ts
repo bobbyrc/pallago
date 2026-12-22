@@ -128,6 +128,8 @@ function tauriBackend(): Backend {
     twitchPause: (paused) => c("twitchPause", { paused }),
     // flows:
     games: () => c("games"),
+    runsSort: () => c("runsSort"),
+    setRunsSort: (sort) => c("setRunsSort", { sort }),
     gameNew: (game, recipe, name, values, title) => c("gameNew", { game, recipe, name, values, title }),
     gameStart: (id) => c("gameStart", { id }),
     gameAnswer: (yes) => c("gameAnswer", { yes }),
