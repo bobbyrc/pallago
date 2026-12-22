@@ -613,6 +613,9 @@ export interface Backend {
   // flows: State also arrives as the "start" event.
   /** The games pallago remembers, most recently played (else made) first. */
   games(): Promise<SavedGame[]>;
+  /** The order the player chose for the Runs page. */
+  runsSort(): Promise<RunsSort>;
+  setRunsSort(sort: RunsSort): Promise<void>;
   /** Remembers a new game and starts it. `recipe` is the PC game's recipe id, null for a ROM game.
    *  `values` holds every option's value; {} means Archipelago's own defaults ("Recommended"). */
   gameNew(game: string, recipe: string | null, name: string, values: Record<string, JsonValue>, title?: string): Promise<SavedGame>;
@@ -893,6 +896,9 @@ export interface Friend {
 
 /** On this computer: the file one friend's game needs, pulled out of the shuffle. */
 export interface FriendFile { name: string; path: string }
+
+/** The order the Runs page lists its runs in: "recent" is last played, else made. */
+export type RunsSort = "recent" | "progress" | "name" | "game";
 
 /** One game pallago remembers, as Home's Continue lists it. */
 export interface SavedGame {

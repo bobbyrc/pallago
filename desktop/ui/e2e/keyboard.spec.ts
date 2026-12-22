@@ -425,6 +425,30 @@ test("runs: delete a run by keyboard", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Details for Misty Pebble" })).toBeFocused();
 });
 
+// runs-sort: the tabs row in order, then the first row. Escape empties the search box, and Clear search gives focus back to it.
+test("runs: tabs, search, sort, New run and the first row by keyboard", async ({ page }) => {
+  await page.goto("/?screen=runs&scenario=runsAll&delay=20");
+  const search = page.getByRole("searchbox", { name: "Search runs" });
+  await tabTo(page, page.getByRole("radio", { name: "Active 6" }));
+  await tabTo(page, search, 1);
+  await tabTo(page, page.getByRole("combobox", { name: "Sort" }), 1);
+  await page.keyboard.type("Name");   // a closed native select picks by typing
+  await expect(page.locator(".run").first()).toContainText("Calm River");
+  await tabTo(page, page.getByRole("button", { name: "New run" }), 1);
+  await tabTo(page, page.getByRole("button", { name: "Details for Calm River" }), 1);
+  await search.focus();
+  await page.keyboard.type("calm");
+  await expect(page.locator(".run")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(search).toHaveValue("");
+  await expect(page.locator(".run")).toHaveCount(6);
+  await page.keyboard.type("zelda");
+  await tabTo(page, page.getByRole("button", { name: "Clear search" }), 3);
+  await page.keyboard.press("Enter");
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("");
+});
+
 // live: the tracker, out to Runs and back with the keyboard, by the live row and then by the header button.
 test("live: back to Runs, the live row opens the tracker", async ({ page }) => {
   await page.goto("/?screen=runs&scenario=runsLive&delay=20");

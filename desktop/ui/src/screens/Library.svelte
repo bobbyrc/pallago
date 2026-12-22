@@ -10,6 +10,7 @@
   import InstallConfirm, { type Confirm } from "../lib/InstallConfirm.svelte";
   import { anywayConfirm } from "../lib/ChangedNotice.svelte";
   import RomFolders from "../lib/RomFolders.svelte";
+  import SearchBox from "../lib/SearchBox.svelte";
   import Segmented from "../lib/Segmented.svelte";
   import Spinner from "../lib/Spinner.svelte";
   import { scanCounts } from "../lib/scan";
@@ -204,7 +205,7 @@
 
 <HomeShell page="games" label="Your games" {backend} {shell} {onPage} {onInvited} {onPatch} {onWorld} {onHostFile} {live} {onTracker}>
   {#snippet tools()}
-    <input class="field search" type="search" placeholder="Search games" aria-label="Search games" bind:value={query} />
+    <SearchBox label="Search games" bind:value={query} />
     <button class="chip" bind:this={chip} onclick={openFolders}>
       {#if view.scanning}<Spinner label="Scanning" />{/if} ROM folders ({view.folders.length})
     </button>
@@ -330,8 +331,6 @@
 </HomeShell>
 
 <style>
-  /* The search gives way first when the header is full: the live connection's name needs the room. */
-  .search { flex: 0 100 200px; min-width: 104px; }
   .chip {
     flex: none; font-size: 12px; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--separator); background: var(--panel);
     display: inline-flex; align-items: center; gap: 6px; color: var(--text); white-space: nowrap; cursor: pointer;

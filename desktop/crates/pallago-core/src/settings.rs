@@ -33,6 +33,9 @@ pub(crate) struct Settings {
     pub show_after_dark: bool,
     /// Shows listed worlds that aren't games (clients, trackers, tools). Off unless the player turns it on.
     pub show_non_games: bool,
+    /// The Runs page's order. A value this version doesn't know means the default.
+    #[serde(deserialize_with = "or_default")]
+    pub runs_sort: crate::api::RunsSort,
     // overlay:
     /// The overlay's server runs; off until the streamer turns it on.
     pub overlay_on: bool,
@@ -46,6 +49,16 @@ pub(crate) struct Settings {
     // twitch:
     /// The Twitch login's name and scopes and the prediction settings. Never a token.
     pub twitch: crate::twitch::TwitchSaved,
+}
+
+/// Reads any JSON value, so one that doesn't fit `T` costs only itself, not the whole file.
+fn or_default<'de, D, T>(from: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
+    let value = serde_json::Value::deserialize(from)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 /// Missing, unreadable or corrupt settings all start from the defaults: a damaged file must not
@@ -132,6 +145,7 @@ mod tests {
             )]),
             show_after_dark: true,
             show_non_games: true,
+            runs_sort: crate::api::RunsSort::Name,
             overlay_on: true,
             overlay_port: Some(40000),
             overlay_widgets: BTreeMap::from([(
@@ -175,6 +189,22 @@ mod tests {
         fs::write(&path, r#"{"showAfterDark": true}"#).unwrap();
         let settings = load(&path);
         assert!(settings.show_after_dark && !settings.show_non_games);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_unknown_runs_order_means_most_recent_and_keeps_every_other_setting() {
+        let dir = temp_dir("settings-runs-sort");
+        let path = dir.join("settings.json");
+        for bad in [r#""sideways""#, r#""""#, "7", "null", r#"{"by": "name"}"#] {
+            let text =
+                format!(r#"{{"runsSort": {bad}, "showAfterDark": true, "romFolders": ["/roms"]}}"#);
+            fs::write(&path, text).unwrap();
+            let settings = load(&path);
+            assert_eq!(settings.runs_sort, crate::api::RunsSort::Recent, "{bad}");
+            assert!(settings.show_after_dark, "{bad}");
+            assert_eq!(settings.rom_folders, vec!["/roms"], "{bad}");
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 

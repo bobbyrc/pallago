@@ -801,6 +801,9 @@ pub trait Backend {
     // flows: State also arrives as `Event::Start`.
     /// The games pallago remembers, most recently played (else made) first.
     async fn games(&self) -> Vec<SavedGame>;
+    /// The order the player chose for the Runs page.
+    async fn runs_sort(&self) -> RunsSort;
+    async fn set_runs_sort(&self, sort: RunsSort);
     /// Remembers a new game and starts it, as `game_start` does. `title` names the run; `None` or empty generates one. `recipe` is the PC game's recipe
     /// id, `None` for a ROM game. `values` holds every option's value; empty means Archipelago's
     /// own defaults ("Recommended").
@@ -1046,6 +1049,18 @@ pub enum GameStart {
     Rom,
     /// Set up and started by its PC game recipe.
     Recipe { id: String },
+}
+
+/// The order the Runs page lists its runs in. The screens do the sorting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RunsSort {
+    /// Last played, else made; newest first.
+    #[default]
+    Recent,
+    Progress,
+    Name,
+    Game,
 }
 
 /// One game pallago remembers (a multiworld, in Archipelago's words), as Home's Continue lists it.

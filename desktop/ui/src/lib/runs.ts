@@ -1,5 +1,6 @@
 // The Runs page's words for one run: who it is with, when, what its button does, and its pill.
-import type { SavedGame, SessionView } from "./api";
+import type { RunsSort, SavedGame, SessionView } from "./api";
+import { norm } from "./library";
 import { relativeTime } from "./time";
 
 export function whoWith(g: SavedGame): string {
@@ -22,6 +23,35 @@ export function liveOf(session: SessionView | null, runs: SavedGame[] | null): L
   if (!session || !(session.status.kind === "connected" || session.status.kind === "reconnecting")) return null;
   const run = runs?.find((g) => g.live) ?? null;
   return { run, name: run?.title || session.game || "Your game", reconnecting: session.status.kind === "reconnecting", done: session.doneCount, total: session.totalCount };
+}
+
+/** The orders the Sort menu offers, in its order. */
+export const SORTS: { id: RunsSort; label: string }[] = [
+  { id: "recent", label: "Most recent" },
+  { id: "progress", label: "Progress" },
+  { id: "name", label: "Name" },
+  { id: "game", label: "Game" },
+];
+
+// "en" on every computer: some languages count an accented letter as a letter of its own.
+const { compare } = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+const share = (g: SavedGame) => (g.total > 0 ? g.done / g.total : -1);
+const ORDER: Record<RunsSort, (a: SavedGame, b: SavedGame) => number> = {
+  recent: () => 0,
+  progress: (a, b) => share(b) - share(a),
+  name: (a, b) => compare(a.title, b.title),
+  game: (a, b) => Number(!a.game) - Number(!b.game) || compare(a.game, b.game),
+};
+/** The runs in the chosen order; ties are most recent first. */
+export function sortRuns(runs: SavedGame[], sort: RunsSort): SavedGame[] {
+  const last = (g: SavedGame) => g.playedMs ?? g.createdMs;
+  return [...runs].sort((a, b) => ORDER[sort](a, b) || last(b) - last(a));
+}
+
+/** The search box: the run's title or its game's, accents and case ignored, as on the Games page. */
+export function foundBy(g: SavedGame, query: string): boolean {
+  const q = norm(query.trim());
+  return norm(g.title).includes(q) || norm(g.game).includes(q);
 }
 
 /** The runs as the page shows them: the live one first, with the session's counts. */

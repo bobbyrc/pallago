@@ -1,7 +1,7 @@
 <script lang="ts">
   // runs: the games the player started, each as a row with its action; a row's details open in a drawer.
   import { onMount, tick } from "svelte";
-  import type { Backend, SavedGame, Shell } from "../lib/api";
+  import type { Backend, RunsSort, SavedGame, Shell } from "../lib/api";
   import { artLoader } from "../lib/art";
   import CoverArt from "../lib/CoverArt.svelte";
   import GameDrawer from "../lib/GameDrawer.svelte";
@@ -9,17 +9,19 @@
   import Pill from "../lib/Pill.svelte";
   import ProgressBar from "../lib/ProgressBar.svelte";
   import RunDetails from "../lib/RunDetails.svelte";
+  import SearchBox from "../lib/SearchBox.svelte";
   import Segmented from "../lib/Segmented.svelte";
   import Spinner from "../lib/Spinner.svelte";
   import type { HomePage } from "../lib/routing";
-  import { type Live, actionOf, metaOf, pillOf, withLive } from "../lib/runs";
+  import { type Live, SORTS, actionOf, foundBy, metaOf, pillOf, sortRuns, withLive } from "../lib/runs";
 
   // runs is null until the first list arrives; App keeps the last good list, so a return to this page shows it at once.
   // failed and onRefresh come from App, which does the reading.
-  let { backend, shell, runs = $bindable(null), failed, onRefresh, live, onTracker, onDisconnect, onOpen, onPage, onInvited, onPatch, onWorld, onHostFile }: {
+  let { backend, shell, runs = $bindable(null), failed, sort, onSort, onRefresh, live, onTracker, onDisconnect, onOpen, onPage, onInvited, onPatch, onWorld, onHostFile }: {
     backend: Backend; shell: Shell;
     runs: SavedGame[] | null;
     failed: boolean;
+    sort: RunsSort; onSort: (sort: RunsSort) => void;   // App keeps the order, so it outlives this page
     onRefresh: () => Promise<void> | void;
     live: Live | null;                  // the live connection: its row shows Open tracker
     onTracker: () => void; onDisconnect: () => void;
@@ -35,24 +37,36 @@
     return backend.onEvent((e) => { if (e.kind === "start") void onRefresh(); });
   });
 
-  const all = $derived(runs ? withLive(runs, live) : null);
-  const activeRuns = $derived(all?.filter((g) => !g.finished) ?? []);
-  const finishedRuns = $derived(all?.filter((g) => g.finished) ?? []);
-  let tab = $state<"active" | "finished">("active");
+  const all = $derived(runs ? withLive(sortRuns(runs, sort), live) : null);
+  // Search and Sort need two runs to be of use; without the box, what was typed in it hides nothing.
+  const controls = $derived((all?.length ?? 0) > 1);
+  let query = $state("");
+  const typed = $derived(controls ? query.trim() : "");
+  const found = $derived(all?.filter((g) => foundBy(g, typed)) ?? []);
+  const activeRuns = $derived(found.filter((g) => !g.finished));
+  const finishedRuns = $derived(found.filter((g) => g.finished));
+  const tabs = $derived(all?.some((g) => g.finished) ?? false);
+  type Tab = "active" | "finished";
+  let tab = $state<Tab>("active");
+  // A new list on every count change, so Segmented measures its highlight again: "12, 1" and "1, 12" are equally wide in all.
+  const tabOptions = $derived.by((): Tab[] => { void activeRuns.length; void finishedRuns.length; return ["active", "finished"]; });
   // Nothing finished means no tabs: the active list shows whatever tab was picked before.
-  const shown = $derived(tab === "finished" && finishedRuns.length > 0 ? finishedRuns : activeRuns);
+  const shown = $derived(tab === "finished" && tabs ? finishedRuns : activeRuns);
+  const noMatch = $derived(typed !== "" && shown.length === 0);
   // The header button stands in for the live row only when that row is not on screen.
   const headerLive = $derived(live && !(live.run && shown.some((g) => g.id === live.run?.id)) ? live : null);
 
-  // The drawer shows one run, looked up again by id so it stays fresh; closing puts focus back on its row.
+  // The drawer shows one run, looked up again by id so it stays fresh; closing puts focus back on its row, or on the search
+  // box when a search or the other tab hides the row.
   let openedId = $state<string | null>(null);
   const opened = $derived(all?.find((g) => g.id === openedId) ?? null);
   let pageEl = $state<HTMLElement>();
+  let searchEl = $state<HTMLInputElement>();
   const openerOf = (id: string) => pageEl?.querySelector<HTMLElement>(`[data-run="${id}"] .open`) ?? null;
   function close() {
     const id = openedId;
     openedId = null;
-    void tick().then(() => { if (id) openerOf(id)?.focus(); });
+    void tick().then(() => { if (id) (openerOf(id) ?? searchEl)?.focus(); });
   }
   $effect(() => { if (openedId !== null && !opened) close(); });
 
@@ -65,7 +79,7 @@
     void onRefresh();
     if (openedId !== g.id) return;
     openedId = null;
-    void tick().then(() => (next ? openerOf(next.id) : pageEl?.querySelector<HTMLElement>(".fresh"))?.focus());
+    void tick().then(() => (next ? openerOf(next.id) : typed ? searchEl : pageEl?.querySelector<HTMLElement>(".fresh"))?.focus());
   }
   // A rename also reads again, so an older read still in flight cannot bring back the old title.
   const renamed = (r: SavedGame) => { runs = runs?.map((x) => (x.id === r.id ? r : x)) ?? null; lateError = ""; void onRefresh(); };
@@ -98,14 +112,28 @@
             </div>
           {:else if runs}
             <div class="tabs-row">
-              {#if finishedRuns.length > 0}
-                <Segmented name="Show" options={["active", "finished"] as ("active" | "finished")[]}
+              {#if tabs}
+                <Segmented name="Show" options={tabOptions}
                   label={(v) => (v === "active" ? `Active ${activeRuns.length}` : `Finished ${finishedRuns.length}`)}
                   selected={tab} onSelect={(v) => (tab = v)} />
               {/if}
+              {#if controls}
+                <SearchBox label="Search runs" bind:value={query} bind:el={searchEl} />
+                <label class="sort">Sort
+                  <select class="field field-select compact" value={sort} onchange={(e) => onSort(e.currentTarget.value as RunsSort)}>
+                    {#each SORTS as s (s.id)}<option value={s.id}>{s.label}</option>{/each}
+                  </select>
+                </label>
+              {/if}
               <button class="second fresh new" onclick={() => onPage("games")}>New run</button>
             </div>
-            {#if shown.length === 0}
+            <!-- Always here, so a screen reader hears the words when they appear. -->
+            <div class="none" class:sr-only={!noMatch} role="status">
+              {#if noMatch}<p>No {shown === finishedRuns ? "finished" : "active"} run matches “{typed}”.</p>{/if}
+            </div>
+            {#if noMatch}
+              <button class="plain link" onclick={() => { query = ""; searchEl?.focus(); }}>Clear search</button>
+            {:else if shown.length === 0}
               <p class="muted">Every run here is finished.</p>
             {:else}
               <ul class="runs" role="list">
@@ -174,7 +202,17 @@
   .empty { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; max-width: 380px; }
   .empty h2 { font-size: 17px; }
   .tabs-row { display: flex; align-items: center; gap: 10px; }
-  .new { margin-left: auto; padding: 5px 16px; font-size: 13px; }
+  .tabs-row > :global(.track) { flex: none; align-self: center; white-space: nowrap; }
+  /* From the search on, the row sits at the right, so the tabs' changing counts don't move the box while someone types in it. */
+  .tabs-row > :global(.search) { margin-left: auto; }
+  .sort ~ .new { margin-left: 0; }
+  .sort { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+  .compact { width: auto; padding: 5px 28px 5px 8px; background-color: var(--panel); }
+  .new { flex: none; margin-left: auto; padding: 5px 16px; font-size: 13px; }
+  .none { padding-top: 32px; text-align: center; font-size: 13px; overflow-wrap: anywhere; }
+  .none p { margin: 0; }
+  .link { align-self: center; font-size: 12px; color: var(--accent-text); }
+  .link:hover { text-decoration: underline; text-underline-offset: 2px; }
   .runs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
   .run {
     position: relative; display: flex; align-items: center; gap: 12px; box-sizing: border-box;
