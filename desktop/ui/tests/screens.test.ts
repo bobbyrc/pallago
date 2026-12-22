@@ -663,6 +663,18 @@ describe("Community games", () => {
     expect(screen.getByText("SBURBelago")).toBeTruthy();
   });
 
+  it("hides tools and add-ons, from search too, until asked", async () => {
+    const fake = start("community", "community");
+    expect(await screen.findByText("Time Rifters")).toBeTruthy();
+    await fireEvent.input(screen.getByLabelText("Search the community list"), { target: { value: "tracker" } });
+    expect(await screen.findByText("No games match “tracker”.")).toBeTruthy();
+    const toggle = screen.getByLabelText<HTMLInputElement>("Show tools and add-ons");
+    expect(toggle.checked).toBe(false);
+    await fireEvent.click(toggle);
+    expect(await screen.findByText("Universal Tracker")).toBeTruthy();
+    expect(installs(fake, "communityShowNonGames")).toEqual([true]);
+  });
+
   it("offers an update and shows a load error with Archipelago's message", async () => {
     start("communityError", "community");
     expect(await screen.findByRole("button", { name: "Update to 1.0.13" })).toBeTruthy();

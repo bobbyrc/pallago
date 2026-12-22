@@ -10,10 +10,20 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 /// The list the community APWorld Manager uses. It makes no promises about the worlds it lists.
 pub const INDEX_URL: &str = "https://raw.githubusercontent.com/silasary/apworlds/main/index.json";
+
+/// Listed worlds with nothing to play (clients, trackers, generator tools): world id -> what it is.
+const NON_GAMES: &str = include_str!("../data/community-non-games.json");
+
+fn non_games() -> &'static HashMap<String, String> {
+    static MAP: LazyLock<HashMap<String, String>> =
+        LazyLock::new(|| serde_json::from_str(NON_GAMES).expect("community-non-games.json parses"));
+    &MAP
+}
 
 /// The largest world Pallago downloads or installs. Covers 1171 of the index's 1173 latest
 /// worlds (Dec 2026; the median is 72 KB) and bounds memory, since a download is held whole.
@@ -105,6 +115,8 @@ pub struct Release {
     /// "owner/repo" on GitHub.
     pub repo: String,
     pub after_dark: bool,
+    /// Nothing to play: a client, tracker or other tool.
+    pub non_game: bool,
     pub unready: bool,
     /// Up to `OLDER_TRIED` older eligible versions, newest first, tried when this one's file was
     /// changed after it was listed. Their own `older` is empty.
@@ -178,6 +190,7 @@ fn to_release(entry: RawEntry, meta: &HashMap<String, RawMeta>) -> Release {
             .unwrap_or_default(),
         authors: meta.map(|m| m.authors.clone()).unwrap_or_default(),
         after_dark: flag("after_dark"),
+        non_game: non_games().contains_key(&entry.metadata.id),
         unready: flag("unready"),
         repo: release_repo(&entry.world).unwrap_or_default(),
         id: entry.metadata.id,
@@ -794,6 +807,22 @@ mod tests {
     }
 
     #[test]
+    fn the_bundled_non_games_are_sorted_and_marked() {
+        // A map keeps its keys sorted and once each, so writing it back gives the file only if the file does too.
+        let map: std::collections::BTreeMap<String, String> =
+            serde_json::from_str(NON_GAMES).unwrap();
+        let sorted = serde_json::to_string_pretty(&map).unwrap();
+        assert!(NON_GAMES.lines().eq(sorted.lines()), "sorted by id");
+        assert!(!map.is_empty() && map.values().all(|reason| !reason.is_empty()));
+
+        let index = INDEX.replace("\"sburbelago\"", "\"tracker\"");
+        let list = releases(index.as_bytes(), "0.6.9").unwrap();
+        let ids = by_id(&list);
+        assert!(ids["tracker"].non_game);
+        assert!(!ids["timerifters"].non_game);
+    }
+
+    #[test]
     fn an_older_archipelago_gets_the_versions_it_accepts() {
         let ids_for = |version: &str| {
             let list = releases(INDEX.as_bytes(), version).unwrap();
@@ -885,6 +914,7 @@ mod tests {
             sha256: sha256_hex(bytes),
             repo: "o/tiny".into(),
             after_dark: false,
+            non_game: false,
             unready: false,
             older: vec![],
         }

@@ -52,7 +52,10 @@
     <div class="fallback" class:dim aria-hidden="true"
       style="--field: {coverColour(name)}; --field-dark: {coverColour(name, true)}">
       <span class="title" class:long={title.length > 24}>{title}</span>
-      {#if tag}<span class="short">{tag}</span>{/if}
+      <span class="foot">
+        {#if src === null}<span class="missing">Artwork not available</span>{/if}
+        {#if tag}<span class="short">{tag}</span>{/if}
+      </span>
     </div>
   {/if}
 </div>
@@ -76,10 +79,14 @@
     display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
   }
   .title.long { font-size: 13px; font-size: 10.5cqi; }
+  .foot { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; max-width: 100%; flex: none; }
+  .missing { font-size: 10px; font-size: max(10px, 7cqi); font-weight: 500; line-height: 1.2; text-wrap: balance; }
   .short {
     font-size: 10px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; line-height: 1;
     padding: 3px 5px; border-radius: 4px; background: rgb(0 0 0 / 0.22);
     white-space: nowrap; max-width: 100%; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis;
   }
   .dim { filter: grayscale(0.8); opacity: 0.7; }
+  /* The small print needs 4.5:1, which 0.7 over the light window loses (3.1:1). */
+  .fallback.dim { opacity: 0.9; }
 </style>

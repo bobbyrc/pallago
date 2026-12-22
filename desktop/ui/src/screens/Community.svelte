@@ -22,7 +22,7 @@
   } = $props();
 
   const SHOWN = 100;
-  let view = $state<CommunityView>({ installed: [], list: { kind: "loading" }, showAfterDark: false, busy: null, checking: false, changed: null });
+  let view = $state<CommunityView>({ installed: [], list: { kind: "loading" }, showAfterDark: false, showNonGames: false, busy: null, checking: false, changed: null });
   let seen = false;   // a snapshot event arrived, so the first community() reply is older
   let search = $state("");
   let problem = $state("");
@@ -156,8 +156,12 @@
       </p>
       <div class="row">
         <input class="field" type="search" placeholder="Search games, descriptions and authors" aria-label="Search the community list" bind:value={search} />
+      </div>
+      <div class="row toggles">
         <label class="toggle"><input type="checkbox" checked={view.showAfterDark}
           onchange={(e) => backend.communityShowAfterDark(e.currentTarget.checked)} /> Show 18+ games</label>
+        <label class="toggle"><input type="checkbox" checked={view.showNonGames}
+          onchange={(e) => backend.communityShowNonGames(e.currentTarget.checked)} /> Show tools and add-ons</label>
       </div>
       {#if view.list.kind === "loading"}
         <p class="status"><Spinner label="Loading" /> Getting the community list…</p>
@@ -213,6 +217,7 @@
   .stack { display: flex; flex-direction: column; gap: 8px; }
   .row { display: flex; align-items: center; gap: 10px; font-size: 13px; }
   .row .field { flex: 1; }
+  .toggles { gap: 16px; }
   .note { font-size: 12px; }
   .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
   .toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }

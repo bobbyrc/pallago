@@ -96,6 +96,7 @@ function tauriBackend(): Backend {
     communityInstallChanged: (id, version, sha256) => c("communityInstallChanged", { id, version, sha256 }),
     communityRemove: (path) => c("communityRemove", { path }),
     communityShowAfterDark: (on) => c("communityShowAfterDark", { on }),
+    communityShowNonGames: (on) => c("communityShowNonGames", { on }),
     isWorldFile: (path) => c("isWorldFile", { path }),
     // overlay:
     overlay: () => c("overlay"),

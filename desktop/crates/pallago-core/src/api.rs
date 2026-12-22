@@ -606,6 +606,7 @@ pub struct CommunityView {
     pub installed: Vec<InstalledWorld>,
     pub list: CommunityList,
     pub show_after_dark: bool,
+    pub show_non_games: bool,
     /// The game being installed, while it downloads and installs.
     pub busy: Option<String>,
     /// True while Archipelago is loading the installed worlds to see which work.
@@ -741,6 +742,8 @@ pub trait Backend {
     /// Deletes an installed world, or one Pallago set aside; `path` is `InstalledWorld::path`.
     async fn community_remove(&self, path: String) -> Result<CommunityView, String>;
     async fn community_show_after_dark(&self, on: bool) -> CommunityView;
+    /// Shows or hides listed worlds that aren't games; installed ones always show.
+    async fn community_show_non_games(&self, on: bool) -> CommunityView;
     /// An `.apworld` file, which the Community screen installs.
     async fn is_world_file(&self, path: String) -> bool;
 

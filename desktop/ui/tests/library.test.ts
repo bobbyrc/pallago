@@ -15,7 +15,7 @@ const installed = (gameName: string, more: Partial<InstalledWorld> = {}): Instal
   path: `/w/${gameName}.apworld`, game: gameName, name: gameName, version: "1.0.0", repo: null, fromFile: null, update: null, listId: null, error: null, unchecked: false, ...more,
 });
 const view = (worlds: ListedWorld[], inst: InstalledWorld[] = []): CommunityView => ({
-  installed: inst, list: { kind: "ready", worlds, fetchedAt: 0, stale: false }, showAfterDark: false, busy: null, checking: false, changed: null,
+  installed: inst, list: { kind: "ready", worlds, fetchedAt: 0, stale: false }, showAfterDark: false, showNonGames: false, busy: null, checking: false, changed: null,
 });
 const recipe = (id: string, gameName: string, ready: boolean): RecipeGame =>
   ({ id, game: gameName, title: gameName, description: "", status: ready ? { kind: "ready" } : { kind: "notFound" } } as RecipeGame);
@@ -94,6 +94,24 @@ describe("Library origins", () => {
       { id: "other", label: "Other games", count: 3 },
     ]);
     expect(consoles(entries.filter((e) => inSection(e, "community")))).toEqual([{ id: "other", label: "Other games", count: 3 }]);
+  });
+});
+
+describe("Library community tools", () => {
+  it("keeps an installed tool whatever the toggle says", async () => {
+    const fake = new Fake({ scenario: "community", delayMs: 0, now: () => 0 });
+    const backend = fake.backend;
+    const tools = async () => {
+      let v = await backend.community();
+      for (let i = 0; v.list.kind !== "ready" && i < 50; i++) { await new Promise((r) => setTimeout(r, 0)); v = await backend.community(); }
+      return libraryEntries([], [], v).filter((e) => e.key === "community:tracker").map(isInstalled);
+    };
+    expect(await tools()).toEqual([]);
+    await backend.communityShowNonGames(true);
+    expect(await tools()).toEqual([false]);
+    await backend.communityInstall("tracker");
+    await backend.communityShowNonGames(false);
+    expect(await tools()).toEqual([true]);
   });
 });
 

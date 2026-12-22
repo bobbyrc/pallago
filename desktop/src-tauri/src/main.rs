@@ -387,6 +387,11 @@ async fn community_show_after_dark(app: State<'_, App>, on: bool) -> Result<Comm
 }
 
 #[tauri::command]
+async fn community_show_non_games(app: State<'_, App>, on: bool) -> Result<CommunityView, String> {
+    Ok(app.community_show_non_games(on).await)
+}
+
+#[tauri::command]
 async fn is_world_file(app: State<'_, App>, path: String) -> Result<bool, String> {
     Ok(app.is_world_file(path).await)
 }
@@ -816,6 +821,7 @@ fn main() {
             community_install_changed,
             community_remove,
             community_show_after_dark,
+            community_show_non_games,
             is_world_file,
             // overlay:
             overlay,
