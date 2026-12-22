@@ -118,6 +118,12 @@
     try { await backend.gameLaunch(id); } catch (e) { error = (e as Error).message; } finally { launching = false; }
   }
 
+  // The core ignores a cancel once the start is ready, so a ready event still on its way must find the launch turned off.
+  function stopStart() {
+    auto = "off";
+    void backend.gameCancel();
+  }
+
   async function chooseFolder() {
     error = "";
     const path = await shell.pickFolder(`Choose the folder ${game} is installed in`);
@@ -420,7 +426,7 @@
 
   <div class="foot">
     {#if running && !ready}
-      <button class="plain small muted" onclick={() => backend.gameCancel()}>Stop</button>
+      <button class="plain small muted" onclick={stopStart}>Stop</button>
     {:else}
       <button class="plain back" onclick={onDone}><Icon name="chevronLeft" size={12} /> Home</button>
     {/if}

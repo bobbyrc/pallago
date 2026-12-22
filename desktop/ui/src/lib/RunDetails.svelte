@@ -128,8 +128,8 @@
   <dt>Made</dt>
   <dd><time datetime={made.iso} title={made.exact}>{made.rel}</time></dd>
   <dt>Last played</dt>
-  {#if playing}
-    <dd>{run.running ? "Playing now" : "Connected"}</dd>
+  {#if playing && run.running}
+    <dd>Playing now</dd>
   {:else if played}
     <dd><time datetime={played.iso} title={played.exact}>{played.rel}</time></dd>
   {:else}

@@ -147,9 +147,10 @@ describe("withLive", () => {
 
 describe("live words", () => {
   const b = game({ id: "b", live: true });
-  it("metaOf says playing now while the game runs, connected while it does not", () => {
+  it("metaOf says playing now while the game runs, and the usual words while it does not", () => {
     expect(metaOf(game({ live: true, running: true }), 0, true)).toBe("Stardew Valley · By myself · playing now");
-    expect(metaOf(b, 0, true)).toBe("Stardew Valley · By myself · connected");
+    expect(metaOf(b, 0, true)).toBe(metaOf(b, 0));
+    expect(metaOf(game({ live: true, playedMs: 0 }), 3 * 86_400_000, true)).toBe("Stardew Valley · By myself · 3 d ago");
     expect(metaOf(game({ createdMs: 0 }), 3 * 86_400_000)).toBe("Stardew Valley · By myself · made 3 d ago");
   });
   it("actionOf offers Open tracker while playing, and Open still wins for a starting run", () => {

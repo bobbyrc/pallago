@@ -29,6 +29,7 @@ const button = (name: string | RegExp) => screen.findByRole("button", { name });
 const details = async (title: string) => fireEvent.click(await button(`Details for ${title}`));
 const count = (fake: Fake, method: string) => fake.calls.filter((c) => c.method === method).length;
 const launchButton = () => screen.queryByRole("button", { name: "Launch game" });
+const lastPlayed = () => screen.getByText("Last played", { selector: "dt" }).nextElementSibling?.textContent?.trim();
 const RAN = /Stardew Valley is running/;
 // The live connection as the fake keeps it, to check one press did not reconnect.
 const sessionOf = (fake: Fake) => (fake as any).session as { room: string; status: { kind: string } };
@@ -43,11 +44,11 @@ async function untilHeading(text: RegExp) {
 }
 
 describe("Launch game in a run's drawer", () => {
-  it("shows Launch game under Open tracker for the connected run, which reads Connected", async () => {
+  it("shows Launch game under Open tracker for the connected run, which keeps its last played time", async () => {
     app("runsLive", "runs");
     await details("Sleepy Lantern");
     expect(await button("Launch game")).toBeTruthy();
-    expect(screen.getByText("Connected", { selector: "dd" })).toBeTruthy();
+    expect(lastPlayed()).toMatch(/ ago$/);
   });
 
   it("hides Launch game while the game plays, which reads Playing now", async () => {
@@ -100,7 +101,7 @@ describe("the game closing", () => {
     expect(launchButton()).toBeNull();
     fake.closeGame();
     expect(await button("Launch game")).toBeTruthy();
-    expect(screen.getByText("Connected", { selector: "dd" })).toBeTruthy();
+    expect(lastPlayed()).toMatch(/ ago$/);
   });
 
   it("a repeated event with the same running value reads the runs no more", async () => {
@@ -301,6 +302,18 @@ describe("the start's events decide the launch (scripted)", () => {
     expect(s.calls.gameLaunch).toBe(0);
   });
 
+  it("ready arriving after Stop was pressed launches nothing, and the Launch game button shows", async () => {
+    const s = scripted(null);
+    starting(s);
+    await flush();
+    s.emit({ running: true, ready: false });
+    fireEvent.click(await button("Stop"));
+    expect(s.calls.gameCancel).toBe(1);
+    s.emit({ ready: true, running: false });
+    expect(await button("Launch game")).toBeTruthy();
+    expect(s.calls.gameLaunch).toBe(0);
+  });
+
   it("a start already running when Starting opens is not started again and launches nothing", async () => {
     const s = scripted(view({ running: true }));
     starting(s);
@@ -411,6 +424,22 @@ describe("the app around the launch (fake)", () => {
     fireEvent.click(await button("Details for Sleepy Lantern"));
     expect((await screen.findAllByRole("button", { name: "Open Sleepy Lantern" })).length).toBeGreaterThan(0);
     expect(launchButton()).toBeNull();
+  });
+
+  it("a list read during the launch step is read again when the launch fails, so the sidebar's Launch game is back", async () => {
+    const fake = app("runsLive");
+    expect(await button("Launch game")).toBeTruthy();
+    const f = fake as any;
+    f.startView = view({ gameId: "r1", ready: true });
+    f.setStart({ running: true });
+    await waitFor(() => expect(launchButton()).toBeNull());
+    const before = count(fake, "games");
+    f.setStart({ running: true });
+    await flush();
+    expect(count(fake, "games")).toBe(before);   // the same value is not read again
+    f.setStart({ running: false });
+    expect(await button("Launch game")).toBeTruthy();
+    expect(count(fake, "games")).toBe(before + 1);
   });
 
   it("the launch keeps the session: activity and chat unchanged, and no join", async () => {

@@ -165,11 +165,11 @@
       if (!e.value.retroarchClosed) closedPatch = null;
       closed = e.value.retroarchClosed;
     });
-    // "running" (a game pallago started and not yet ended) is only in the list, so read it again whenever a PC or ROM game's value changes.
+    // "running" (a game pallago started and not yet ended) and "starting" are only in the list, so read it again whenever a PC game's, a ROM game's or a start's value changes.
     const seenRunning = new Map<string, boolean>();
     const stopRunning = backend.onEvent((e) => {
-      if (e.kind !== "play" && e.kind !== "recipe") return;
-      const key = e.kind === "play" ? "play" : e.value.id;
+      if (e.kind !== "play" && e.kind !== "recipe" && e.kind !== "start") return;
+      const key = e.kind === "recipe" ? e.value.id : e.kind;
       if (seenRunning.get(key) !== e.value.running) void refreshRuns();
       seenRunning.set(key, e.value.running);
     });
