@@ -815,10 +815,9 @@ mod tests {
         assert!(NON_GAMES.lines().eq(sorted.lines()), "sorted by id");
         assert!(!map.is_empty() && map.values().all(|reason| !reason.is_empty()));
 
-        let index = INDEX.replace("\"sburbelago\"", "\"tracker\"");
-        let list = releases(index.as_bytes(), "0.6.9").unwrap();
+        let list = releases(INDEX.as_bytes(), "0.6.9").unwrap();
         let ids = by_id(&list);
-        assert!(ids["tracker"].non_game);
+        assert!(ids["sburbelago"].non_game);
         assert!(!ids["timerifters"].non_game);
     }
 
