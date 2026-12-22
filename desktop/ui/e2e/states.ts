@@ -19,6 +19,12 @@ const emerald = async (page: Page) => {
   await expect(page.getByText("Randomize Badges")).toBeVisible();
 };
 
+// runs: a run's details drawer, opened from its row.
+const openDetails = async (page: Page, title: string) => {
+  await page.getByRole("button", { name: `Details for ${title}` }).click();
+  await expect(page.getByRole("dialog", { name: title })).toBeVisible();
+};
+
 // flows: on the first screen, a game's drawer has Play by myself, which opens its settings with the game picked;
 // then its name (typed here: a new game has no name to start from).
 export const soloStart = async (page: Page, game = "Stardew Valley") => {
@@ -426,23 +432,12 @@ export const states: State[] = [
     reach: (p) => expect(p.getByRole("alert")).toContainText("Port 38291 is already in use") },
 
   // flows:
-  { name: "home-continue", query: "screen=home&scenario=games",
-    reach: (p) => expect(p.getByRole("heading", { name: "Continue" })).toBeVisible() },
-  // run-names: two runs of one game, told apart by their names; then one being renamed.
-  { name: "home-continue-two-runs", query: "screen=home&scenario=gamesTwoRuns",
+  { name: "home-played", query: "screen=games&scenario=games",
     reach: async (p) => {
-      await expect(p.getByRole("button", { name: "Continue Sleepy Lantern" })).toBeVisible();
-      await expect(p.getByRole("button", { name: "Continue Rainy Day Run" })).toBeVisible();
+      await expect(p.getByRole("heading", { name: "Your games" })).toBeAttached();
+      await expect(p.getByText("Pick a game to play.")).toHaveCount(0);
+      await expect(p.locator(".game-card").first()).toBeVisible();
     } },
-  { name: "home-continue-rename", query: "screen=home&scenario=gamesTwoRuns",
-    reach: async (p) => {
-      await p.getByRole("button", { name: "Rename Sleepy Lantern" }).click();
-      // The spec blurs the page before its screenshot, and leaving the field saves it: keep it open for the picture.
-      await p.evaluate(() => { HTMLElement.prototype.blur = () => {}; });
-      await expect(p.getByRole("textbox", { name: "Name for Sleepy Lantern" })).toBeFocused();
-    } },
-  { name: "home-all-games", query: "screen=home&scenario=gamesMany",
-    reach: async (p) => { await p.getByRole("button", { name: "All 4 games you started" }).click(); await expect(p.getByRole("button", { name: "Fewer games" })).toBeVisible(); } },
   { name: "home-drawer-ready", query: "screen=home&scenario=libraryPlay",
     reach: async (p) => { await p.getByRole("button", { name: /^Pokemon Emerald/ }).click(); await expect(p.getByRole("button", { name: "Play by myself" })).toBeVisible(); } },
   { name: "home-drawer-ready-more", query: "screen=home&scenario=libraryPlay",
@@ -599,6 +594,75 @@ export const states: State[] = [
       await expect(p.getByRole("button", { name: "Open the tracker" })).toBeEnabled();
     } },
 
+  // runs: the Runs page, which opens first when a run is saved.
+  { name: "runs", query: "screen=runs&scenario=runsAll",
+    reach: async (p) => {
+      await expect(p.getByText("Starting…", { exact: true })).toBeVisible();
+      await expect(p.getByText("Inviting friends", { exact: true })).toBeVisible();
+      await expect(p.getByRole("button", { name: "Continue Rainy Day Run" })).toBeVisible();
+    } },
+  { name: "runs-finished", query: "screen=runs&scenario=runsAll",
+    reach: async (p) => {
+      await p.getByText("Finished 1", { exact: true }).click();
+      await expect(p.getByText("Finished", { exact: true })).toBeVisible();
+    } },
+  { name: "runs-active-empty", query: "screen=runs&scenario=runsFinished",
+    reach: (p) => expect(p.getByText("Every run here is finished.")).toBeVisible() },
+  { name: "runs-empty", query: "screen=runs",
+    reach: (p) => expect(p.getByRole("heading", { name: "No runs yet" })).toBeVisible() },
+  { name: "runs-loading", query: "screen=runs&hold=games",
+    reach: (p) => expect(p.getByText("Getting your runs…")).toBeVisible() },
+  { name: "runs-failed", query: "screen=runs&scenario=runsFail",
+    reach: (p) => expect(p.getByRole("alert")).toContainText("pallago couldn't read your runs.") },
+  { name: "runs-details", query: "screen=runs&scenario=runsAll",
+    reach: (p) => openDetails(p, "Calm River") },
+  { name: "runs-details-friends", query: "screen=runs&scenario=runsAll",
+    reach: (p) => openDetails(p, "Rainy Day Run") },
+  { name: "runs-link-copied", query: "screen=runs&scenario=runsAll",
+    reach: async (p) => {
+      await openDetails(p, "Rainy Day Run");
+      await p.getByRole("button", { name: "Copy invite link" }).click();
+      await expect(p.getByRole("button", { name: "Copied" })).toBeVisible();
+    } },
+  { name: "runs-rename", query: "screen=runs&scenario=runsAll",
+    reach: async (p) => {
+      await openDetails(p, "Rainy Day Run");
+      await p.getByRole("button", { name: "Rename" }).click();
+      // The spec blurs the page before its screenshot, and leaving the field saves it: keep it open for the picture.
+      await p.evaluate(() => { HTMLElement.prototype.blur = () => {}; });
+      await expect(p.getByRole("textbox", { name: "Name for Rainy Day Run" })).toBeFocused();
+    } },
+  { name: "runs-delete", query: "screen=runs&scenario=runsAll",
+    reach: async (p) => {
+      await openDetails(p, "Rainy Day Run");
+      await p.getByRole("button", { name: "Delete run…" }).click();
+      await expect(p.getByRole("alertdialog")).toBeVisible();
+    } },
+  { name: "runs-delete-refused", query: "screen=runs&scenario=runsDeleteFails",
+    reach: async (p) => {
+      await openDetails(p, "Rainy Day Run");
+      await p.getByRole("button", { name: "Delete run…" }).click();
+      await p.getByRole("alertdialog").getByRole("button", { name: "Delete run", exact: true }).click();
+      await expect(p.getByRole("alert")).toContainText("Couldn't forget the game: the disk is full.");
+    } },
+  { name: "runs-details-starting", query: "screen=runs&scenario=runsAll",
+    reach: async (p) => {
+      await openDetails(p, "Sleepy Lantern");
+      await expect(p.getByText("This run is starting. Stop it before you delete it.")).toBeVisible();
+    } },
+  { name: "runs-long", query: "screen=runs&scenario=runsLong",
+    reach: (p) => expect(p.locator(".run").first()).toBeVisible() },
+  { name: "runs-long-details", query: "screen=runs&scenario=runsLong",
+    reach: (p) => openDetails(p, "W".repeat(40)) },
+  // The list is long: wait for its last row, which is only in view once the list is scrolled down.
+  { name: "runs-many", query: "screen=runs&scenario=runsMany",
+    reach: async (p) => {
+      await expect(p.locator(".run")).toHaveCount(40);
+      const last = p.getByRole("button", { name: "Details for Run number 40" });
+      await last.scrollIntoViewIfNeeded();
+      await expect(last).toBeInViewport();
+    } },
+
   // invited:
   { name: "invited-box", query: "screen=invited" },
   { name: "invited-looking", query: "screen=invited&hold=lookUp",
@@ -666,8 +730,6 @@ export const states: State[] = [
       await p.getByRole("button", { name: "Make the file" }).click();
       await expect(p.getByRole("heading", { name: "Send this file to your friend" })).toBeVisible();
     } },
-  { name: "home-with-friends", query: "screen=home&scenario=gamesJoined",
-    reach: (p) => expect(p.getByText(/· With friends/)).toBeVisible() },
   { name: "continue-gone", query: "screen=home&scenario=inviteGone",
     reach: async (p) => {
       await p.getByRole("button", { name: "Continue Merry Orchard" }).click();
@@ -860,8 +922,6 @@ export const states: State[] = [
       await p.getByRole("button", { name: "Start the game" }).click();
       await expect(p.getByRole("button", { name: "Stop it and start this one" })).toBeVisible();
     } },
-  { name: "home-friends", query: "screen=home&scenario=friendsPlayed",
-    reach: (p) => expect(p.getByText(/· With friends/)).toBeVisible() },
   // polish-setup: the longest names, to check the setup screens fit them.
   { name: "join-long-names", query: "screen=join&scenario=longNames",
     reach: async (p) => { await pickJoin(p, "https://archipelago.gg/room/aBcD123"); await p.getByRole("radio", { name: /WWWW/ }).check(); } },

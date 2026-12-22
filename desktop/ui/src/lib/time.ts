@@ -6,3 +6,8 @@ export function relativeTime(atMs: number, nowMs: number): string {
   if (seconds < 86400) return `${Math.floor(seconds / 3600)} hr ago`;
   return `${Math.floor(seconds / 86400)} d ago`;
 }
+
+/** The exact moment, in the player's own language and clock, for a tooltip beside a relative time. */
+export function exactTime(ms: number): string {
+  return new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}

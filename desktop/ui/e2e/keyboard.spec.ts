@@ -60,7 +60,7 @@ test("join a room, use the tracker, disconnect", async ({ page }) => {
   await page.keyboard.press("Shift+Tab");
   await tabTo(page, page.getByRole("button", { name: "Disconnect" }), 200);
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { name: "Your games" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your runs" })).toBeVisible();
 });
 
 test("make a player file", async ({ page }) => {
@@ -366,4 +366,61 @@ test("remove a PC game's setup, then play it by myself", async ({ page }) => {
   await tabTo(page, page.getByRole("button", { name: "Play by myself" }));
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "How do you want to play Stardew Valley?" })).toBeVisible();
+});
+
+// runs: switch between the two pages, then open a run's details, rename it and close it, all by keyboard.
+test("runs: switch pages, then a run's details, rename and close", async ({ page }) => {
+  await page.goto("/?screen=home&scenario=runsAll&delay=20");
+  const games = page.getByRole("button", { name: "Games", exact: true });
+  const runs = page.getByRole("button", { name: "Runs", exact: true });
+  await tabTo(page, games);
+  await page.keyboard.press("Enter");
+  await expect(games).toBeFocused();
+  await expect(games).toHaveAttribute("aria-current", "page");
+  await page.keyboard.press("Shift+Tab");
+  await expect(runs).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Your runs" })).toBeVisible();
+  await expect(runs).toHaveAttribute("aria-current", "page");
+
+  await tabTo(page, page.getByRole("button", { name: "Continue Rainy Day Run" }));
+  await page.keyboard.press("Shift+Tab");
+  const details = page.getByRole("button", { name: "Details for Rainy Day Run" });
+  await expect(details).toBeFocused();
+  await page.keyboard.press("Enter");
+  const drawer = page.getByRole("dialog", { name: "Rainy Day Run" });
+  await expect(drawer).toBeVisible();
+  await tabTo(page, page.getByRole("button", { name: "Rename", exact: true }));
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("textbox", { name: "Name for Rainy Day Run" })).toBeFocused();
+  await page.keyboard.type(" Two");
+  await page.keyboard.press("Escape");   // leaves the field only: the drawer stays open
+  await expect(drawer).toBeVisible();
+  await expect(page.getByRole("button", { name: "Rename", exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await expect(details).toBeFocused();
+});
+
+// runs: delete a run by keyboard. Escape closes the confirmation box only, and the next row takes focus after the delete.
+test("runs: delete a run by keyboard", async ({ page }) => {
+  await page.goto("/?screen=runs&scenario=runsAll&delay=20");
+  await tabTo(page, page.getByRole("button", { name: "Details for Calm River" }));
+  await page.keyboard.press("Enter");
+  const drawer = page.getByRole("dialog", { name: "Calm River" });
+  await expect(drawer).toBeVisible();
+  await tabTo(page, page.getByRole("button", { name: "Delete run…" }));
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Keep it" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("alertdialog")).toBeHidden();
+  await expect(drawer).toBeVisible();
+  await expect(page.getByRole("button", { name: "Delete run…" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Keep it" })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.getByRole("button", { name: "Delete run", exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Details for Calm River" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Details for Misty Pebble" })).toBeFocused();
 });

@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { onMount } from "svelte";
-  import type { SessionView } from "./lib/api";
-  import { inTauri, type Connection } from "./lib/backend";
+  import { onMount, tick } from "svelte";
+  import type { SavedGame, SessionView } from "./lib/api";
+  import { inTauri, params, type Connection } from "./lib/backend";
   import { currentOs } from "./lib/os";
-  import { afterStatusChange, inRoom, screenFor, type Destination, type Section } from "./lib/routing";
+  import { afterStatusChange, inRoom, screenFor, type Destination, type HomePage, type Section } from "./lib/routing";
   import Join from "./screens/Join.svelte";
   import PlayerFile from "./screens/PlayerFile.svelte";
   import Host from "./screens/Host.svelte";
@@ -16,6 +16,7 @@
   import Chat from "./screens/Chat.svelte";
   // library:
   import Library from "./screens/Library.svelte";
+  import Runs from "./screens/Runs.svelte";
   // community:
   import Community from "./screens/Community.svelte";
   // overlay:
@@ -71,6 +72,10 @@
   let session = $state<SessionView | null>(null);
   // svelte-ignore state_referenced_locally
   let destination = $state<Destination | null>(initial[screen] ?? null);
+  // library-home: the first screen's two pages. Until games() answers, neither page shows (page stays null).
+  // svelte-ignore state_referenced_locally
+  let page = $state<HomePage | null>(screen === "runs" || screen === "games" ? screen : null);
+  let runs = $state<SavedGame[] | null>(null);   // the last good list the Runs page has, kept while a refresh fails
 
   // chat: the middle pane, and the last chat message seen there (lines from players since then count as unread).
   let section = $state<Section>("tracker");
@@ -78,6 +83,8 @@
 
   function apply(next: SessionView) {
     if (session) destination = afterStatusChange(destination, session.status, next.status);
+    // Leaving a room lands on Runs, where the run just played is.
+    if (session && inRoom(session.status) && !inRoom(next.status)) page = "runs";
     if (!inRoom(next.status)) { section = "tracker"; seenChat = -1; }
     session = next;
   }
@@ -97,6 +104,9 @@
       }
     });
     backend.session().then((s) => { session ??= s; });
+    if (page === null) {
+      backend.games().then((g) => { runs ??= g; page ??= g.length > 0 ? "runs" : "games"; }, () => { page ??= "games"; });
+    }
     // play: when the player closes RetroArch, Play comes back so they can start the game again.
     let closed = false;
     const stopPlay = backend.onEvent((e) => {
@@ -114,10 +124,31 @@
   $effect(() => { void shell.setWindowTitle(title); });
   const which = $derived(screenFor(destination, status));
   const back = () => { destination = null; };
+  // library-home: a run being started or invited to is on the Runs page, so Home shows it there.
+  $effect.pre(() => { if (destination?.kind === "starting" || destination?.kind === "inviting") page = "runs"; });
+  // The Runs and Games switch moves focus to the page it chose, since the pressed switch is replaced.
+  async function goPage(p: HomePage) {
+    page = p;
+    await tick();
+    document.querySelector<HTMLElement>(".pages [aria-current='page']")?.focus();
+  }
+  // The first screen's handlers, shared by both of its pages.
+  const home = {
+    onPage: goPage,
+    onInvited: () => (destination = { kind: "invited", file: null }),
+    onPatch: (path: string) => (destination = { kind: "invited", file: path }),
+    onWorld: (file: string) => (destination = { kind: "community", file }),
+    onHostFile: async (path: string) => { await backend.hostAdd([path]); destination = { kind: "host" }; },
+  };
+  // A run still collecting its friends goes back to Invite, unless it is already starting.
+  async function openRun(id: string) {
+    const saved = (await backend.games().catch(() => [])).find((g) => g.id === id);
+    destination = saved?.collecting && !saved.starting ? { kind: "inviting", id } : { kind: "starting", id, fromSolo: false };
+  }
   // In the macOS app the title bar is an overlay under the traffic lights, so the strip leaves room for them.
   const macInset = inTauri() && currentOs() === "macos";
   // Windows and Linux draw a native title bar, so the strip would be a second one.
-  const showTitleBar = !inTauri() || currentOs() === "macos";
+  const showTitleBar = params().titleBar && (!inTauri() || currentOs() === "macos");
 
   // polish: screen changes. Home is the root; going back to it slides the other way. A new key is a new screen.
   const view = $derived(which === "destination" && destination ? `${destination.kind}` : which);
@@ -146,7 +177,7 @@
   });
 </script>
 
-<div class="window">
+<div class="window" class:no-title-bar={!showTitleBar}>
   {#if showTitleBar}
     <header class="title-bar" class:mac-inset={macInset} data-tauri-drag-region>
       <span data-tauri-drag-region>{title}</span>
@@ -228,21 +259,16 @@
         <Activity activity={session.activity} />
       </div>
     {:else}
-      <!-- library-home: the first screen is the Library; its drawer starts Play by myself and Play with friends. -->
-      <Library {backend} {shell}
-        onPlay={(path) => (destination = { kind: "play", path })}
-        onRecipe={(id) => (destination = { kind: "recipe", id })}
-        onContinue={async (id) => {
-          // friends: a game still collecting its friends goes back to Invite, not to Starting.
-          const saved = (await backend.games().catch(() => [])).find((g) => g.id === id);
-          destination = saved?.collecting ? { kind: "inviting", id } : { kind: "starting", id, fromSolo: false };
-        }}
-        onInvited={() => (destination = { kind: "invited", file: null })}
-        onSolo={(pick) => (destination = { kind: "solo", pick })}
-        onFriends={(pick) => (destination = { kind: "friendsPick", pick })}
-        onPatch={(path) => (destination = { kind: "invited", file: path })}
-        onWorld={(file) => (destination = { kind: "community", file })}
-        onHostFile={async (path) => { await backend.hostAdd([path]); destination = { kind: "host" }; }} />
+      <!-- library-home: the first screen is Runs or Games; the Games drawer starts Play by myself and Play with friends. -->
+      {#if page === "runs"}
+        <Runs {backend} {shell} bind:runs {...home} onOpen={openRun} />
+      {:else if page === "games"}
+        <Library {backend} {shell} {...home}
+          onPlay={(path) => (destination = { kind: "play", path })}
+          onRecipe={(id) => (destination = { kind: "recipe", id })}
+          onSolo={(pick) => (destination = { kind: "solo", pick })}
+          onFriends={(pick) => (destination = { kind: "friendsPick", pick })} />
+      {/if}
     {/if}
     </div>
     {/key}
@@ -278,7 +304,7 @@
   .title-bar.mac-inset { padding-left: 78px; }
   /* flows: the Advanced menu sits at the right end of the title bar, or floats over Home without one. */
   .advanced-slot { margin-left: auto; padding-right: 12px; position: relative; }
-  .advanced-floating { position: absolute; top: 10px; right: 14px; z-index: 2; }
+  .advanced-floating { position: absolute; top: 22px; right: 14px; z-index: 2; }
   .content { flex: 1; min-height: 0; display: grid; grid-template: 100% / 100%; overflow: auto; }
   /* The leaving and arriving screens share one cell while they cross. */
   .view { grid-area: 1 / 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }

@@ -35,6 +35,9 @@ export const FRIENDS_STEPS = ["Pick a game", "Settings", "Invite", "Play"];
 /** The message a host sends each friend; it tells them how to answer with a file. */
 export const INVITE_MESSAGE = `Want to play with me in pallago? Open pallago, choose "I was invited", then "I don't have a link yet", pick your game, and send me the file it gives you.`;
 
+/** The first screen's two pages: the runs the player has, and the games they can start. */
+export type HomePage = "runs" | "games";
+
 // chat:
 /** The tracker window's middle pane, picked in the sidebar. */
 export type Section = "tracker" | "items" | "hints" | "chat";
