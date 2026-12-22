@@ -433,6 +433,25 @@ describe("sorting and searching the Runs page", () => {
     expect(screen.queryByRole("combobox", { name: "Sort" })).toBeNull();
     expect(screen.getByRole("radio", { name: "Finished 1" })).toBeTruthy();
     await waitFor(() => expect(focused()).toBe("New run"));
+    await fireEvent.click(screen.getByRole("radio", { name: "Finished 1" }));
+    expect(titles()).toEqual(["Quiet Harbor"]);
+  });
+
+  it("closing the details of an only run that finished meanwhile focuses New run, as there is no search box", async () => {
+    const fake = new Fake({ scenario: "runsFinished", delayMs: 0, now: () => 0 });
+    fakes.push(fake);
+    const finish = (finished: boolean) => { const f = fake as unknown as { savedGames: SavedGame[] }; f.savedGames = f.savedGames.map((g) => ({ ...g, finished })); };
+    finish(false);
+    render(App, { connection: { backend: fake.backend, shell: fake.shell, fake }, screen: "runs" });
+    await details("Quiet Harbor");
+    finish(true);
+    await fireEvent.click(await button("Rename"));   // a rename reads the list again
+    const field = await screen.findByRole("textbox", { name: "Name for Quiet Harbor" });
+    await fireEvent.input(field, { target: { value: "Done" } });
+    await fireEvent.keyDown(field, { key: "Enter" });
+    expect(await screen.findByText("Every run here is finished.")).toBeTruthy();
+    await fireEvent.click(await button("Close"));
+    await waitFor(() => expect(focused()).toBe("New run"));
   });
 
   it("a hidden live run shows the header's button and leaves focus in the box", async () => {

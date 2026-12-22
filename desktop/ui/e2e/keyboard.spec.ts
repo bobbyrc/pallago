@@ -431,7 +431,7 @@ test("runs: tabs, search, sort, New run and the first row by keyboard", async ({
   const search = page.getByRole("searchbox", { name: "Search runs" });
   await tabTo(page, page.getByRole("radio", { name: "Active 6" }));
   await tabTo(page, search, 1);
-  await tabTo(page, page.getByRole("combobox", { name: "Sort" }), 1);
+  await tabTo(page, page.getByRole("combobox", { name: "Sort", exact: true }), 1);
   await page.keyboard.type("Name");   // a closed native select picks by typing
   await expect(page.locator(".run").first()).toContainText("Calm River");
   await tabTo(page, page.getByRole("button", { name: "New run" }), 1);

@@ -63,10 +63,11 @@
   let pageEl = $state<HTMLElement>();
   let searchEl = $state<HTMLInputElement>();
   const openerOf = (id: string) => pageEl?.querySelector<HTMLElement>(`[data-run="${id}"] .open`) ?? null;
+  const freshEl = () => pageEl?.querySelector<HTMLElement>(".fresh");   // New run, or Pick a game when no run is left
   function close() {
     const id = openedId;
     openedId = null;
-    void tick().then(() => { if (id) (openerOf(id) ?? searchEl)?.focus(); });
+    void tick().then(() => { if (id) (openerOf(id) ?? searchEl ?? freshEl())?.focus(); });
   }
   $effect(() => { if (openedId !== null && !opened) close(); });
 
@@ -79,7 +80,7 @@
     void onRefresh();
     if (openedId !== g.id) return;
     openedId = null;
-    void tick().then(() => (next ? openerOf(next.id) : typed ? searchEl : pageEl?.querySelector<HTMLElement>(".fresh"))?.focus());
+    void tick().then(() => (next ? openerOf(next.id) : typed ? searchEl : freshEl())?.focus());
   }
   // A rename also reads again, so an older read still in flight cannot bring back the old title.
   const renamed = (r: SavedGame) => { runs = runs?.map((x) => (x.id === r.id ? r : x)) ?? null; lateError = ""; void onRefresh(); };
