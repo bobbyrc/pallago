@@ -165,7 +165,15 @@
       if (!e.value.retroarchClosed) closedPatch = null;
       closed = e.value.retroarchClosed;
     });
-    return () => { stopEvents(); stopFiles(); stopPlay(); };
+    // "running" (a game pallago started and not yet ended) is only in the list, so read it again whenever a PC or ROM game's value changes.
+    const seenRunning = new Map<string, boolean>();
+    const stopRunning = backend.onEvent((e) => {
+      if (e.kind !== "play" && e.kind !== "recipe") return;
+      const key = e.kind === "play" ? "play" : e.value.id;
+      if (seenRunning.get(key) !== e.value.running) void refreshRuns();
+      seenRunning.set(key, e.value.running);
+    });
+    return () => { stopEvents(); stopFiles(); stopPlay(); stopRunning(); };
   });
 
   const status = $derived(session?.status ?? { kind: "idle" as const });
@@ -194,11 +202,15 @@
     document.querySelector<HTMLElement>(".sidebar [aria-current='page'], .play .back")?.focus();
   }
   // Starting's Done: the run is on Runs, and a connected tracker stays one step away.
-  function leaveStarting() {
+  async function leaveStarting() {
     destination = null;
     page = "runs";
     away = inRoom(status);
+    await tick();
+    document.querySelector<HTMLElement>(".pages [aria-current='page']")?.focus();
   }
+  // Runs' and the sidebar's "Launch game": Starting opens and launches the game by itself once this run's start is ready.
+  function launchRun(id: string) { destination = { kind: "starting", id, fromSolo: false, launch: true }; }
   // A screen opened from the first screen's menu or Starting is not the tracker, so its Home goes to the first screen while connected.
   function openFrom(d: Destination) {
     away = inRoom(status);
@@ -223,7 +235,7 @@
   // A run still collecting its friends goes back to Invite, unless it is already starting.
   async function openRun(id: string) {
     const saved = (await backend.games().catch(() => [])).find((g) => g.id === id);
-    destination = saved?.collecting && !saved.starting ? { kind: "inviting", id } : { kind: "starting", id, fromSolo: false };
+    destination = saved?.collecting && !saved.starting ? { kind: "inviting", id } : { kind: "starting", id, fromSolo: false, launch: false };
   }
   // In the macOS app the title bar is an overlay under the traffic lights, so the strip leaves room for them.
   const macInset = inTauri() && currentOs() === "macos";
@@ -297,18 +309,18 @@
       <!-- flows: -->
       {:else if destination.kind === "solo"}
         <PlayAlone {backend} {shell} pick={destination.pick} onDone={back}
-          onStarted={(id) => (destination = { kind: "starting", id, fromSolo: true })}
+          onStarted={(id) => (destination = { kind: "starting", id, fromSolo: true, launch: false })}
           onLibrary={back} />
       <!-- invited: -->
       {:else if destination.kind === "invited"}
         <Invited {backend} {shell} file={destination.file} onDone={back}
-          onStarted={(id) => (destination = { kind: "starting", id, fromSolo: false })}
+          onStarted={(id) => (destination = { kind: "starting", id, fromSolo: false, launch: false })}
           onNoLink={() => (destination = { kind: "noLink" })} />
       {:else if destination.kind === "noLink"}
         <PlayAlone {backend} {shell} forFriend onDone={() => (destination = { kind: "invited", file: null })}
           onStarted={() => {}} onLibrary={back} />
       {:else if destination.kind === "starting"}
-        <Starting {backend} {shell} id={destination.id} fromSolo={destination.fromSolo} onDone={leaveStarting} onTracker={openTracker} labels={destination.labels}
+        <Starting {backend} {shell} id={destination.id} fromSolo={destination.fromSolo} autoLaunch={destination.launch} reconnecting={status.kind === "reconnecting"} onDone={leaveStarting} onTracker={openTracker} labels={destination.labels}
           onInvite={(id) => openFrom({ kind: "inviting", id })} onRecipe={(r) => openFrom({ kind: "recipe", id: r })} /><!-- friends: onInvite --><!-- runfix-flow: onRecipe -->
       <!-- friends: -->
       {:else if destination.kind === "friendsPick"}
@@ -316,7 +328,7 @@
           onStarted={(id) => (destination = { kind: "inviting", id })} onLibrary={back} />
       {:else if destination.kind === "inviting"}
         <Inviting {backend} {shell} id={destination.id} onDone={back}
-          onStarted={(id) => (destination = { kind: "starting", id, fromSolo: true, labels: FRIENDS_STEPS })} />
+          onStarted={(id) => (destination = { kind: "starting", id, fromSolo: true, labels: FRIENDS_STEPS, launch: false })} />
       <!-- twitch-screen: -->
       {:else if destination.kind === "twitch"}
         <Twitch {backend} {shell} onDone={back} backLabel={backLabel(status, away)} />
@@ -326,7 +338,7 @@
     {:else if which === "tracker" && session}
       <div class="tracker-window">
         <Sidebar {session} {section} {unread} onSection={(s) => (section = s)} onDisconnect={() => backend.disconnect()}
-          onOpen={(d) => (destination = d)} run={live?.run ?? null} onHome={toHome} />
+          onOpen={(d) => (destination = d)} run={live?.run ?? null} onHome={toHome} onLaunch={launchRun} />
         {#if section === "items"}
           <Items items={session.items} />
         {:else if section === "hints"}
@@ -341,7 +353,7 @@
     {:else}
       <!-- library-home: the first screen is Runs or Games; the Games drawer starts Play by myself and Play with friends. -->
       {#if page === "runs"}
-        <Runs {backend} {shell} bind:runs {failed} {sort} onSort={chooseSort} onRefresh={refreshRuns} {live} onTracker={openTracker} onDisconnect={() => backend.disconnect()} {...home} onOpen={openRun} />
+        <Runs {backend} {shell} bind:runs {failed} {sort} onSort={chooseSort} onRefresh={refreshRuns} {live} onTracker={openTracker} onDisconnect={() => backend.disconnect()} {...home} onOpen={openRun} onLaunch={launchRun} />
       {:else if page === "games"}
         <Library {backend} {shell} {live} onTracker={openTracker} {...home}
           onPlay={(path) => (destination = { kind: "play", path })}

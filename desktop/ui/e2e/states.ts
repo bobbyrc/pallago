@@ -689,7 +689,17 @@ export const states: State[] = [
   { name: "runs-reconnecting", query: "screen=runs&scenario=runsReconnecting",
     reach: (p) => expect(p.getByText("Reconnecting…", { exact: true })).toBeVisible() },
   { name: "runs-live-details", query: "screen=runs&scenario=runsLive",
-    reach: async (p) => { await openDetails(p, "Sleepy Lantern"); await expect(p.getByText("Disconnect before you delete it.")).toBeVisible(); } },
+    reach: async (p) => {
+      await openDetails(p, "Sleepy Lantern");
+      await expect(p.getByText("Disconnect before you delete it.")).toBeVisible();
+      await expect(p.getByRole("dialog", { name: "Sleepy Lantern" }).getByRole("button", { name: "Launch game" })).toBeVisible();
+    } },
+  { name: "runs-playing-details", query: "screen=runs&scenario=runsPlaying",
+    reach: async (p) => {
+      await openDetails(p, "Sleepy Lantern");
+      await expect(p.getByText("Playing now", { exact: true })).toBeVisible();
+      await expect(p.getByRole("dialog", { name: "Sleepy Lantern" }).getByRole("button", { name: "Launch game" })).toHaveCount(0);
+    } },
   { name: "runs-live-long", query: "screen=runs&scenario=runsLiveLong",
     reach: (p) => expect(p.locator(".run").first()).toBeVisible() },
   { name: "runs-live-long-details", query: "screen=runs&scenario=runsLiveLong",
@@ -718,6 +728,12 @@ export const states: State[] = [
       await p.getByLabel("Your player name").fill("Bridge");
       await p.getByRole("button", { name: "Join" }).click();
       await expect(p.getByRole("button", { name: "Leave and join" })).toBeVisible();
+    } },
+  { name: "tracker-launch-small", query: "screen=runs&scenario=runsLiveLong",
+    reach: async (p) => {
+      await p.setViewportSize({ width: 860, height: 560 });
+      await p.getByRole("button", { name: /^Open tracker for W/ }).click();
+      await expect(p.locator(".sidebar").getByRole("button", { name: "Launch game" })).toBeVisible();
     } },
   { name: "tracker-run", query: "screen=runs&scenario=runsLive",
     reach: async (p) => {

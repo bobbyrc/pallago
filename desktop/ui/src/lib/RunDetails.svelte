@@ -9,12 +9,12 @@
   import { exactTime, relativeTime } from "./time";
 
   // live is set only when this run is the live connection.
-  let { backend, shell, run, load, live, onopen, onrenamed, onrenamefailed, ondeleted, ontracker, ondisconnect, ondeletefailed }: {
+  let { backend, shell, run, load, live, onopen, onrenamed, onrenamefailed, ondeleted, ontracker, onlaunch, ondisconnect, ondeletefailed }: {
     backend: Backend; shell: Shell; run: SavedGame;
     load: ReturnType<typeof artLoader>;
     live: Live | null;
     onopen: () => void; onrenamed: (run: SavedGame) => void; onrenamefailed: (id: string, message: string) => void;
-    ondeleted: (run: SavedGame) => void; ontracker: () => void; ondisconnect: () => void; ondeletefailed: (id: string, message: string) => void;
+    ondeleted: (run: SavedGame) => void; ontracker: () => void; onlaunch: () => void; ondisconnect: () => void; ondeletefailed: (id: string, message: string) => void;
   } = $props();
 
   let error = $state("");
@@ -114,6 +114,7 @@
 
 <button class="accent-button wide" bind:this={primary} aria-label={action.name} onclick={playing ? ontracker : onopen}>{action.text}</button>
 {#if playing}
+  {#if !run.running}<button class="second wide" onclick={onlaunch}>Launch game</button>{/if}
   <button class="second wide" onclick={() => { primary?.focus(); ondisconnect(); }}>Disconnect</button>
 {/if}
 
@@ -128,7 +129,7 @@
   <dd><time datetime={made.iso} title={made.exact}>{made.rel}</time></dd>
   <dt>Last played</dt>
   {#if playing}
-    <dd>Playing now</dd>
+    <dd>{run.running ? "Playing now" : "Connected"}</dd>
   {:else if played}
     <dd><time datetime={played.iso} title={played.exact}>{played.rel}</time></dd>
   {:else}

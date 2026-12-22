@@ -133,3 +133,54 @@ for (const titleBar of ["on", "off"] as const) {
     expect(found.homeOneLine).toBe(true);
   });
 }
+
+// With a live run whose game is closed, the sidebar also holds Launch game: its status card still fits the window, and
+// Launch game and Disconnect each sit on one line inside it, apart from each other.
+for (const scenario of ["runsLive", "runsLiveLong"] as const) {
+  test(`the sidebar's Launch game fits at 860x560 (${scenario}, title bar on)`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 860, height: 560 });
+    await page.goto(`/?screen=runs&scenario=${scenario}&delay=20`);
+    const name = scenario === "runsLive" ? "Open tracker for Sleepy Lantern" : /^Open tracker for W/;
+    await page.getByRole("button", { name }).click();
+    await expect(page.locator(".sidebar .launch")).toBeVisible();
+    const found = await page.evaluate(() => {
+      const kids = [...document.querySelectorAll(".sidebar > *")].map((el) => ({ name: el.className, box: el.getBoundingClientRect() }));
+      const apart = (a: DOMRect, b: DOMRect) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+      const overlaps = kids.flatMap((a, i) => kids.slice(i + 1).filter((b) => !apart(a.box, b.box)).map((b) => `${a.name} / ${b.name}`));
+      const status = document.querySelector(".sidebar .status")!.getBoundingClientRect();
+      const inside = (el: Element) => {
+        const r = el.getBoundingClientRect();
+        return r.left >= status.left - 0.5 && r.right <= status.right + 0.5 && r.top >= status.top - 0.5 && r.bottom <= status.bottom + 0.5;
+      };
+      const oneLine = (el: Element) => {
+        const line = parseFloat(getComputedStyle(el).lineHeight) || 18;
+        return el.getBoundingClientRect().height <= Math.max(line * 1.6, 40);
+      };
+      const launch = document.querySelector(".sidebar .launch")!;
+      const disconnect = document.querySelector(".sidebar .disconnect")!;
+      return {
+        overlaps,
+        statusInside: status.bottom <= window.innerHeight + 0.5,
+        launchOneLine: oneLine(launch),
+        disconnectOneLine: oneLine(disconnect),
+        launchInStatus: inside(launch),
+        disconnectInStatus: inside(disconnect),
+        launchApart: apart(launch.getBoundingClientRect(), disconnect.getBoundingClientRect()),
+        launchHeight: launch.getBoundingClientRect().height,
+        spacer: document.querySelector(".sidebar .spacer")!.getBoundingClientRect().height,
+        statusBottomInSidebar: status.bottom <= document.querySelector(".sidebar")!.getBoundingClientRect().bottom,
+      };
+    });
+    expect(found.overlaps).toEqual([]);
+    expect(found.statusInside).toBe(true);
+    expect(found.launchOneLine).toBe(true);
+    expect(found.disconnectOneLine).toBe(true);
+    expect(found.launchInStatus).toBe(true);
+    expect(found.disconnectInStatus).toBe(true);
+    expect(found.launchApart).toBe(true);
+    expect(found.launchHeight).toBeGreaterThanOrEqual(24);
+    expect(found.spacer).toBeGreaterThanOrEqual(16);
+    expect(found.statusBottomInSidebar).toBe(true);
+  });
+}

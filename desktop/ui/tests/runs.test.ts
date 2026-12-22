@@ -24,7 +24,7 @@ const rowOf = (title: string) => screen.getByText(title, { selector: "b" }).clos
 const run = (over: Partial<SavedGame> = {}): SavedGame => ({
   id: "g", game: "Stardew Valley", start: { kind: "recipe", id: "stardew" } as SavedGame["start"], name: "Robin",
   title: "Sleepy Lantern", createdMs: 0, playedMs: null, done: 0, total: 0, starting: false, joined: false,
-  friends: null, collecting: false, website: false, finished: false, link: null, live: false, ...over,
+  friends: null, collecting: false, website: false, finished: false, link: null, live: false, running: false, ...over,
 });
 const friend = (name: string) => ({ name, game: "A Link to the Past", missing: false, needsRom: false, romAddable: false });
 

@@ -19,7 +19,8 @@ export type Destination =
   | { kind: "recipe"; id: string }
   // flows: Play by myself's first two steps, and the Play step that starts a game (fromSolo: it came from there).
   | { kind: "solo"; pick: Pick }
-  | { kind: "starting"; id: string; fromSolo: boolean; labels?: string[] }
+  // launch: launch the game by itself once this start is ready (one press of "Launch game"); false for every other way in.
+  | { kind: "starting"; id: string; fromSolo: boolean; labels?: string[]; launch: boolean }
   // twitch-screen:
   | { kind: "twitch" }
   // invited: the one box for a link or a friend's file (`file`: one dropped on Home), and making the file for a friend.

@@ -104,7 +104,7 @@ describe("stream screens from the tracker", () => {
 const game = (over: Partial<SavedGame> = {}): SavedGame => ({
   id: "r1", game: "Stardew Valley", start: { kind: "rom" }, name: "Robin", title: "Sleepy Lantern", createdMs: 0,
   playedMs: null, done: 0, total: 0, starting: false, joined: false, friends: null, collecting: false, website: false,
-  finished: false, link: null, live: false, ...over,
+  finished: false, link: null, live: false, running: false, ...over,
 });
 const sessionIn = (status: ConnectionStatus, over: Partial<SessionView> = {}): SessionView => ({
   status, room: "127.0.0.1:38281", game: "Stardew Valley", slotName: "Robin", doneCount: 5, totalCount: 10,
@@ -147,8 +147,9 @@ describe("withLive", () => {
 
 describe("live words", () => {
   const b = game({ id: "b", live: true });
-  it("metaOf says playing now in place of the time", () => {
-    expect(metaOf(b, 0, true)).toBe("Stardew Valley · By myself · playing now");
+  it("metaOf says playing now while the game runs, connected while it does not", () => {
+    expect(metaOf(game({ live: true, running: true }), 0, true)).toBe("Stardew Valley · By myself · playing now");
+    expect(metaOf(b, 0, true)).toBe("Stardew Valley · By myself · connected");
     expect(metaOf(game({ createdMs: 0 }), 3 * 86_400_000)).toBe("Stardew Valley · By myself · made 3 d ago");
   });
   it("actionOf offers Open tracker while playing, and Open still wins for a starting run", () => {

@@ -497,3 +497,49 @@ test("live: Escape on the leave question keeps the connection and the join form"
   expect(session.status.kind).toBe("connected");
   expect(session.slotName).toBe("Robin");
 });
+
+// Starting may first ask "Allow and continue" for the PC set-up; answer it by keyboard once the question is on screen.
+async function allowIfAsked(page: Page) {
+  const allow = page.getByRole("button", { name: "Allow and continue" });
+  const running = page.getByRole("heading", { level: 1, name: /is running/ });
+  await expect(allow.or(running)).toBeVisible();
+  if (await allow.isVisible()) {
+    await tabTo(page, allow, 60);
+    await page.keyboard.press("Enter");
+  }
+}
+
+// Runs to a live run's Launch game and back to its tracker, with the keyboard only. Launch game opens Starting, whose
+// heading takes focus; the game launches by itself, and the set-up may ask first.
+test("live: Launch game from the run's details starts the game, then the tracker opens", async ({ page }) => {
+  await page.goto("/?screen=runs&scenario=runsLive&delay=20");
+  await tabTo(page, page.getByRole("button", { name: "Details for Sleepy Lantern" }), 60);
+  await page.keyboard.press("Enter");
+  const drawer = page.getByRole("dialog", { name: "Sleepy Lantern" });
+  await expect(drawer).toBeVisible();
+  await tabTo(page, drawer.getByRole("button", { name: "Launch game" }), 60);
+  await page.keyboard.press("Enter");
+  const heading = page.getByRole("heading", { level: 1 });
+  await expect(heading).toBeFocused();
+  await allowIfAsked(page);
+  await expect(heading).toContainText("is running");
+  await tabTo(page, page.getByRole("button", { name: "Open the tracker" }), 60);
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".sidebar .pair-tracker")).toBeFocused();
+});
+
+// From the sidebar's Launch game to Starting, then Starting's Home by keyboard back to Runs, focus on the Runs switch.
+test("live: the sidebar's Launch game opens Starting, and Home returns to Runs", async ({ page }) => {
+  await page.goto("/?screen=runs&scenario=runsLive&delay=20");
+  await tabTo(page, page.getByRole("button", { name: "Open tracker for Sleepy Lantern" }), 60);
+  await page.keyboard.press("Enter");
+  const launch = page.locator(".sidebar .launch");
+  await tabTo(page, launch, 60);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  await allowIfAsked(page);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("is running");
+  await tabTo(page, page.getByRole("button", { name: "Home", exact: true }), 60);
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".pages [aria-current='page']")).toBeFocused();
+});

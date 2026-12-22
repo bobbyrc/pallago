@@ -5,11 +5,12 @@
   import Tile from "../lib/Tile.svelte";
   import type { Destination, Section } from "../lib/routing";
 
-  let { session, run, section, unread, onSection, onDisconnect, onOpen, onHome }: {
+  let { session, run, section, unread, onSection, onDisconnect, onOpen, onHome, onLaunch }: {
     session: SessionView; run: SavedGame | null; section: Section; unread: number; onSection: (s: Section) => void; onDisconnect: () => void;
     // twitch-screen: opens a stream screen over the tracker.
     onOpen: (d: Destination) => void;
     onHome: () => void;                 // back to the Runs and games pages, still connected
+    onLaunch: (id: string) => void;     // the live run is connected but its game is closed: Starting launches it
   } = $props();
 
   // The live connection's saved run names the game; the second line says which game and slot.
@@ -83,6 +84,7 @@
   </div>
   <div class="status" role="status">
     <div class="state"><span class="dot" class:live={session.status.kind === "connected"} style:background={dot}></span>{statusLabel}</div>
+    {#if run && !run.running && !run.starting}<button class="plain launch" onclick={() => onLaunch(run.id)}>Launch game</button>{/if}
     <button class="plain disconnect" onclick={onDisconnect}>Disconnect</button>
   </div>
 </nav>
@@ -171,4 +173,11 @@
   .disconnect { font-size: 11px; color: color-mix(in srgb, var(--sidebar-muted) 70%, var(--sidebar-text)); align-self: flex-start; transition: color var(--dur-base) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
   .disconnect:hover { color: var(--sidebar-text); }
   .disconnect:focus-visible { outline-color: var(--sidebar-text); }
+  .launch {
+    display: block; box-sizing: border-box; width: 100%; height: 28px; padding: 0 10px; text-align: center;
+    margin: 4px 0; border: 1px solid color-mix(in srgb, var(--sidebar-text) 35%, transparent); border-radius: 8px; font-size: 12px; font-weight: 600; color: var(--sidebar-text);
+    transition: background-color var(--dur-base) var(--ease-out);
+  }
+  .launch:hover { background: color-mix(in srgb, var(--sidebar-text) 7%, transparent); }
+  .launch:focus-visible { outline: 2px solid var(--sidebar-text); outline-offset: 2px; }
 </style>

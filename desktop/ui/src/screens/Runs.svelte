@@ -17,7 +17,7 @@
 
   // runs is null until the first list arrives; App keeps the last good list, so a return to this page shows it at once.
   // failed and onRefresh come from App, which does the reading.
-  let { backend, shell, runs = $bindable(null), failed, sort, onSort, onRefresh, live, onTracker, onDisconnect, onOpen, onPage, onInvited, onPatch, onWorld, onHostFile }: {
+  let { backend, shell, runs = $bindable(null), failed, sort, onSort, onRefresh, live, onTracker, onDisconnect, onOpen, onLaunch, onPage, onInvited, onPatch, onWorld, onHostFile }: {
     backend: Backend; shell: Shell;
     runs: SavedGame[] | null;
     failed: boolean;
@@ -26,6 +26,7 @@
     live: Live | null;                  // the live connection: its row shows Open tracker
     onTracker: () => void; onDisconnect: () => void;
     onOpen: (id: string) => void;       // the row's action: App decides Inviting or Starting
+    onLaunch: (id: string) => void;     // the drawer of the live run: Starting launches its game
     onPage: (page: HomePage) => void; onInvited: () => void; onPatch: (path: string) => void;
     onWorld: (path: string) => void; onHostFile: (path: string) => void;
   } = $props();
@@ -177,7 +178,7 @@
         <!-- Keyed by run: a drawer switched to another run must not keep the old run's pending rename, delete or callbacks. -->
         {#key run.id}
           <RunDetails {backend} {shell} {run} {load} live={live?.run?.id === run.id ? live : null} onopen={() => onOpen(run.id)} onrenamed={renamed}
-              onrenamefailed={lateFailed} ondeleted={deleted} ontracker={onTracker} ondisconnect={onDisconnect}
+              onrenamefailed={lateFailed} ondeleted={deleted} ontracker={onTracker} onlaunch={() => onLaunch(run.id)} ondisconnect={onDisconnect}
               ondeletefailed={lateFailed} />
         {/key}
       </GameDrawer>

@@ -4,7 +4,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 for (const [width, height] of [[860, 560], [900, 588]]) {
   for (const appearance of ["light", "dark"] as const) {
-    for (const scenario of ["runsAll", "runsLong", "runsMany", "runsLive", "runsLiveLong", "runsBig"]) {
+    for (const scenario of ["runsAll", "runsLong", "runsMany", "runsLive", "runsLiveLong", "runsBig", "runsPlaying"]) {
       for (const details of [false, true]) {
         const name = `${scenario} fits at ${width}x${height} (${appearance}${details ? ", details open" : ""})`;
         test(name, async ({ page }) => {

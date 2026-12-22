@@ -342,6 +342,8 @@ struct Flow {
     fetch: Arc<FakeFetch>,
     /// How many times the game's own launch was started.
     spawns: Arc<Mutex<usize>>,
+    /// One sender per PC game started: sending (or dropping) it ends that game.
+    ends: Arc<Mutex<Vec<tokio::sync::oneshot::Sender<()>>>>,
 }
 
 fn flow_app(dir: &Path, host: Host, present: Vec<PathBuf>) -> Flow {
@@ -375,12 +377,18 @@ fn flow_app_with(
     parts.fetch.answer(SNI_URL, 200, SNI_ARCHIVE);
     let spawns = Arc::new(Mutex::new(0usize));
     let counted = spawns.clone();
+    let ends = Arc::new(Mutex::new(Vec::new()));
+    let open = ends.clone();
     parts.recipe_spawn = Arc::new(move |_: &LaunchSpec| {
         if host.spawn_fails {
             return Err(io::Error::other("boom"));
         }
         *lock(&counted) += 1;
-        Ok(Box::pin(std::future::pending::<()>()) as BoxFuture<'static, ()>)
+        let (end, ended) = tokio::sync::oneshot::channel::<()>();
+        lock(&open).push(end);
+        Ok(Box::pin(async move {
+            let _ = ended.await;
+        }) as BoxFuture<'static, ()>)
     });
     let launcher = Arc::new(HostLauncher {
         scripted: scripted_launcher(),
@@ -412,6 +420,7 @@ fn flow_app_with(
         launcher,
         fetch,
         spawns,
+        ends,
     }
 }
 
@@ -4541,4 +4550,311 @@ async fn playing_a_recipe_starts_the_filter_over_only_for_a_new_join() {
         wait_for_store(&flow.app, |s| s.room == ADDRESS && s.status == ConnectionStatus::Connected).await;
         assert_eq!(*lock(&flow.app.inner.filter), kept.then_some(TrackerFilter::All), "{name}");
     }
+}
+
+const CHAT_FRAME: &str = r#"[{"cmd":"PrintJSON","type":"Chat","team":0,"slot":2,"message":"hi","data":[{"text":"Mara: hi"}]}]"#;
+const ITEM_FRAME: &str = r#"[{"cmd":"PrintJSON","type":"ItemSend","receiving":1,"item":{"item":5,"location":10,"player":2,"flags":1},"data":[{"type":"player_id","text":"2"},{"text":" sent "}]}]"#;
+
+/// A ROM flow: the RetroArch and core it needs are there, and the good ROM is in the data folder.
+fn rom_flow(dir: &Path, transports: Vec<Arc<FakeTransport>>) -> Flow {
+    let core = dir.join("home/.config/retroarch/cores/mgba_libretro.so");
+    let info = dir.join("home/.config/retroarch/cores/mgba_libretro.info");
+    fs::write(dir.join("emerald.good.gba"), "rom").unwrap();
+    flow_app_with(dir, Host::works(), vec![PathBuf::from(RETROARCH), core, info], transports)
+}
+
+/// Sets up a new ROM run named `name` and waits until it is ready to launch.
+async fn rom_run_ready(flow: &Flow, dir: &Path, name: &str) -> String {
+    let app = &flow.app;
+    let id = app
+        .game_new("Pokemon Emerald".into(), None, name.into(), Map::new(), None)
+        .await
+        .unwrap()
+        .id;
+    wait_for_start(app, |v| !v.running).await;
+    app.play_choose_retroarch(RETROARCH.into()).await;
+    app.play_choose_rom(dir.join("emerald.good.gba").to_string_lossy().into_owned()).await;
+    app.game_start(id.clone()).await.unwrap();
+    wait_for_start(app, |v| v.ready).await;
+    id
+}
+
+/// Ends the RetroArch the run opened, as when the player quits it.
+fn close_retroarch(flow: &Flow) {
+    let configs = flow.launcher.scripted.configs();
+    let index = configs
+        .iter()
+        .rposition(|c| c.arguments.iter().any(|a| a == "--appendconfig"))
+        .expect("RetroArch was launched");
+    flow.launcher.scripted.channels()[index].finish();
+}
+
+/// The saved run `id` as the screens list it.
+async fn run_of(app: &App, id: &str) -> crate::api::SavedGame {
+    app.games().await.into_iter().find(|g| g.id == id).unwrap()
+}
+
+/// A PC game set up and ready to launch, named `name` in its room.
+async fn pc_run_ready(flow: &Flow, name: &str) -> String {
+    let saved = flow
+        .app
+        .game_new("Fake Game".into(), Some("fake".into()), name.into(), Map::new(), None)
+        .await
+        .unwrap();
+    wait_for_start(&flow.app, is_allow).await;
+    flow.app.game_answer(true).await;
+    wait_for_start(&flow.app, |v| v.ready).await;
+    saved.id
+}
+
+/// Ends the first PC game still open.
+fn end_game(flow: &Flow) {
+    let end = lock(&flow.ends).remove(0);
+    let _ = end.send(());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_rom_run_is_running_from_launch_until_retro_arch_closes() {
+    let dir = temp_dir("running-rom");
+    let flow = rom_flow(&dir, vec![answers(), answers(), answers()]);
+    let id = rom_run_ready(&flow, &dir, "Bridge").await;
+    assert!(!run_of(&flow.app, &id).await.running);
+
+    launch_when_ready(&flow.app, &id).await;
+    assert!(run_of(&flow.app, &id).await.running);
+
+    close_retroarch(&flow);
+    wait_for_saved(&flow.app, |g| !g.running).await;
+}
+
+/// Run A's RetroArch stays open while run B is set up and launched: A is running, then B is.
+#[tokio::test(start_paused = true)]
+async fn a_rom_run_keeps_running_while_another_rom_run_is_set_up() {
+    let dir = temp_dir("running-two-roms");
+    let flow = rom_flow(&dir, vec![answers(), answers(), answers()]);
+    let app = &flow.app;
+    let a = rom_run_ready(&flow, &dir, "Bridge").await;
+    launch_when_ready(app, &a).await;
+
+    let b = app
+        .game_new("Pokemon Emerald".into(), None, "Mara".into(), Map::new(), None)
+        .await
+        .unwrap()
+        .id;
+    wait_for_start(app, asks_to_leave).await;
+    app.game_answer(true).await;
+    wait_for_start(app, |v| v.ready).await;
+    assert!(run_of(app, &a).await.running);
+    assert!(!run_of(app, &b).await.running);
+
+    app.game_launch(b.clone()).await.unwrap();
+    wait_for_start(app, asks_to_leave).await;
+    app.game_answer(true).await;
+    wait_for_start(app, |v| v.done).await;
+    assert!(run_of(app, &b).await.running);
+    assert!(!run_of(app, &a).await.running);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pc_run_is_running_from_launch_until_its_game_ends() {
+    let dir = temp_dir("running-pc");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    find_recipe(&flow.app, &dir).await;
+    let id = pc_run_ready(&flow, "Bridge").await;
+    assert!(!run_of(&flow.app, &id).await.running);
+
+    launch_when_ready(&flow.app, &id).await;
+    assert!(run_of(&flow.app, &id).await.running);
+
+    end_game(&flow);
+    wait_for_saved(&flow.app, |g| !g.running).await;
+}
+
+/// A PC run whose game is still open is not running once the tracker disconnects.
+#[tokio::test(start_paused = true)]
+async fn a_pc_run_is_not_running_after_its_tracker_disconnects() {
+    let dir = temp_dir("running-pc-disconnect");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    find_recipe(&flow.app, &dir).await;
+    let id = pc_run_ready(&flow, "Bridge").await;
+    launch_when_ready(&flow.app, &id).await;
+    assert!(run_of(&flow.app, &id).await.running);
+
+    flow.app.disconnect().await;
+    assert!(!run_of(&flow.app, &id).await.running);
+}
+
+/// While the first run of a recipe is open and live, a second run of the same recipe is not running.
+#[tokio::test(start_paused = true)]
+async fn another_run_of_a_pc_recipe_is_not_running_while_the_first_is_open() {
+    let dir = temp_dir("running-pc-other");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    find_recipe(&flow.app, &dir).await;
+    let first = pc_run_ready(&flow, "Bridge").await;
+    launch_when_ready(&flow.app, &first).await;
+    assert!(run_of(&flow.app, &first).await.running);
+
+    let second = new_friends_game(&flow.app).await;
+    assert_ne!(first, second);
+    assert!(run_of(&flow.app, &first).await.running);
+    assert!(!run_of(&flow.app, &second).await.running);
+}
+
+/// A ROM run whose game is open is not launched again: the start view stays as it was.
+#[tokio::test(start_paused = true)]
+async fn a_rom_run_whose_game_is_open_is_not_launched_again() {
+    let dir = temp_dir("launch-open-rom");
+    let flow = rom_flow(&dir, vec![answers(), answers(), answers()]);
+    let id = rom_run_ready(&flow, &dir, "Bridge").await;
+    launch_when_ready(&flow.app, &id).await;
+
+    flow.app.game_start(id.clone()).await.unwrap();
+    let ready = wait_for_start(&flow.app, |v| v.ready).await;
+    let events = lock(&flow.sink.0).len();
+    let launches = flow.launcher.scripted.launches();
+    let error = flow.app.game_launch(id.clone()).await.unwrap_err();
+    assert_eq!(error, "The game is already running.");
+    assert_eq!(flow.app.game_start_view().await, Some(ready));
+    assert!(lock(&flow.sink.0)[events..].iter().all(|e| !matches!(e, Event::Start(_))));
+    assert_eq!(flow.launcher.scripted.launches(), launches, "nothing new is launched");
+    let index = flow.launcher.scripted.configs().iter().rposition(|c| c.arguments.iter().any(|a| a == "--appendconfig")).unwrap();
+    assert!(!flow.launcher.scripted.channels()[index].is_stopped(), "RetroArch is not asked to quit");
+}
+
+/// A PC run whose game is open: its launch fails in words and no second game starts.
+#[tokio::test(start_paused = true)]
+async fn a_pc_run_whose_game_is_open_is_not_launched_again() {
+    let dir = temp_dir("launch-open-pc");
+    let flow = flow_app(&dir, Host::works(), Vec::new());
+    find_recipe(&flow.app, &dir).await;
+    let id = pc_run_ready(&flow, "Bridge").await;
+    launch_when_ready(&flow.app, &id).await;
+
+    flow.app.game_start(id.clone()).await.unwrap();
+    wait_for_start(&flow.app, |v| v.ready).await;
+    flow.app.game_launch(id.clone()).await.unwrap();
+    let view = wait_for_start(&flow.app, |v| !v.running).await;
+    assert_eq!(
+        step_of(&view, StartStep::Launch).state,
+        StepState::Failed { message: "The game is running. Close it first.".into() }
+    );
+    assert_eq!(*lock(&flow.spawns), 1);
+
+    end_game(&flow);
+    wait_for_saved(&flow.app, |g| !g.running).await;
+    launch_when_ready(&flow.app, &id).await;
+    assert_eq!(*lock(&flow.spawns), 2);
+}
+
+/// A ROM launch that fails can be tried again with Launch game.
+#[tokio::test(start_paused = true)]
+async fn a_failed_rom_launch_can_be_retried() {
+    let dir = temp_dir("launch-retry-rom");
+    let flow = rom_flow(&dir, vec![answers(), answers(), answers()]);
+    let id = rom_run_ready(&flow, &dir, "Bridge").await;
+    flow.launcher.scripted.fail_on(flow.launcher.scripted.launches());
+    flow.app.game_launch(id.clone()).await.unwrap();
+    let failed = wait_for_start(&flow.app, |v| !v.running).await;
+    assert!(matches!(step_of(&failed, StartStep::Launch).state, StepState::Failed { .. }));
+    assert!(!run_of(&flow.app, &id).await.running);
+    // A failed launch leaves the launch count where it was, so the same launch would fail again:
+    // an index no launch reaches clears the failure.
+    flow.launcher.scripted.fail_on(usize::MAX);
+
+    launch_when_ready(&flow.app, &id).await;
+    assert!(run_of(&flow.app, &id).await.running);
+}
+
+/// The live run started again after its game closed: the same connection, the same session.
+#[tokio::test(start_paused = true)]
+async fn restarting_the_live_rom_run_keeps_its_connection_and_session() {
+    let dir = temp_dir("live-restart-rom");
+    let tracker = answers();
+    let flow = rom_flow(&dir, vec![tracker.clone(), answers(), answers()]);
+    let id = rom_run_ready(&flow, &dir, "Bridge").await;
+    launch_when_ready(&flow.app, &id).await;
+    tracker.push(CHAT_FRAME);
+    tracker.push(ITEM_FRAME);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    close_retroarch(&flow);
+    wait_for_saved(&flow.app, |g| !g.running).await;
+    assert_restart_keeps_connection(&flow, &id).await;
+}
+
+/// The live PC run started again after its game closed: the same connection, the same session.
+#[tokio::test(start_paused = true)]
+async fn restarting_the_live_pc_run_keeps_its_connection_and_session() {
+    let dir = temp_dir("live-restart-pc");
+    let tracker = answers();
+    let (flow, id) = live_hosted_run(&dir, vec![tracker.clone(), answers()]).await;
+    tracker.push(CHAT_FRAME);
+    tracker.push(ITEM_FRAME);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    end_game(&flow);
+    wait_for_saved(&flow.app, |g| !g.running).await;
+    assert_restart_keeps_connection(&flow, &id).await;
+}
+
+/// Starts the live run `id` again and launches it, then checks the tracker never left the room.
+async fn assert_restart_keeps_connection(flow: &Flow, id: &str) {
+    let app = &flow.app;
+    let before = app.session().await;
+    assert!(!before.chat.is_empty() && !before.activity.is_empty(), "the session has chat and items to compare");
+    let urls = flow.connector.urls().len();
+    let events = lock(&flow.sink.0).len();
+    app.game_start(id.to_string()).await.unwrap();
+    wait_for_start(app, |v| v.ready).await;
+    app.game_launch(id.to_string()).await.unwrap();
+    wait_for_start(app, |v| v.done).await;
+
+    assert_eq!(flow.connector.urls().len(), urls, "the tracker does not join again");
+    let statuses: Vec<ConnectionStatus> = lock(&flow.sink.0)[events..]
+        .iter()
+        .filter_map(|e| match e {
+            Event::Session(view) => Some(view.status.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(statuses.iter().all(|s| *s == ConnectionStatus::Connected), "{statuses:?}");
+    let after = app.session().await;
+    assert_eq!((after.activity, after.chat), (before.activity, before.chat));
+    assert_eq!(live_runs(app).await, vec![id.to_string()]);
+}
+
+/// Starting the live run while its tracker reconnects keeps the run live, with no question.
+#[tokio::test(start_paused = true)]
+async fn restarting_the_live_run_while_the_tracker_reconnects_keeps_it_live() {
+    let dir = temp_dir("live-start-reconnecting");
+    let tracker = answers();
+    let (flow, id) = live_hosted_run(&dir, vec![tracker.clone(), answers(), answers()]).await;
+    tracker.close();
+    wait_for_store(&flow.app, |s| s.status == ConnectionStatus::Reconnecting).await;
+    flow.app.game_start(id.clone()).await.unwrap();
+    wait_for_start(&flow.app, |v| v.ready || v.ask.is_some()).await;
+    assert!(leave_asks(&flow.sink).is_empty());
+    assert_eq!(live_runs(&flow.app).await, vec![id.clone()]);
+    wait_for_store(&flow.app, |s| s.status == ConnectionStatus::Connected).await;
+    assert_eq!(live_runs(&flow.app).await, vec![id]);
+}
+
+/// Another run at the same address and player learns its own multiworld: it is the live one,
+/// and the run that was live before is not.
+#[tokio::test(start_paused = true)]
+async fn another_run_at_the_same_address_learns_its_own_multiworld() {
+    let dir = temp_dir("live-other-run-seed");
+    let info = HANDSHAKE[0].replace("\"seed_name\":\"S\"", "\"seed_name\":\"T\"");
+    let other = FakeTransport::new(&[&info, HANDSHAKE[1], HANDSHAKE[2]], false);
+    let (flow, first) = live_hosted_run(&dir, vec![answers(), other, answers()]).await;
+    let second = flow
+        .app
+        .game_new("Fake Game".into(), Some("fake".into()), "Bridge".into(), Map::new(), None)
+        .await
+        .unwrap()
+        .id;
+    wait_for_start(&flow.app, asks_to_leave).await;
+    flow.app.game_answer(true).await;
+    wait_for_start(&flow.app, |v| v.ready).await;
+    wait_for_store(&flow.app, |s| s.seed_name == "T" && s.status == ConnectionStatus::Connected).await;
+    assert_eq!(live_runs(&flow.app).await, vec![second.clone()]);
+    assert!(!run_of(&flow.app, &first).await.live);
 }

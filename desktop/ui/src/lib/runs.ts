@@ -61,7 +61,7 @@ export function withLive(runs: SavedGame[], live: Live | null): SavedGame[] {
   return [mine, ...runs.filter((g) => g.id !== mine.id)];
 }
 
-export const metaOf = (g: SavedGame, now: number, playing = false) => [g.game, whoWith(g), playing ? "playing now" : whenOf(g, now)].filter(Boolean).join(" · ");
+export const metaOf = (g: SavedGame, now: number, playing = false) => [g.game, whoWith(g), playing ? (g.running ? "playing now" : "connected") : whenOf(g, now)].filter(Boolean).join(" · ");
 
 /** The row's button: Open for a run that is starting, then Open tracker while playing, then Invite, Start, Continue. */
 export function actionOf(g: SavedGame, playing = false): { text: string; name: string } {

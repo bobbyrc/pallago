@@ -103,6 +103,7 @@ impl GameRecord {
             link: self.link.clone(),
             finished: self.finished,
             live: false,
+            running: false,
         }
     }
 
