@@ -342,7 +342,10 @@ export const states: State[] = [
       await expect(p.getByRole("button", { name: /^SBURBelago/ }).getByText("Artwork not available")).toBeVisible(); } },
   { name: "library-community-tools", query: "screen=home&scenario=libraryCommunity",
     reach: async (p) => { await section(p, "Community games"); await p.getByLabel("Show tools and add-ons").click();
-      await expect(p.getByRole("button", { name: /^Universal Tracker/ }).getByText("Artwork not available")).toBeVisible(); } },
+      // On the second row: a cover is looked up only once its tile is in view, and fonts decide whether it is.
+      const tool = p.getByRole("button", { name: /^Universal Tracker/ });
+      await tool.scrollIntoViewIfNeeded();
+      await expect(tool.getByText("Artwork not available")).toBeVisible(); } },
   { name: "library-console-menu", query: "screen=home&scenario=libraryCommunity",
     reach: async (p) => {
       await expect(p.getByRole("button", { name: /^A Hat in Time/ })).toBeVisible();
