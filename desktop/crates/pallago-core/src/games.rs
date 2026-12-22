@@ -53,6 +53,9 @@ pub(crate) struct GameRecord {
     /// The archipelago.gg room link, once its room was opened.
     #[serde(default)]
     pub link: Option<String>,
+    /// The session reached its goal at least once; never unset.
+    #[serde(default)]
+    pub finished: bool,
 }
 
 // friends:
@@ -97,6 +100,8 @@ impl GameRecord {
             }),
             collecting: self.collecting(),
             website: self.website,
+            link: self.link.clone(),
+            finished: self.finished,
         }
     }
 
@@ -425,6 +430,7 @@ mod tests {
             friends: None,
             website: false,
             link: None,
+            finished: false,
         }
     }
 
@@ -437,6 +443,34 @@ mod tests {
             writer.write_all(bytes).unwrap();
         }
         writer.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn a_game_saved_before_finished_loads_unfinished_and_the_view_keeps_the_link_not_the_password()
+    {
+        let dir = temp_dir("games-finished");
+        let path = dir.join("games.json");
+        fs::write(
+            &path,
+            r#"[{"id":"a","game":"G","start":{"kind":"rom"},"name":"N","createdMs":1}]"#,
+        )
+        .unwrap();
+        assert!(!load(&path)[0].finished);
+        let done = GameRecord {
+            finished: true,
+            website: true,
+            link: Some("https://archipelago.gg/room/abc".into()),
+            password: "pw-secret".into(),
+            ..record("b", 2, None)
+        };
+        let view = done.view(false);
+        assert!(view.finished);
+        assert_eq!(
+            view.link.as_deref(),
+            Some("https://archipelago.gg/room/abc")
+        );
+        let json = serde_json::to_string(&view).unwrap();
+        assert!(!json.contains("pw-secret"), "{json}");
     }
 
     #[test]

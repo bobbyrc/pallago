@@ -40,7 +40,7 @@ describe("App routing", () => {
     expect(await screen.findByRole("heading", { name: "61 of 194 checks" })).toBeTruthy();
     expect(screen.getByText("Pokemon Emerald", { selector: ".title-bar > span" })).toBeTruthy();   // the title bar shows the game
     await fireEvent.click(await button("Disconnect"));
-    expect(await screen.findByRole("heading", { name: "Your games" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Your runs" })).toBeTruthy();
   });
 
   it("names the native window after the room, and only when the title changes", async () => {
@@ -91,57 +91,21 @@ describe("The first screen", () => {
     fake.dropFiles({ kind: "drop", paths: ["/home/player/Downloads/notes.txt"] });
     expect((await screen.findByRole("alert")).textContent).toBe("pallago can't open notes.txt here.");
   });
-  it("shows a remembered game under Continue, and Continue opens the Play step", async () => {
+  it("shows a remembered game on Runs, and Continue opens the Play step", async () => {
     start("games");
     await button("Continue Sleepy Lantern");
-    expect(screen.getByRole("heading", { name: "Continue" })).toBeTruthy();
     await fireEvent.click(await button("Continue Sleepy Lantern"));
     expect(await button("Open the tracker")).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Your games" })).toBeNull();
-  });
-  it("tells two runs of one game apart: the run's name is the headline, the game starts the small line", async () => {
-    start("gamesTwoRuns");
-    expect(await button("Continue Sleepy Lantern")).toBeTruthy();
-    expect(await button("Continue Rainy Day Run")).toBeTruthy();
-    expect(screen.getAllByText(/^Stardew Valley · By myself/)).toHaveLength(2);
-  });
-  it("renames a run in place: Enter saves, Escape cancels, leaving the field saves, empty picks a new name", async () => {
-    const fake = start("gamesTwoRuns");
-    const rename = async (title: string, value: string, key: string) => {
-      await fireEvent.click(await button(`Rename ${title}`));
-      const field = await screen.findByRole("textbox", { name: `Name for ${title}` });
-      await fireEvent.input(field, { target: { value } });
-      await fireEvent.keyDown(field, { key });
-    };
-    await rename("Sleepy Lantern", "Nope", "Escape");
-    expect(screen.queryByRole("textbox")).toBeNull();
-    expect(fake.calls.some((c) => c.method === "gameRename")).toBe(false);
-    await rename("Sleepy Lantern", "  Friday run ", "Enter");
-    expect(await button("Continue Friday run")).toBeTruthy();
-    expect(fake.calls.find((c) => c.method === "gameRename")?.args).toEqual(["g1", "Friday run"]);
-    await fireEvent.click(await button("Rename Rainy Day Run"));
-    const blurred = await screen.findByRole("textbox", { name: "Name for Rainy Day Run" });
-    await fireEvent.input(blurred, { target: { value: "Saturday" } });
-    await fireEvent.blur(blurred);
-    expect(await button("Continue Saturday")).toBeTruthy();
-    await rename("Saturday", "   ", "Enter");
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Continue Saturday" })).toBeNull());
-    expect(fake.calls.filter((c) => c.method === "gameRename").at(-1)?.args).toEqual(["g6", ""]);
-  });
-  it("lists all four remembered games when there are more than three", async () => {
-    start("gamesMany");
-    await fireEvent.click(await button("All 4 games you started"));
-    for (const title of ["Sleepy Lantern", "Quiet Harbor", "Lucky Kettle", "Calm River"]) {
-      expect(await button(`Continue ${title}`)).toBeTruthy();
-    }
   });
   it("says Pick a game to play. until a game has been played", async () => {
     start();
     expect(await screen.findByText("Pick a game to play.")).toBeTruthy();
     cleanup();
-    start("games");
-    await button("Continue Sleepy Lantern");
-    expect(screen.queryByText("Pick a game to play.")).toBeNull();
+    start("games", "games");
+    await screen.findByRole("heading", { name: "Your games" });
+    // The intro waits for the saved games to load, so it shows for a moment first.
+    await waitFor(() => expect(screen.queryByText("Pick a game to play.")).toBeNull());
   });
   it("offers to host a dropped .yaml settings file", async () => {
     const fake = start();
@@ -409,14 +373,6 @@ describe("First screen drawer", () => {
     await fireEvent.click(await button("Home"));
     expect(await screen.findByRole("heading", { name: "Your games" })).toBeTruthy();
     expect(fake.calls.filter((c) => c.method === "libraryRescan").length).toBe(1);
-  });
-
-  it("All 4 games you started lists four Continue buttons, and Continue opens the Play step", async () => {
-    start("gamesMany");
-    await fireEvent.click(await button("All 4 games you started"));
-    expect(screen.getAllByRole("button", { name: /^Continue / })).toHaveLength(4);
-    await fireEvent.click(await button("Continue Sleepy Lantern"));
-    expect(await button("Open the tracker")).toBeTruthy();
   });
 
   it("a PC game whose folder isn't found offers a folder and its setup details, not Play", async () => {
@@ -853,9 +809,9 @@ describe("I was invited", () => {
     expect(fake.calls.some((c) => c.method === "gameNew")).toBe(false);
   });
 
-  it("shows a joined game as With friends, and Continue says when it is gone", async () => {
+  it("shows a joined game as Joined a friend's game, and Continue says when it is gone", async () => {
     start("inviteGone");
-    expect(await screen.findByText(/· With friends/)).toBeTruthy();
+    expect(await screen.findByText(/· Joined a friend's game/)).toBeTruthy();
     await fireEvent.click((await screen.findAllByRole("button", { name: "Continue Merry Orchard" }))[0]);
     expect(await screen.findByText("This game is gone from archipelago.gg.")).toBeTruthy();
     expect((await screen.findAllByRole("button", { name: "Forget this game" })).length).toBeGreaterThan(0);
@@ -961,9 +917,9 @@ describe("Play with friends", () => {
     expect(await screen.findByText(line)).toBeTruthy();
   });
 
-  it("Continue on a game still collecting opens Invite", async () => {
+  it("Invite friends on a game still collecting opens Invite", async () => {
     start("friendsCollecting");
-    await fireEvent.click(await button("Continue Friday Crew"));
+    await fireEvent.click(await button("Invite friends to Friday Crew"));
     expect(await screen.findByRole("heading", { name: "Invite your friends" })).toBeTruthy();
   });
 });

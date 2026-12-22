@@ -26,6 +26,7 @@ export function params(search = typeof location === "undefined" ? "" : location.
     appearance: q.get("appearance"),
     delayMs: q.has("delay") ? Number(q.get("delay")) : undefined,
     hold: q.get("hold") ?? undefined,
+    titleBar: q.get("titleBar") !== "off",   // titleBar=off: the browser tests of Windows and Linux, which have no pallago title bar
   };
 }
 

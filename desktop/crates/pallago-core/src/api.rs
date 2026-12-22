@@ -1079,6 +1079,11 @@ pub struct SavedGame {
     pub collecting: bool,
     /// It runs on archipelago.gg rather than this computer.
     pub website: bool,
+    /// The run reached its goal at least once.
+    pub finished: bool,
+    /// The archipelago.gg link of a game pallago set up there; null before it opens there, and for
+    /// every other run.
+    pub link: Option<String>,
 }
 
 // friends:

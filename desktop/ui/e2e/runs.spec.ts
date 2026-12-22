@@ -1,0 +1,144 @@
+// The Runs page and the first screen's header at the smallest window sizes: nothing spills sideways, no action or switch
+// label wraps, and the header's buttons keep apart when the title bar is off (Windows and Linux).
+import { expect, test } from "@playwright/test";
+
+for (const [width, height] of [[860, 560], [900, 588]]) {
+  for (const appearance of ["light", "dark"] as const) {
+    for (const scenario of ["runsAll", "runsLong", "runsMany"]) {
+      for (const details of [false, true]) {
+        const name = `${scenario} fits at ${width}x${height} (${appearance}${details ? ", details open" : ""})`;
+        test(name, async ({ page }) => {
+          await page.emulateMedia({ reducedMotion: "reduce", colorScheme: appearance });
+          await page.setViewportSize({ width, height });
+          await page.goto(`/?screen=runs&scenario=${scenario}&appearance=${appearance}&delay=20`);
+          const first = page.locator(".run").first();
+          await expect(first).toBeVisible();
+          if (details) {
+            await first.getByRole("button", { name: /^Details for / }).click();
+            await expect(page.getByRole("dialog")).toBeVisible();
+          }
+          const found = await page.evaluate(() => {
+            // Text that ends in an ellipsis or a clamp is cut on purpose; anything else that overflows is a bug.
+            const over = (el: Element) => {
+              const s = getComputedStyle(el);
+              if (el.classList.contains("sr-only") || s.textOverflow === "ellipsis" || s.webkitLineClamp !== "none") return false;
+              if (s.overflowX === "auto" || s.overflowX === "scroll") return false;
+              return el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1;
+            };
+            // A control label that takes more than one line.
+            const wrapped = (el: Element) => {
+              const line = parseFloat(getComputedStyle(el).lineHeight) || 18;
+              return el.getBoundingClientRect().height > Math.max(line * 1.6, 40);
+            };
+            const sideways = [document.documentElement, document.querySelector(".page"), document.querySelector(".drawer")]
+              .filter((el): el is Element => el !== null && el.scrollWidth > el.clientWidth + 1)
+              .map((el) => `${el.tagName}.${el.className}`);
+            const spills = [...document.querySelectorAll(".run *, .drawer *")].filter(over).map((el) => `${el.tagName}.${el.className}`);
+            const wraps = [...document.querySelectorAll(".act, .pages button, [role=radiogroup] label")]
+              .filter(wrapped).map((el) => el.textContent?.trim());
+            // Each action button stays inside its own row.
+            const actsOut = [...document.querySelectorAll(".run .act")].filter((act) => {
+              const row = act.closest(".run")!.getBoundingClientRect();
+              return act.getBoundingClientRect().right > row.right + 0.5 || over(act);
+            }).map((el) => el.textContent?.trim());
+            return { sideways, spills, wraps, actsOut };
+          });
+          expect(found.sideways).toEqual([]);
+          expect(found.spills).toEqual([]);
+          expect(found.wraps).toEqual([]);
+          expect(found.actsOut).toEqual([]);
+        });
+      }
+    }
+  }
+}
+
+type Box = { x: number; y: number; width: number; height: number };
+const apart = (a: Box, b: Box) =>
+  a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+
+// With no title bar the Advanced button floats over the header, so it must not sit on top of the header's other controls.
+test("with no title bar, Advanced and I was invited stay apart on Runs", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 860, height: 560 });
+  await page.goto("/?screen=runs&scenario=runsAll&titleBar=off&delay=20");
+  await expect(page.locator(".run").first()).toBeVisible();
+  const advanced = await page.getByRole("button", { name: "Advanced" }).boundingBox();
+  const invited = await page.getByRole("button", { name: "I was invited" }).boundingBox();
+  expect(advanced).not.toBeNull();
+  expect(invited).not.toBeNull();
+  expect(apart(advanced!, invited!)).toBe(true);
+});
+
+test("with no title bar, Advanced, the search, ROM folders and I was invited stay apart on Games", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 860, height: 560 });
+  await page.goto("/?screen=games&titleBar=off&delay=20");
+  await expect(page.getByRole("heading", { name: "Your games" })).toBeVisible();
+  const boxes = [
+    await page.getByRole("button", { name: "Advanced" }).boundingBox(),
+    await page.getByRole("searchbox", { name: "Search games" }).boundingBox(),
+    await page.getByRole("button", { name: /ROM folders/ }).boundingBox(),
+    await page.getByRole("button", { name: "I was invited" }).boundingBox(),
+  ];
+  for (const box of boxes) expect(box).not.toBeNull();
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) expect(apart(boxes[i]!, boxes[j]!)).toBe(true);
+  }
+});
+
+// The press-and-drag tests: a row's progress bar and the Delete link, at the smallest window.
+test.describe("runs at 860x560", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 860, height: 560 });
+    await page.goto("/?screen=runs&scenario=runsAll&delay=20");
+    await expect(page.locator(".run").first()).toBeVisible();
+  });
+
+  test("a click on a row's progress bar opens that run's details", async ({ page }) => {
+    const row = page.locator(".run", { hasText: "Rainy Day Run" });
+    const bar = row.locator(".fill").first();
+    await expect(bar).toBeVisible();
+    const box = await bar.boundingBox();
+    expect(box).not.toBeNull();
+    await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2);
+    await expect(page.getByRole("dialog", { name: "Rainy Day Run" })).toBeVisible();
+  });
+
+  test("a press on Delete run… after Rename still opens the confirmation box", async ({ page }) => {
+    await page.getByRole("button", { name: "Details for Rainy Day Run" }).click();
+    await expect(page.getByRole("dialog", { name: "Rainy Day Run" })).toBeVisible();
+    await page.getByRole("button", { name: "Rename" }).click();
+    await expect(page.getByRole("textbox", { name: "Name for Rainy Day Run" })).toBeFocused();
+    const del = await page.getByRole("button", { name: "Delete run…" }).boundingBox();
+    expect(del).not.toBeNull();
+    const x = del!.x + del!.width / 2;
+    const y = del!.y + del!.height / 2;
+    // The press moves focus off the name field, which saves and closes it; the release then lands on Delete run….
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await expect(page.getByRole("textbox", { name: "Name for Rainy Day Run" })).toBeHidden();
+    await page.mouse.up();
+    await expect(page.getByRole("alertdialog")).toBeVisible();
+  });
+});
+
+// A run made from Games: the file dropped on the page starts a run, Stop ends its start, and Home shows the run on Runs.
+// The delay keeps the start running long enough for Stop to be clicked.
+test("a run made from Games lands on Runs", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/?screen=games&delay=1000");
+  const region = page.getByRole("region", { name: "Your games" });
+  await expect(region).toBeVisible();
+  const files = await page.evaluateHandle(() => {
+    const data = new DataTransfer();
+    data.items.add(new File(["x"], "AP_1_P1_Bridge.apemerald"));
+    return data;
+  });
+  await region.dispatchEvent("drop", { dataTransfer: files });
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await page.getByRole("button", { name: "Home" }).click();
+  await expect(page.getByRole("heading", { name: "Your runs" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Start / }).first()).toBeVisible();
+});

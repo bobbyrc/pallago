@@ -45,7 +45,8 @@ test("the first screen says no Archipelago machinery words", async ({ page }) =>
 
 test("the first screen with remembered games says no machinery words", async ({ page }) => {
   await open(page, "screen=home&scenario=games");
-  await expect(page.getByRole("heading", { name: "Continue" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your runs" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Continue Sleepy Lantern" })).toBeVisible();
   await expectPlainWords(page);
 });
 
@@ -130,8 +131,9 @@ test("Pokemon Emerald, picked to done, says no machinery words", async ({ page }
   await expect(page.locator(".title-bar > span")).toHaveText("pallago");
 });
 
-// invited: every state of "I was invited", the file for a friend, and a joined game on Home and Continue.
-for (const state of states.filter((s) => /^(invited|no-link|home-with-friends|continue-gone)/.test(s.name))) {
+// invited: every state of "I was invited", the file for a friend, and a joined game on Runs.
+// runs: every state of the Runs page.
+for (const state of states.filter((s) => /^(invited|no-link|continue-gone|runs)/.test(s.name))) {
   test(`${state.name} says no machinery words`, async ({ page }) => {
     await open(page, state.query);
     await state.reach?.(page);
@@ -150,8 +152,8 @@ test("a joined game asking for the friend's file says no machinery words", async
   await expectPlainWords(page);
 });
 
-// friends: every state of Play with friends, and the Continue row of a game with friends.
-for (const state of states.filter((s) => /^(friends-|home-friends$)/.test(s.name))) {
+// friends: every state of Play with friends.
+for (const state of states.filter((s) => /^friends-/.test(s.name))) {
   test(`${state.name} says no machinery words`, async ({ page }) => {
     await open(page, state.query);
     await state.reach?.(page);

@@ -18,7 +18,7 @@ Early, and not released yet.
 
 **Works today**
 
-- **Your games**, the first screen: every game pallago can play, as a cover grid by console, with the games you started on top to continue. Choose a game to play it by yourself or with friends; **I was invited** takes a link or file from a friend. Drop a patch file on it to play that. The screens for people who know Archipelago (player file, hosting, joining by address, community games, stream overlay) are under **Advanced**. Recent rooms come back with Resume under Advanced.
+- **Your runs and games**, the first screen, with two pages at the top. **Runs** lists every run you started: continue it, see who is in it, rename it, copy its invite link or delete it; pallago opens here once you have one. **Games** is every game pallago can play, as a cover grid by console. Choose a game to play it by yourself or with friends; **I was invited** takes a link or file from a friend. Drop a patch file on it to play that. The screens for people who know Archipelago (player file, hosting, joining by address, community games, stream overlay) are under **Advanced**. Recent rooms come back with Resume under Advanced.
 - **Join:** paste an archipelago.gg room link or an address, then pick your name from the room's
   players.
 - **Make my player file** for any game the bundled Archipelago ships, including list, set and dict

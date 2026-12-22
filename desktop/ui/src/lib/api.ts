@@ -923,6 +923,10 @@ export interface SavedGame {
   collecting: boolean;
   /** It runs on archipelago.gg rather than this computer. */
   website: boolean;
+  /** The run reached its goal at least once. */
+  finished: boolean;
+  /** The archipelago.gg link of a game pallago set up there; null before it opens there, and for every other run. */
+  link: string | null;
 }
 
 export type StartStep = "shuffle" | "room" | "setUp" | "launch";
