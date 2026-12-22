@@ -693,6 +693,8 @@ impl App {
             let password = (!password.is_empty()).then_some(password);
             // flows: a tracker already in this room as this slot keeps its connection.
             if !super::in_room_as(&inner.store, &address, &slot) {
+                // As in `join`: a new join starts the tracker's filter over.
+                *lock(&inner.filter) = None;
                 let mine = inner.join_generation.fetch_add(1, SeqCst) + 1;
                 let inner = inner.clone();
                 tokio::spawn(async move {

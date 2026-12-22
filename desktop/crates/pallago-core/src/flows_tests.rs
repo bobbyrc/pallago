@@ -4522,3 +4522,23 @@ async fn playing_a_recipe_by_link_remembers_the_link() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(flow.app.recent_rooms().await[0].target, ROOM_PAGE);
 }
+
+/// A recipe that joins a new game starts the tracker's filter over; one that finds the tracker
+/// already in its game leaves the filter alone.
+#[tokio::test(start_paused = true)]
+async fn playing_a_recipe_starts_the_filter_over_only_for_a_new_join() {
+    for (name, connected_to, kept) in [("same", ADDRESS, true), ("new", ELSEWHERE, false)] {
+        let dir = temp_dir(&format!("recipe-filter-{name}"));
+        let flow = flow_app_with(&dir, Host::works(), Vec::new(), vec![answers(), answers()]);
+        find_recipe(&flow.app, &dir).await;
+        flow.app.recipe_install("fake".into()).await.unwrap();
+        join_by_hand(&flow.app, connected_to).await;
+        flow.app.set_tracker_filter(TrackerFilter::All).await;
+        flow.app
+            .recipe_play("fake".into(), ADDRESS.into(), "Bridge".into(), String::new())
+            .await
+            .unwrap();
+        wait_for_store(&flow.app, |s| s.room == ADDRESS && s.status == ConnectionStatus::Connected).await;
+        assert_eq!(*lock(&flow.app.inner.filter), kept.then_some(TrackerFilter::All), "{name}");
+    }
+}
