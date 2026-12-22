@@ -161,6 +161,7 @@ test("on Runs, the tabs' highlight fits its tab when a search swaps the counts' 
   await search.fill("alpha");
   await expect(page.getByText("Active 10", { exact: true })).toBeVisible();
   await expect.poll(spare).toBeLessThan(1);
+  await page.waitForTimeout(100);   // let the control's own resize callback pass, or it would measure for the counts below
   await search.fill("beta");
   await expect(page.getByText("Active 9", { exact: true })).toBeVisible();
   await expect(page.getByText("Finished 10", { exact: true })).toBeVisible();
