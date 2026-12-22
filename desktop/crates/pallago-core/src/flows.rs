@@ -503,6 +503,27 @@ impl Inner {
         tracking.is_some_and(|t| t.id == g.id && t.matches(&lock(&self.store)))
     }
 
+    /// pallago started this run's game and it has not ended yet.
+    fn game_running(&self, g: &GameRecord) -> bool {
+        match &g.start {
+            // shortcut: pallago knows which PC game runs, not for which run, so a second run of the same game started while the first one's window is still open counts as running; upgrade by keeping the run's id with the running recipe.
+            GameStart::Recipe { id } => self.is_live(g) && lock(&self.recipes).running.contains(id),
+            GameStart::Rom => {
+                let Some(patch) = self.supervisor.running_patch() else {
+                    return false;
+                };
+                if settings_made(&g.game) {
+                    lock(&self.settings)
+                        .roms
+                        .get(&site_rom_key(&g.game, &g.name))
+                        .is_some_and(|rom| Path::new(rom) == patch)
+                } else {
+                    patch.parent() == games::folder(&self.data_dir, &g.id).ok().as_deref()
+                }
+            }
+        }
+    }
+
     /// Learns which multiworld the tracked game is, once its start's join is connected.
     fn flows_learn_seed(&self) {
         let Some(tracking) = lock(&self.flows).tracking.clone() else {
@@ -579,6 +600,7 @@ impl App {
     fn listed(&self, g: &GameRecord, starting: bool) -> SavedGame {
         let mut view = g.view(starting);
         view.live = self.inner.is_live(g);
+        view.running = self.inner.game_running(g);
         if let (true, Ok(folder), Some(shown), Some(kept)) = (
             g.collecting(),
             games::folder(&self.inner.data_dir, &g.id),
@@ -1489,16 +1511,28 @@ impl App {
         // this game's room, so no other join is credited to it.
         self.flows_leave_for(mine, &record, &address, &mut left)
             .await?;
+        // The multiworld learnt before is kept only for this same live run in this room: while the
+        // tracker reconnects no seed can be learnt, and another game at the same address must not be
+        // taken for this run. Any other start begins with none.
+        let room = address.trim().to_string();
+        let live = self.inner.is_live(&record);
+        let known = lock(&self.inner.flows)
+            .tracking
+            .as_ref()
+            .filter(|t| t.id == id && t.name == record.name && t.room == room)
+            .and_then(|t| t.seed.clone());
         let tracking = Tracking {
             id: id.to_string(),
             name: record.name.clone(),
-            room: address.trim().to_string(),
-            seed: None,
+            room,
+            seed: if live { known } else { None },
         };
+        // A tracker already in this room as this player is not joining: a Stop must not hang up its live connection.
+        let joining = !super::in_room_as(&self.inner.store, &address, &record.name);
         if !self.inner.flows_edit(mine, |flows| {
             flows.tracking = Some(tracking);
             flows.progress = None;
-            flows.joining = true;
+            flows.joining = joining;
         }) {
             return Err(Halt);
         }
@@ -1667,17 +1701,25 @@ impl App {
     /// Starts the game of a ready start, as run `mine`'s launch. Returns at once; the launch
     /// reports through `Event::Start`.
     pub(super) async fn flows_game_launch(&self, id: String) -> Result<(), String> {
+        // A ROM run's open game is known only to its supervisor, so this is checked before the flows lock.
+        let rom_open = self
+            .inner
+            .load_games()
+            .into_iter()
+            .find(|g| g.id == id)
+            .is_some_and(|g| g.start == GameStart::Rom && self.inner.game_running(&g));
         let (mine, view) = {
             let mut guard = lock(&self.inner.flows);
             let FlowState { view, run, .. } = &mut *guard;
             let Some(view) = view.as_mut().filter(|v| v.game_id == id && v.ready) else {
                 return Err("Start the game first.".into());
             };
-            if view.done {
-                return Err("The game is already running.".into());
-            }
             if view.running {
                 return Err("pallago is already starting a game.".into());
+            }
+            // A PC game's refusal is its launch step's ("The game is running. Close it first.").
+            if view.done || rom_open {
+                return Err("The game is already running.".into());
             }
             *run += 1;
             view.running = true;

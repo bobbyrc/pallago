@@ -942,7 +942,7 @@ describe("Starting set-up progress", () => {
       games: () => games,
       gameStartView: async () => null,
     } as unknown as Backend;
-    render(Starting, { backend, shell: {} as Shell, id: "g1", fromSolo: true, onDone: () => {}, onTracker: () => {} });
+    render(Starting, { backend, shell: {} as Shell, id: "g1", fromSolo: true, autoLaunch: false, reconnecting: false, onDone: () => {}, onTracker: () => {} });
     const emit = (e: PallagoEvent) => handlers.forEach((h) => h(e));
     const progress = (id: string, stage: string, done: number, total: number) =>
       emit({ kind: "recipeProgress", value: { id, progress: { stage, done, total } } });
@@ -1180,7 +1180,7 @@ describe("Finished ROM games", () => {
     const fake = new Fake({ scenario: "", delayMs: 0, now: () => 0 });
     fakes.push(fake);
     const saved = await fake.backend.gameNew("Final Fantasy Mystic Quest", null, "Ash", {}, "");
-    render(Starting, { backend: fake.backend, shell: fake.shell, id: saved.id, fromSolo: true, onDone: () => {}, onTracker: () => {} });
+    render(Starting, { backend: fake.backend, shell: fake.shell, id: saved.id, fromSolo: true, autoLaunch: false, reconnecting: false, onDone: () => {}, onTracker: () => {} });
     await fireEvent.click(await button("Open ap.ffmqrando.net"));
     expect(fake.opened).toEqual(["https://ap.ffmqrando.net/Archipelago"]);
     expect(await button("Show the game's file")).toBeTruthy();

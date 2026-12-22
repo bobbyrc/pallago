@@ -935,6 +935,8 @@ export interface SavedGame {
   link: string | null;
   /** The tracker is connected (or reconnecting) to this run now. Never stored. */
   live: boolean;
+  /** pallago started this run's game and it has not ended. A PC game is tracked per recipe, so only the live run can say so. Never stored. */
+  running: boolean;
 }
 
 export type StartStep = "shuffle" | "room" | "setUp" | "launch";

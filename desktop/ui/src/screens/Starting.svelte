@@ -11,8 +11,12 @@
   // friends: `labels` is the four-step list of Play with friends; the Play step is the fourth.
   // friends: `onInvite` goes back to Invite, where a friend whose file is missing is shown.
   // runfix-flow: the game is online and set up, and Launch game starts it; the tracker can open before that.
-  let { backend, shell, id, fromSolo, onDone, onTracker, labels, onInvite, onRecipe }: {
+  let { backend, shell, id, fromSolo, autoLaunch, reconnecting, onDone, onTracker, labels, onInvite, onRecipe }: {
     backend: Backend; shell: Shell; id: string; fromSolo: boolean; onDone: () => void; onTracker: () => void;
+    // launch: one press of "Launch game" in Runs or the sidebar; the game launches once, when this visit's start is ready.
+    autoLaunch: boolean;
+    // the tracker is reconnecting to the game's room, so its sentences do not claim it follows the game.
+    reconnecting: boolean;
     labels?: string[]; onInvite?: (id: string) => void;
     // runfix-flow: opens the PC game's own setup screen, where Remove setup is.
     onRecipe?: (recipe: string) => void;
@@ -53,9 +57,24 @@
   const stage = $derived(settingUp ? (view?.setup ?? (recipeId ? stages[recipeId] ?? null : null)) : null);
   $effect(() => { if (!settingUp) stages = {}; });
 
+  // One press of "Launch game": the game launches once, when the start THIS visit asked for is ready. "asked" waits to see that
+  // start running, so a ready view the core still holds from an earlier start never launches.
+  let auto: "off" | "asked" | "started" = "off";
+  function launchWhenReady(v: StartView) {
+    if (auto === "off") return;
+    if (v.running && !v.ready) { auto = "started"; return; }
+    if (auto !== "started") return;
+    auto = "off";   // ready, failed, refused or stopped: from here the normal buttons apply
+    if (v.ready && !v.running && !v.done) void launch();
+  }
+  let launching = $state(false);
+  let titleEl = $state<HTMLHeadingElement>();
+
   onMount(() => {
+    // The Launch game button the press came from is gone, so the heading takes focus.
+    if (autoLaunch) titleEl?.focus();
     const stop = backend.onEvent((e) => {
-      if (e.kind === "start" && e.value.gameId === id) view = e.value;
+      if (e.kind === "start" && e.value.gameId === id) { view = e.value; launchWhenReady(e.value); }
       if (e.kind === "play") playView = e.value;
       // runfix-progress: a stage sent while not setting up (late, or during a question) would show stale on the next run.
       if (e.kind === "recipeProgress" && settingUp) stages[e.value.id] = e.value.progress;
@@ -72,9 +91,13 @@
       const v = await backend.gameStartView();
       if (v?.gameId === id) view ??= v;
       // The game is already starting when it was just created; a remembered game starts here.
-      if (!fromSolo && !(v?.gameId === id && v.running)) await backend.gameStart(id);
+      if (!fromSolo && !(v?.gameId === id && v.running)) {
+        if (autoLaunch) auto = "asked";
+        await backend.gameStart(id);
+      }
     } catch (e) {
       error = (e as Error).message;
+      auto = "off";
     }
   }
 
@@ -89,8 +112,16 @@
 
   // runfix-flow: starts the game of a ready start; its Launch step's fix is this too.
   async function launch() {
+    if (launching) return;
+    launching = true;
     error = "";
-    try { await backend.gameLaunch(id); } catch (e) { error = (e as Error).message; }
+    try { await backend.gameLaunch(id); } catch (e) { error = (e as Error).message; } finally { launching = false; }
+  }
+
+  // The core ignores a cancel once the start is ready, so a ready event still on its way must find the launch turned off.
+  function stopStart() {
+    auto = "off";
+    void backend.gameCancel();
   }
 
   async function chooseFolder() {
@@ -171,9 +202,9 @@
   const heading = $derived(
     done ? `${game} is running` : failed ? "Something needs your attention" : ready ? `${game} is ready` : "Getting everything ready…");
   const subline = $derived(
-    done ? (view?.inGame ? "One step in the game, then you're in." : "The tracker is following your game.")
+    done ? (view?.inGame ? "One step in the game, then you're in." : reconnecting ? "The tracker is reconnecting." : "The tracker is following your game.")
       : failed ? "Fix the step below, then try again."
-        : ready ? (view?.inGame ? "Launch it, then one step in the game." : "Launch it when you're ready. The tracker is already following your game.")
+        : ready ? (view?.inGame ? "Launch it, then one step in the game." : reconnecting ? "Launch it when you're ready. The tracker is reconnecting." : "Launch it when you're ready. The tracker is already following your game.")
           : "This takes about a minute the first time.");
 </script>
 
@@ -200,7 +231,7 @@
 
 <div class="wrap">
   {#if fromSolo}<FlowSteps at={labels ? 4 : 3} {labels} />{/if}
-  <h1 class="rounded">{heading}</h1>
+  <h1 class="rounded" tabindex="-1" bind:this={titleEl}>{heading}</h1>
   <p class="sub muted">{subline}</p>
 
   {#if view}
@@ -395,7 +426,7 @@
 
   <div class="foot">
     {#if running && !ready}
-      <button class="plain small muted" onclick={() => backend.gameCancel()}>Stop</button>
+      <button class="plain small muted" onclick={stopStart}>Stop</button>
     {:else}
       <button class="plain back" onclick={onDone}><Icon name="chevronLeft" size={12} /> Home</button>
     {/if}
@@ -403,7 +434,7 @@
     {#if ready && !done}
       <div class="launch-group">
         <button class="plain small muted" disabled={running} onclick={onTracker}>Open the tracker</button>
-        {#if !failed}<button class="accent-button" disabled={running} onclick={launch}>Launch game</button>{/if}
+        {#if !failed}<button class="accent-button" disabled={running || launching} onclick={launch}>Launch game</button>{/if}
       </div>
     {:else}
       <button class="accent-button" disabled={!done} onclick={onTracker}>Open the tracker</button>
@@ -444,6 +475,7 @@
 <style>
   .wrap { width: 660px; max-width: 100%; margin: 0 auto; padding: 26px 0; }
   h1 { font-size: 22px; margin-top: 18px; }
+  h1:focus { outline: none; }   /* focused by a launch from Runs or the sidebar, not by a key */
   .sub { font-size: 13px; margin-top: 3px; }
   .small { font-size: 12px; }
   .tiny { font-size: 11px; }

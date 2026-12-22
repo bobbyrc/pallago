@@ -24,7 +24,7 @@ pub(super) struct RecipesState {
     busy: BTreeMap<String, String>,
     error: BTreeMap<String, String>,
     /// Recipes whose game Play started and is still running.
-    running: BTreeSet<String>,
+    pub(super) running: BTreeSet<String>,
     /// Each game's Archipelago world version, once the catalog has said.
     world_versions: Option<BTreeMap<String, String>>,
     // game-info: each game's docstring, learned with the world versions.

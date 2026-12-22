@@ -69,6 +69,8 @@ export class Fake {
   private overlayView: OverlayView;
   // recipes:
   private recipeView: RecipeView;
+  // The remembered ROM game whose patch pallago launched into RetroArch, until RetroArch closes.
+  private playingRun: string | null = null;
   // twitch:
   private twitchView: TwitchView;
   // flows:
@@ -135,7 +137,8 @@ export class Fake {
     this.backend = this.makeBackend();
     this.shell = this.makeShell();
     // runs: a live connection the Runs and Games pages show. runsUnsaved is connected to a game that is not remembered.
-    if (this.scenario === "runsLive" || this.scenario === "runsReconnecting" || this.scenario === "runsBig") this.trackRun("r1", "Stardew Valley", "Robin", "127.0.0.1:38281");
+    if (this.scenario === "runsPlaying") this.recipeView = { ...this.recipeView, running: true };
+    if (this.scenario === "runsLive" || this.scenario === "runsReconnecting" || this.scenario === "runsPlaying" || this.scenario === "runsBig") this.trackRun("r1", "Stardew Valley", "Robin", "127.0.0.1:38281");
     if (this.scenario === "runsUnsaved") this.connect("Pokemon Emerald", "Bridge");
     if (this.scenario === "runsLiveLong") { const l1 = this.savedGames.find((g) => g.id === "l1")!; this.trackRun("l1", l1.game, l1.name, "archipelago.gg:38281"); }
   }
@@ -903,7 +906,7 @@ export class Fake {
         const saved: SavedGame = {
           id: `g${fake.gameCount}`, game, start: recipe ? { kind: "recipe", id: recipe } : { kind: "rom" }, name, title: runTitle,
           createdMs: fake.now(), playedMs: null, done: 0, total: 0, starting: false, joined: false,
-          friends: null, collecting: false, website: false, finished: false, link: null, live: false,
+          friends: null, collecting: false, website: false, finished: false, link: null, live: false, running: false,
         };
         fake.savedGames = [...fake.savedGames, saved];
         fake.startGame(saved);
@@ -1010,7 +1013,7 @@ export class Fake {
         const saved: SavedGame = {
           id: `g${fake.gameCount}`, game, start: { kind: "rom" }, name: "Ash", title: runTitle,
           createdMs: fake.now(), playedMs: null, done: 0, total: 0, starting: false, joined: false,
-          friends: friends ? [] : null, collecting: friends, website: false, finished: false, link: null, live: false,
+          friends: friends ? [] : null, collecting: friends, website: false, finished: false, link: null, live: false, running: false,
         };
         fake.siteRoms.add(saved.id);
         fake.savedGames = [...fake.savedGames, saved];
@@ -1027,7 +1030,7 @@ export class Fake {
         const saved: SavedGame = {
           id: `g${fake.gameCount}`, game, start: recipe ? { kind: "recipe", id: recipe } : { kind: "rom" }, name, title: runTitle,
           createdMs: fake.now(), playedMs: null, done: 0, total: 0, starting: false, joined: false,
-          friends: [], collecting: true, website: false, finished: false, link: null, live: false,
+          friends: [], collecting: true, website: false, finished: false, link: null, live: false, running: false,
         };
         fake.savedGames = [...fake.savedGames, saved];
         return fake.savedCopy(saved);
@@ -1207,7 +1210,16 @@ export class Fake {
 
   // flows:
   private savedCopy(g: SavedGame): SavedGame {
-    return structuredClone({ ...g, starting: this.startView?.running === true && this.startView.gameId === g.id, live: this.isLive(g) });
+    const live = this.isLive(g);
+    // shortcut: a PC game is tracked per recipe, so a second run of it counts as running while the first one's window is open.
+    const running = g.start.kind === "recipe" ? this.recipeView.running && live : this.playView?.running === true && this.playingRun === g.id;
+    return structuredClone({ ...g, starting: this.startView?.running === true && this.startView.gameId === g.id, live, running });
+  }
+
+  /** The player quits the game pallago started: a PC game's window closes, or RetroArch closes with the ROM game. */
+  closeGame() {
+    if (this.recipeView.running) this.setRecipe({ running: false });
+    if (this.playView?.running) this.setPlay({ running: false, retroarchClosed: true });
   }
 
   /** True the first time a named scenario step is reached, so a retry goes on. */
@@ -1281,7 +1293,7 @@ export class Fake {
     const saved: SavedGame = {
       id: `g${this.gameCount}`, game, start: game === "Stardew Valley" ? { kind: "recipe", id: RECIPE_ID } : { kind: "rom" }, name, title,
       createdMs: this.now(), playedMs: null, done: 0, total: 0, starting: false, joined: true,
-      friends: null, collecting: false, website: false, finished: false, link: null, live: false,
+      friends: null, collecting: false, website: false, finished: false, link: null, live: false, running: false,
     };
     if (withFile) this.friendFiles.add(saved.id);
     this.savedGames = [...this.savedGames, saved];
@@ -1500,14 +1512,25 @@ export class Fake {
     const view = this.startView;
     if (!view || view.gameId !== id || !view.ready) throw new Error("Start the game first.");
     if (view.running) throw new Error("pallago is already starting a game.");
+    const game = this.savedGames.find((g) => g.id === id)!;
+    const recipe = game.start.kind === "recipe";
+    // A ROM game's refusal is up front; a PC game's fails its Launch step below, as the core does.
+    if (!recipe && this.savedCopy(game).running) throw new Error("The game is already running.");
     const run = this.startRun;
     const live = () => this.startRun === run;
     this.setStart({ running: true });
     this.setStep("launch", { state: { kind: "running" } });
     await this.wait(2, "launch");
     if (!live()) return;
+    if (recipe && this.recipeView.running) return this.failStep("launch", "The game is running. Close it first.", "launch");
     if (this.firstTime("startLaunchFails")) return this.failStep("launch", `${view.game} couldn't start.`, "launch");
     this.setStep("launch", { state: { kind: "done" } });
+    if (recipe) this.setRecipe({ running: true });
+    else {
+      this.playingRun = id;
+      this.playView ??= initialPlay(this.scenario, "/home/player/Downloads/AP_12345_P1_Bridge.apemerald");
+      this.setPlay({ running: true, retroarchClosed: false });
+    }
     this.setStart({ done: true, running: false });
   }
 }
@@ -2145,13 +2168,13 @@ function initialGames(scenario: string, nowMs: number): SavedGame[] {
   const bridge: SavedGame = {
     id: "g1", game: "Stardew Valley", start: { kind: "recipe", id: RECIPE_ID }, name: "Bridge", title: "Sleepy Lantern",
     createdMs: nowMs - 3 * day, playedMs: nowMs - day, done: 62, total: 480, starting: false, joined: false,
-    friends: null, collecting: false, website: false, finished: false, link: null, live: false,
+    friends: null, collecting: false, website: false, finished: false, link: null, live: false, running: false,
   };
   // invited: a game a friend runs, as Continue lists it.
   const friends: SavedGame = {
     id: "g5", game: "Stardew Valley", start: { kind: "recipe", id: RECIPE_ID }, name: "Bridge", title: "Merry Orchard",
     createdMs: nowMs - 2 * day, playedMs: nowMs - 2 * 60 * 60 * 1000, done: 30, total: 480, starting: false, joined: true,
-    friends: null, collecting: false, website: false, finished: false, link: null, live: false,
+    friends: null, collecting: false, website: false, finished: false, link: null, live: false, running: false,
   };
   // friends: one game with two friends in its "Who's in" list, still collecting.
   if (scenario === "friendsCollecting" || scenario === "friendsMissing" || scenario === "friendsNeedsRom" || scenario === "friendsNeedsRomUnlisted") {
@@ -2166,7 +2189,7 @@ function initialGames(scenario: string, nowMs: number): SavedGame[] {
         // friends: Sam's kept file is gone, so the start sends the player back to Invite.
         { name: "Sam", game: "Pokemon Emerald", missing: scenario === "friendsMissing", needsRom: false, romAddable: true },
       ],
-      collecting: true, website: false, finished: false, link: null, live: false,
+      collecting: true, website: false, finished: false, link: null, live: false, running: false,
     }];
   }
   if (scenario === "inviteGone") return [friends, bridge];
@@ -2175,7 +2198,7 @@ function initialGames(scenario: string, nowMs: number): SavedGame[] {
   const runFriend = (name: string, game: string): Friend => ({ name, game, missing: false, needsRom: false, romAddable: true });
   const run = (o: Partial<SavedGame> & Pick<SavedGame, "id" | "game" | "title" | "createdMs">): SavedGame => ({
     start: { kind: "rom" }, name: "Robin", playedMs: null, done: 0, total: 0, starting: false, joined: false,
-    friends: null, collecting: false, website: false, finished: false, link: null, live: false, ...o,
+    friends: null, collecting: false, website: false, finished: false, link: null, live: false, running: false, ...o,
   });
   const siteLink = "https://archipelago.gg/room/aBcD123";
   const runList = [
@@ -2189,7 +2212,7 @@ function initialGames(scenario: string, nowMs: number): SavedGame[] {
       friends: [runFriend("Mara", "A Link to the Past"), runFriend("Jo", "Super Metroid"), runFriend("Sam", "Pokemon Emerald"), runFriend("Kit", "Zillion")] }),
     run({ id: "r7", game: "Super Metroid", title: "Quiet Harbor", createdMs: nowMs - 20 * day, playedMs: nowMs - 14 * day, done: 91, total: 100, finished: true }),
   ];
-  if (["runsAll", "runsDeleteFails", "runsLive", "runsReconnecting", "runsUnsaved"].includes(scenario)) return runList;
+  if (["runsAll", "runsDeleteFails", "runsLive", "runsReconnecting", "runsUnsaved", "runsPlaying"].includes(scenario)) return runList;
   if (scenario === "runsFinished") return runList.filter((g) => g.id === "r7");
   if (scenario === "runsFail") return runList.filter((g) => g.id === "r2" || g.id === "r7");
   if (scenario === "runsMany") {

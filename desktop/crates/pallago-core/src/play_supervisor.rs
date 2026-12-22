@@ -165,6 +165,8 @@ struct State {
     quitting: Option<JoinHandle<()>>,
     /// The player closed RetroArch after the game was linked, so the run ended.
     retroarch_closed: bool,
+    /// The patch the current run was started with; None once it is stopped or RetroArch has closed.
+    patch: Option<PathBuf>,
 }
 
 pub struct PlaySupervisor {
@@ -223,6 +225,7 @@ impl PlaySupervisor {
         self.change(|s| {
             s.steps = vec![StepState::Waiting; LaunchStep::ALL.len()];
             s.retroarch_closed = false;
+            s.patch = Some(plan.patch.clone());
         });
 
         self.set_step(LaunchStep::Patch, StepState::Running);
@@ -408,6 +411,7 @@ impl PlaySupervisor {
             s.generation += 1;
             let mut channels = std::mem::take(&mut s.running);
             channels.extend(s.patching.take());
+            s.patch = None;
             (s.link_wait.take(), channels, s.retroarch.take())
         };
         if let Some(wait) = wait {
@@ -471,6 +475,14 @@ impl PlaySupervisor {
     pub fn is_running(&self) -> bool {
         let s = lock(&self.state);
         !s.running.is_empty() || s.retroarch.is_some()
+    }
+
+    /// The patch of the game that is open now.
+    pub fn running_patch(&self) -> Option<PathBuf> {
+        let s = lock(&self.state);
+        (!s.running.is_empty() || s.retroarch.is_some())
+            .then(|| s.patch.clone())
+            .flatten()
     }
 
     /// The player closed RetroArch after the game was linked, and the run's link was stopped.
@@ -1836,5 +1848,47 @@ mod tests {
             }
         );
         assert!(launcher.channels()[1..].iter().all(|c| c.is_stopped()));
+    }
+
+    #[tokio::test]
+    async fn running_patch_is_the_patch_while_the_game_runs() {
+        let launcher = patching_launcher();
+        let quits = Arc::new(AtomicUsize::new(0));
+        let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
+        assert_eq!(supervisor.running_patch(), None);
+        let plan = plan(Os::Linux);
+        let patch = plan.patch.clone();
+        linked(&supervisor, &launcher, plan).await;
+        assert_eq!(supervisor.running_patch(), Some(patch.clone()));
+
+        supervisor.stop();
+        assert_eq!(supervisor.running_patch(), None);
+        linked(&supervisor, &launcher, self::plan(Os::Linux)).await;
+        assert_eq!(supervisor.running_patch(), Some(patch));
+    }
+
+    #[tokio::test]
+    async fn running_patch_ends_when_retro_arch_closes() {
+        let launcher = patching_launcher();
+        let quits = Arc::new(AtomicUsize::new(0));
+        let supervisor = supervisor(&launcher, LINK_TIMEOUT, &quits);
+        linked(&supervisor, &launcher, plan(Os::Linux)).await;
+        launcher.channels()[1].finish(); // the player quits RetroArch
+        settle().await;
+        assert_eq!(supervisor.running_patch(), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn running_patch_is_none_after_a_failed_link() {
+        let launcher = patching_launcher();
+        let quits = Arc::new(AtomicUsize::new(0));
+        let supervisor = supervisor(&launcher, Duration::from_secs(5), &quits);
+        let run = tokio::spawn({
+            let s = supervisor.clone();
+            async move { s.play(plan(Os::Linux), joins(None)).await }
+        });
+        wait_for_launches(&launcher, 4).await;
+        assert!(!run.await.unwrap());
+        assert_eq!(supervisor.running_patch(), None);
     }
 }

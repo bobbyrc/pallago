@@ -1101,6 +1101,8 @@ pub struct SavedGame {
     pub link: Option<String>,
     /// The tracker is connected (or reconnecting) to this run now. Never stored.
     pub live: bool,
+    /// pallago started this run's game and it has not ended yet. A PC game is tracked per recipe, not per run, so only the live run can say so. Never stored.
+    pub running: bool,
 }
 
 // friends:
